@@ -453,14 +453,6 @@ describe("runGet (finding indicator)", () => {
   });
 });
 
-// The legacy suite also had a "runGet (errors)" describe here: "rejects and
-// writes nothing to stdout on an unknown id", exercising a failed
-// client.getTrace(...) call. Under the factory, fetching get_trace happens
-// before `render` is ever invoked (see src/registry/factory.ts's
-// `registerOne`: `executeTool` is awaited, then only on success is
-// `enhancer.render` called) — so that guarantee is now inherent to the
-// factory and there is no fetch step left inside `runGet` to fail. The
-// equivalent invariant is covered at the factory level in
 const IO_NOTICE =
   "span input, output and metadata were not requested — pass --fields full to include them";
 
@@ -496,19 +488,30 @@ describe("runGet (span I/O notice)", () => {
   });
 });
 
+// The legacy suite also had a "runGet (errors)" describe here: "rejects and
+// writes nothing to stdout on an unknown id", exercising a failed
+// client.getTrace(...) call. Under the factory, fetching get_trace happens
+// before `render` is ever invoked (see src/registry/factory.ts's
+// `registerOne`: `executeTool` is awaited, then only on success is
+// `enhancer.render` called) — so that guarantee is now inherent to the
+// factory and there is no fetch step left inside `runGet` to fail. The
+// equivalent invariant is covered at the factory level in
 // tests/registry/factory.test.ts ("traces get (enhancer path)").
 
 describe("tracesGet.resolveArgs (--fields)", () => {
-  it("threads --fields through into the dispatched args", () => {
-    const resolved = tracesGet.resolveArgs?.({
-      opts: { fields: "full" },
-      positionals: { trace_id: "t-1" },
-      extras: [],
-    });
+  it.each(["full", "skeleton"])(
+    "threads --fields %s through into the dispatched args",
+    (fields) => {
+      const resolved = tracesGet.resolveArgs?.({
+        opts: { fields },
+        positionals: { trace_id: "t-1" },
+        extras: [],
+      });
 
-    expect(resolved?.args).toEqual({ trace_id: "t-1", fields: "full" });
-    expect(resolved?.state).toMatchObject({ fieldsPassed: true });
-  });
+      expect(resolved?.args).toEqual({ trace_id: "t-1", fields });
+      expect(resolved?.state).toMatchObject({ fieldsPassed: true });
+    },
+  );
 
   it("omits fields from the dispatched args when --fields is not given", () => {
     const resolved = tracesGet.resolveArgs?.({
