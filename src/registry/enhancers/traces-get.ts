@@ -1,7 +1,7 @@
 import { sanitizeFindingId } from "./finding-id.js";
 import type { Command } from "commander";
 import type { FindingDetail, TraceDetail } from "../../api/client.js";
-import { type Writers, colorEnabled, writeJson } from "../../output.js";
+import { type Writers, colorEnabled, logProgress, writeJson } from "../../output.js";
 import { createStyler } from "../../render/style.js";
 import { renderTree } from "../../render/tree.js";
 import { elapsedMs, formatDuration, formatTimestamp } from "../../util/index.js";
@@ -33,6 +33,8 @@ export interface RunGetDeps {
   traceId: string;
   json: boolean;
   writers: Writers;
+  /** True when the user passed `--fields` (any value); suppresses the span I/O notice. */
+  fieldsPassed?: boolean;
   /** Best-effort finding lookup; resolves to null when there is none. */
   getFinding: (traceId: string) => Promise<FindingDetail | null>;
 }
@@ -73,8 +75,10 @@ export async function runGet(trace: TraceDetail, deps: RunGetDeps): Promise<void
   const finding: FindingDetail | null = await deps.getFinding(traceId);
 
   if (json) {
-    // FULL untruncated trace, plus the finding (or null) so scripts get it in one call.
+    // The requested projection of the trace, untruncated, plus the finding (or
+    // null) so scripts get it in one call.
     writeJson({ ...trace, finding }, writers);
+    noteSpanIoOmitted(trace, deps);
     return;
   }
 
@@ -147,11 +151,26 @@ export async function runGet(trace: TraceDetail, deps: RunGetDeps): Promise<void
   lines.push(`${label("View in traceroot:")} ${styler.link(trace.trace_url)}`);
 
   writers.out.write(`${lines.join("\n")}\n`);
+  noteSpanIoOmitted(trace, deps);
+}
+
+/**
+ * Without `--fields` the backend returns the skeleton projection, so every
+ * span's input/output/metadata is null. Say so on stderr, otherwise that is
+ * indistinguishable from "never stored".
+ */
+function noteSpanIoOmitted(trace: TraceDetail, deps: RunGetDeps): void {
+  if (deps.fieldsPassed === true || trace.spans.length === 0) return;
+  logProgress(
+    "span input, output and metadata were not requested — pass --fields full to include them",
+    deps.writers,
+  );
 }
 
 /** State threaded from `resolveArgs` to `render`. */
 interface GetState {
   traceId: string;
+  fieldsPassed: boolean;
 }
 
 export const tracesGet: Enhancer = {
@@ -172,7 +191,7 @@ export const tracesGet: Enhancer = {
     rejectExtras(input);
     const traceId = input.positionals.trace_id as string;
     const fields = input.opts.fields as string | undefined;
-    const state: GetState = { traceId };
+    const state: GetState = { traceId, fieldsPassed: fields !== undefined };
     return {
       args: { trace_id: traceId, ...(fields !== undefined ? { fields } : {}) },
       state,
@@ -184,6 +203,7 @@ export const tracesGet: Enhancer = {
       traceId: state.traceId,
       json: ctx.json,
       writers: ctx.writers,
+      fieldsPassed: state.fieldsPassed,
       getFinding: (traceId) =>
         ctx
           .dispatchToolOptional("get_finding_by_trace", { trace_id: traceId })

@@ -461,6 +461,41 @@ describe("runGet (finding indicator)", () => {
 // `enhancer.render` called) — so that guarantee is now inherent to the
 // factory and there is no fetch step left inside `runGet` to fail. The
 // equivalent invariant is covered at the factory level in
+const IO_NOTICE =
+  "span input, output and metadata were not requested — pass --fields full to include them";
+
+describe("runGet (span I/O notice)", () => {
+  const base = { traceId: "t-1", getFinding: fakeGetFinding() };
+
+  it("--json: notice on stderr when --fields was not passed; stdout unchanged", async () => {
+    const trace = detail({});
+    const { writers: w, out, err } = writers();
+    await runGet(trace, { ...base, json: true, writers: w, fieldsPassed: false });
+    expect(err.data).toBe(`${IO_NOTICE}\n`);
+    expect(JSON.parse(out.data)).toEqual({ ...trace, finding: null });
+    expect(out.data).not.toContain("not requested");
+  });
+
+  it("text: notice on stderr when --fields was not passed", async () => {
+    const { writers: w, out, err } = writers();
+    await runGet(detail({}), { ...base, json: false, writers: w, fieldsPassed: false });
+    expect(err.data).toBe(`${IO_NOTICE}\n`);
+    expect(out.data).not.toContain("not requested");
+  });
+
+  it.each([true, false])("no notice when --fields was passed (json=%s)", async (json) => {
+    const { writers: w, err } = writers();
+    await runGet(detail({}), { ...base, json, writers: w, fieldsPassed: true });
+    expect(err.data).toBe("");
+  });
+
+  it.each([true, false])("no notice for a trace with zero spans (json=%s)", async (json) => {
+    const { writers: w, err } = writers();
+    await runGet(detail({ spans: [] }), { ...base, json, writers: w, fieldsPassed: false });
+    expect(err.data).toBe("");
+  });
+});
+
 // tests/registry/factory.test.ts ("traces get (enhancer path)").
 
 describe("tracesGet.resolveArgs (--fields)", () => {
@@ -472,6 +507,7 @@ describe("tracesGet.resolveArgs (--fields)", () => {
     });
 
     expect(resolved?.args).toEqual({ trace_id: "t-1", fields: "full" });
+    expect(resolved?.state).toMatchObject({ fieldsPassed: true });
   });
 
   it("omits fields from the dispatched args when --fields is not given", () => {
@@ -482,5 +518,6 @@ describe("tracesGet.resolveArgs (--fields)", () => {
     });
 
     expect(resolved?.args).toEqual({ trace_id: "t-1" });
+    expect(resolved?.state).toMatchObject({ fieldsPassed: false });
   });
 });
