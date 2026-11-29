@@ -417,6 +417,6 @@ describe("executeTool run_sql time-bound hint", () => {
   it("adds no hint to another tool's timeout", async () => {
     const err = await executeTool(listSessions, {}, transport(timeoutFetch)).catch((e) => e);
     expect((err as CliError).exitCode).toBe(ExitCode.network);
-    expect((err as CliError).message).not.toContain("Hint:");
+    expect((err as CliError).message).toBe("request to https://api.test timed out after 30s");
   });
 });
