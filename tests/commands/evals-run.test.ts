@@ -730,6 +730,343 @@ describe("evals run with a baseline", () => {
   });
 });
 
+describe("evals run --baseline latest", () => {
+  /** When the recorded traceroot runs say they were created. */
+  const RECORDED_CREATED_AT = "2000-01-01T00:00:00.000000+00:00";
+  const RUNS = join(".traceroot", "eval", "runs");
+
+  /** Saves a recorded run as `id`, created at `createdAt`, the way an earlier run would have. */
+  function saveEarlier(
+    scenario: string,
+    id: string,
+    createdAt: string,
+    replace: [string, string][] = [],
+  ): void {
+    saveRun(scenario, id, [[RECORDED_CREATED_AT, createdAt], ...replace]);
+  }
+
+  it("compares with the newer of two earlier runs, and names it as the latest earlier run", () => {
+    pythonProject();
+    // The older run's id sorts after the newer one's, so only created_at picks the newer.
+    saveEarlier(`${PYTHON}/one-fails`, "run_b_older", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_a_newer", "2026-11-02T09:00:00.000000+00:00");
+    evalFile("x_eval.py", { replay: `${PYTHON}/one-fails`, run_id: "run_c_now" });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+    const byId = evalsRun("x_eval.py", "--baseline", "run_a_newer", "--json");
+
+    expect(human.status).toBe(18);
+    expect(human.stdout).toContain(
+      [
+        "Regression check: failed. 1 case and scorer pair newly fails.",
+        "Baseline   run_a_newer · latest earlier run",
+        "Current    run_c_now",
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+      ].join("\n"),
+    );
+    expect(machine.status).toBe(18);
+    const document = json(machine.stdout);
+    expect(document).toMatchObject({
+      outcome: "regressed",
+      baseline: {
+        local_run_id: "run_a_newer",
+        path: join(project, RUNS, "run_a_newer.json"),
+        evaluation_name: "uppercase",
+      },
+    });
+    // The document the run id gives, key for key, but for how long the run took.
+    expect({ ...document, elapsed_ms: 0 }).toEqual({ ...json(byId.stdout), elapsed_ms: 0 });
+  });
+
+  it("exits 2 naming the latest earlier run when it used another dataset, and doesn't fall back to an older one", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/inline-rows-a`, "run_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/inline-rows-b`, "run_new", "2026-11-02T09:00:00.000000+00:00");
+    evalFile("x_eval.py", { replay: `${PYTHON}/inline-rows-a`, run_id: "run_now" });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    expect(human.status).toBe(2);
+    expect(human.stdout).toContain(
+      `Regression check: not run, because the run can't be compared with baseline run_new, the latest earlier run of "uppercase": the runs used different datasets: revision "rev_c975c5d18e3e9e4b" in the baseline run and "rev_854c88d1e7648742" in the new run.`,
+    );
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      baseline: { local_run_id: "run_new" },
+      verdict: {
+        newly_failing: [],
+        not_comparable_reason: expect.stringContaining("the runs used different datasets"),
+      },
+    });
+  });
+
+  it("prints and saves the run, and exits 4, when no earlier run is saved, and the next run compares with it", () => {
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_first" });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    // The run the first one saved is this run's own, so it isn't an earlier run.
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    const reason = 'no earlier complete run of "uppercase" is saved in .traceroot/eval/runs';
+    expect(human.status).toBe(4);
+    expect(human.stdout).toBe(
+      [
+        "uppercase · local run run_first · completed",
+        "  3 cases · 0 errored · mean 1.5 ms per case",
+        "  SCORE        MEAN  SCORED  PASSED  FAILED",
+        "  exact_match  1     3 of 3  3       0",
+        "  not_empty    1     3 of 3  3       0",
+        "",
+        `Regression check: not run, because ${reason}.`,
+        "",
+        "The run took <elapsed> in all.",
+        "LLM use: not recorded; traceroot 0.5.1 doesn't count a run's LLM calls.",
+        "",
+        "Run file   .traceroot/eval/runs/run_first.json",
+        "Case file  .traceroot/eval/runs/run_first.cases.jsonl",
+        "",
+        "To compare the next run with this one:",
+        "  traceroot evals run x_eval.py --baseline run_first",
+        "",
+      ].join("\n"),
+    );
+    expect(human.stderr).not.toContain("error:");
+    expect(existsSync(join(project, RUNS, "run_first.json"))).toBe(true);
+    expect(machine.status).toBe(4);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      runs: [{ local_run_id: "run_first" }],
+      baseline: null,
+      verdict: {
+        newly_failing: [],
+        newly_errored: [],
+        changed: [],
+        not_comparable_reason: reason,
+        payloads: "complete",
+      },
+    });
+    expect(machine.stderr).not.toContain('"error"');
+
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_second" });
+    const next = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(next.status).toBe(0);
+    expect(next.stdout).toContain(
+      "Baseline   run_first · latest earlier run\nCurrent    run_second\n",
+    );
+  });
+
+  it("exits 4 when the only earlier run didn't run every case, and names it", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/sampled`, "run_sampled", "2026-11-01T09:00:00.000000+00:00");
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(4);
+    expect(run.stdout).toContain(
+      [
+        'Regression check: not run, because no earlier complete run of "uppercase" is saved in .traceroot/eval/runs.',
+        "Left out a run that didn't run every case: run_sampled.",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("exits 2 naming the latest earlier run when its case lines can't be read, and doesn't fall back to an older one", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_new", "2026-11-02T09:00:00.000000+00:00");
+    rmSync(join(project, RUNS, "run_new.cases.jsonl"));
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    const runs = join(project, RUNS);
+    const reason = `the latest earlier run of "uppercase", run_new, can't be read: the saved run ${join(runs, "run_new.json")} has no case lines: ${join(runs, "run_new.cases.jsonl")} is missing`;
+    expect(human.status).toBe(2);
+    expect(human.stdout).toContain(`\nRegression check: not run, because ${reason}.\n`);
+    expect(human.stdout).not.toContain("run_old");
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      baseline: null,
+      verdict: {
+        newly_failing: [],
+        newly_errored: [],
+        changed: [],
+        not_comparable_reason: reason,
+        payloads: "complete",
+      },
+    });
+  });
+
+  it("leaves out a run with no readable time, names it, and compares with the latest run it can order", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_complete", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_untimed", "not a time");
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain("Baseline   run_complete · latest earlier run\n");
+    expect(run.stdout).toContain(
+      '\nLeft out a run of "uppercase" with no readable time: run_untimed.\n',
+    );
+    expect(run.stdout).not.toContain("Couldn't read");
+  });
+
+  it("exits 2 for a file of two evaluations, naming each one's latest earlier run", () => {
+    pythonProject();
+    const second: [string, string][] = [['"uppercase"', '"second"']];
+    saveEarlier(`${PYTHON}/all-pass`, "run_upper_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_upper_new", "2026-11-02T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_second_old", "2026-11-01T09:00:00.000000+00:00", second);
+    // The run this run's `second` saves, which the stub saves before it starts: the newest, and
+    // still never picked.
+    saveEarlier(`${PYTHON}/all-pass`, "run_second_now", "2026-11-03T09:00:00.000000+00:00", second);
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_upper_now",
+      unfinished: true,
+      events: [
+        {
+          type: "evaluation_completed",
+          name: "second",
+          status: "completed",
+          local_run_id: "run_second_now",
+          run_id: null,
+          counts: { cases: 3, errored: 0, task_errors: 0, scorer_errors: 0, not_scored: 3 },
+        },
+        { type: "suite_completed", evaluations: 2, cancelled: false },
+      ],
+    });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    const reason =
+      '--baseline latest compares one evaluation, and 2 finished: "uppercase" (latest earlier complete run: run_upper_new), "second" (latest earlier complete run: run_second_old); give the run to compare with as --baseline <run id>';
+    expect(human.status).toBe(2);
+    expect(human.stdout).toContain(`\nRegression check: not run, because ${reason}.\n`);
+    expect(human.stdout).not.toContain("Baseline ");
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      runs: [{ local_run_id: "run_upper_now" }, { local_run_id: "run_second_now" }],
+      baseline: null,
+      verdict: {
+        newly_failing: [],
+        newly_errored: [],
+        changed: [],
+        not_comparable_reason: reason,
+        payloads: "complete",
+      },
+    });
+  });
+
+  /** The completed event for a second evaluation `name`, saved as `runId` by the stub. */
+  function secondEvaluation(name: string, runId: string): object[] {
+    return [
+      {
+        type: "evaluation_completed",
+        name,
+        status: "completed",
+        local_run_id: runId,
+        run_id: null,
+        counts: { cases: 3, errored: 0, task_errors: 0, scorer_errors: 0, not_scored: 3 },
+      },
+      { type: "suite_completed", evaluations: 2, cancelled: false },
+    ];
+  }
+
+  it("names a saved run file it can't read when several evaluations finished", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_upper_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_second_now", "2026-11-03T09:00:00.000000+00:00", [
+      ['"uppercase"', '"second"'],
+    ]);
+    write(join(project, RUNS, "run_broken.json"), "{");
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_upper_now",
+      unfinished: true,
+      events: secondEvaluation("second", "run_second_now"),
+    });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(2);
+    expect(run.stdout).toContain("\nCouldn't read a saved run file: run_broken.\n");
+  });
+
+  it("lists each evaluation that finished, so the count agrees when two share a name", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_upper_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_dup_now", "2026-11-03T09:00:00.000000+00:00");
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_upper_now",
+      unfinished: true,
+      events: secondEvaluation("uppercase", "run_dup_now"),
+    });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    const each = '"uppercase" (latest earlier complete run: run_upper_old)';
+    expect(run.status).toBe(2);
+    expect(run.stdout).toContain(`and 2 finished: ${each}, ${each}; give the run`);
+  });
+
+  it("leaves out a newer run that didn't run every case, names it, and compares with the older complete one", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_complete", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/sampled`, "run_sampled", "2026-11-02T09:00:00.000000+00:00");
+    evalFile("x_eval.py", { replay: `${PYTHON}/one-fails`, run_id: "run_now" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(18);
+    expect(run.stdout).toContain(
+      [
+        "Regression check: failed. 1 case and scorer pair newly fails.",
+        "Baseline   run_complete · latest earlier run",
+        "Current    run_now",
+        "Left out a newer run that didn't run every case: run_sampled.",
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+      ].join("\n"),
+    );
+  });
+
+  it("names a saved run file it can't read in a note, and compares with the latest run it can", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_complete", "2026-11-01T09:00:00.000000+00:00");
+    write(join(project, RUNS, "run_broken.json"), "{");
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain(
+      [
+        "Regression check: passed. Nothing newly fails or newly errors.",
+        "Baseline   run_complete · latest earlier run",
+        "Current    run_now",
+        "Couldn't read a saved run file: run_broken.",
+        "",
+      ].join("\n"),
+    );
+  });
+});
+
 describe("evals run before the runner starts", () => {
   it("exits 2 for a file that doesn't exist, before reading the baseline", () => {
     pythonProject();
@@ -982,6 +1319,21 @@ describe("evals run when the runner fails after an evaluation finished", () => {
   };
   const FATAL_ERROR = `the eval runner failed with harness_error: ${FATAL.message}`;
   const CRASH = "the eval runner exited with status 1; its output is above";
+
+  it("exits 17 with --baseline latest and no earlier run, since the failure outranks it", () => {
+    pythonProject();
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_first",
+      unfinished: true,
+      events: [FATAL],
+    });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(17);
+    expect(run.stderr).toContain(FATAL_ERROR);
+  });
 
   it("exits 18 when an evaluation that finished regressed, and still reports the failure", () => {
     pythonProject();
