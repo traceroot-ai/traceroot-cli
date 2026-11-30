@@ -14,9 +14,9 @@
  *    reason;
  * 4. the lookup and the run;
  * 5. the comparison;
- * 6. for an uploaded run, one read of the cost TraceRoot priced it at, after the runner has exited
- *    and the report is built, bounded at 3 seconds, and cut short by Ctrl+C (see
- *    {@link readPriced}).
+ * 6. for an uploaded run, one read of the cost TraceRoot priced it at and its run number, after the
+ *    runner has exited and the report is built, bounded at 3 seconds, and cut short by Ctrl+C (see
+ *    {@link readUploaded}).
  *
  * Everything that comes from the run or the lookup is printed through `clean()`, so an escape
  * sequence in an evaluation name, a case id or a runner's message can't act on the terminal.
@@ -38,7 +38,7 @@ import type { AuthSource, ResolvedCredential, ResolvedField } from "../config/re
 import type { RunOutcome } from "../eval/events.js";
 import { EVALS_RUN_EXIT_CODES, INTERRUPTED_EXIT_CODES } from "../eval/exit-codes.js";
 import { type EvalRunner, findEvalRunner } from "../eval/lookup.js";
-import { type PricedUsage, readPricedUsage } from "../eval/priced-cost.js";
+import { type PricedUsage, readUploadedRuns } from "../eval/priced-cost.js";
 import { countsCasesItRuns } from "../eval/progress.js";
 import type { EvaluationCompletedEvent } from "../eval/protocol.js";
 import {
@@ -299,6 +299,7 @@ export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
     failure: null,
     elapsedMs: now() - started,
     priced: null,
+    runNumbers: null,
   };
   let failed: CliError | null = null;
   switch (outcome.outcome) {
@@ -335,7 +336,7 @@ export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
       break;
   }
 
-  report.priced = await readPriced(report);
+  Object.assign(report, await readUploaded(report));
   print(report, options);
   if (failed !== null && !options.json) {
     reportError(failed, {}, writers);
@@ -714,10 +715,11 @@ function noNewRunReason(name: string, runs: ReadEvaluation[], stopped: boolean):
 }
 
 /**
- * Reads the cost TraceRoot priced each uploaded run at, once, for the summary to print. Called only
- * once the runner has exited and the report is built, so the runner's signal handling, its drain and
- * save deadlines are over: the read is bounded on its own, by `PRICED_READ_TIMEOUT_MS` in
- * eval/priced-cost.ts, and it never throws, so it can't change the outcome or the exit code.
+ * Reads the cost TraceRoot priced each uploaded run at, and its run number, once, for the summary
+ * to print. Called only once the runner has exited and the report is built, so the runner's signal
+ * handling, its drain and save deadlines are over: the read is bounded on its own, by
+ * `PRICED_READ_TIMEOUT_MS` in eval/priced-cost.ts, and it never throws, so it can't change the
+ * outcome or the exit code.
  *
  * SIGINT, SIGTERM or SIGHUP during the read ends it at once. The run has already finished, so the
  * signal only skips the wait: the runs it hadn't read print as not read, and the exit
@@ -725,19 +727,20 @@ function noNewRunReason(name: string, runs: ReadEvaluation[], stopped: boolean):
  * as it always has.
  *
  * A run is read only when it was uploaded, has a TraceRoot run id, and its saved file doesn't say
- * TraceRoot never confirmed closing it; nothing is read for an interrupted run. null when no run is
- * read.
+ * TraceRoot never confirmed closing it; nothing is read for an interrupted run. It returns the
+ * report's `priced` and `runNumbers`, both null when no run is read.
  */
-async function readPriced(report: Report): Promise<Map<string, PricedUsage | null> | null> {
+async function readUploaded(report: Report): Promise<Pick<Report, "priced" | "runNumbers">> {
+  const none = { priced: null, runNumbers: null };
   const { upload } = report;
   if (upload === null || report.outcome === "interrupted" || report.signal !== null) {
-    return null;
+    return none;
   }
   const ids = report.runs.flatMap(({ event, run }) =>
     event.run_id !== null && run?.file.close_confirmed !== false ? [event.run_id] : [],
   );
   if (ids.length === 0) {
-    return null;
+    return none;
   }
   const skip = new AbortController();
   const onSignal = (): void => skip.abort();
@@ -745,7 +748,16 @@ async function readPriced(report: Report): Promise<Map<string, PricedUsage | nul
     process.on(signal, onSignal);
   }
   try {
-    return await readPricedUsage(upload.target, ids, { signal: skip.signal });
+    const reads = await readUploadedRuns(upload.target, ids, { signal: skip.signal });
+    const priced = new Map<string, PricedUsage | null>();
+    const runNumbers = new Map<string, number>();
+    for (const [id, { usage, runNumber }] of reads) {
+      priced.set(id, usage);
+      if (runNumber !== null) {
+        runNumbers.set(id, runNumber);
+      }
+    }
+    return { priced, runNumbers };
   } finally {
     for (const signal of INTERRUPT_SIGNALS) {
       process.off(signal, onSignal);
