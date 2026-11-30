@@ -1470,7 +1470,7 @@ describe("evals run --upload", () => {
         "To compare the next run with this one:",
         "  traceroot evals run x_eval.py --baseline run_first",
         "To read the uploaded run from the terminal:",
-        `  traceroot evals runs get evr_stub_1 --project ${STUB_PROJECT_ID}`,
+        "  traceroot evals runs get evr_stub_1",
         // The stub's run read has no usage, as an older host's, so the summary says only where the
         // cost shows.
         "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them.",
@@ -1510,7 +1510,7 @@ describe("evals run --upload", () => {
     expect(json(run.stdout)).toMatchObject({ runs: [{ uploaded_run_url: null }] });
     expect(human.stdout).toContain("\nUploaded   run evr_stub_1\n\n");
     expect(human.stdout).toContain(
-      "To read the uploaded run from the terminal:\n  traceroot evals runs get evr_stub_1 --project ",
+      "To read the uploaded run from the terminal:\n  traceroot evals runs get evr_stub_1",
     );
   });
 
@@ -1537,7 +1537,7 @@ describe("evals run --upload", () => {
     expect(run.status).toBe(0);
     expect(asked()).toEqual([WHOAMI, read("evr_stub_1")]);
     expect(seen("runner-env.json").api_key).toBe(STUB_API_KEY);
-    // A read under a browser login needs a project, so the command names one.
+    // The read would run under the login, which needs a project, so the command names one.
     expect(run.stdout).toContain(
       `  traceroot evals runs get evr_stub_1 --project ${STUB_PROJECT_ID}\n`,
     );
@@ -1608,9 +1608,7 @@ describe("evals run --upload", () => {
     );
 
     expect(uploaded.status).toBe(0);
-    expect(uploaded.stdout).toContain(
-      `  ${pinned} evals runs get evr_stub_1 --project ${STUB_PROJECT_ID}\n`,
-    );
+    expect(uploaded.stdout).toContain(`  ${pinned} evals runs get evr_stub_1\n`);
     expect(noKey.status).toBe(3);
     expect(noKey.stderr).toContain(
       `Run \`${pinned} login --api-key <key>\` or set \`TRACEROOT_API_KEY\`.`,
@@ -1730,9 +1728,7 @@ describe("evals run --upload", () => {
     expect(human.status).toBe(17);
     expect(human.stdout).toContain("uppercase · run_first · completed\n");
     expect(human.stdout).toContain("Uploaded   run evr_stub_1\n");
-    expect(openCommand(human.stdout)).toBe(
-      `traceroot evals runs get evr_stub_1 --project ${STUB_PROJECT_ID}`,
-    );
+    expect(openCommand(human.stdout)).toBe("traceroot evals runs get evr_stub_1");
     const error = `x_eval.py gives an evaluation its cases as a plain list, which can't be uploaded: TraceRoot records an uploaded run against a Dataset, which the runner publishes before the run if TraceRoot doesn't have it yet. None of that evaluation's cases ran. "uppercase" finished before it, and was saved on this machine as run_first and uploaded to TraceRoot as evr_stub_1.\n\nDefine the cases as a Dataset, as in \`cases = Dataset("cases")\`, then \`cases.add(input, expected=...)\` for each case, or run without --upload.`;
     expect(human.stderr).toContain(`error: ${error}\n`);
     expect(human.stderr).not.toContain("No case ran");
@@ -1771,9 +1767,7 @@ describe("evals run --upload", () => {
 
     expect(human.status).toBe(17);
     expect(human.stdout).toContain("Uploaded   run evr_stub_1\n");
-    expect(openCommand(human.stdout)).toBe(
-      `traceroot evals runs get evr_stub_1 --project ${STUB_PROJECT_ID}`,
-    );
+    expect(openCommand(human.stdout)).toBe("traceroot evals runs get evr_stub_1");
     const error = `the eval runner failed with harness_error: ${message}\n\nThe evaluation that failed saved no run on this machine either. "uppercase" finished before it, and was saved on this machine as run_first and uploaded to TraceRoot as evr_stub_1. To check the evaluation that failed without uploading it, rerun without --upload.`;
     expect(human.stderr).toContain(`error: ${error}\n`);
     expect(human.stderr).not.toContain("The runner saved no run");
@@ -1848,15 +1842,68 @@ describe("evals run --upload", () => {
       const opened = await cliFrom(BIN, env, ...words);
 
       expect(run.status).toBe(0);
-      expect(command).toBe(
-        `traceroot evals runs get evr_stub_1 --project ${STUB_PROJECT_ID} ${flags}`,
-      );
+      expect(command).toBe(`traceroot evals runs get evr_stub_1 ${flags}`);
       expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(STUB_API_KEY);
       expect(program).toBe("traceroot");
       expect(opened.status).toBe(0);
       expect(asked().at(-1)).toBe(
         `GET /api/v1/public/evaluation-runs/evr_stub_1 Bearer ${STUB_API_KEY}`,
       );
+    },
+  );
+
+  const PROJECT = ` --project ${STUB_PROJECT_ID}`;
+
+  it.each([
+    { given: "the environment", key: "env", login: false, read: "" },
+    { given: "the environment, under a browser login", key: "env", login: true, read: PROJECT },
+    {
+      given: "--api-key, under a browser login",
+      key: "flag",
+      login: true,
+      read: " --api-key <key>",
+    },
+    { given: "--env-file", key: "env-file", login: false, read: " --env-file upload.env" },
+    {
+      given: "--env-file, with a TRACEROOT_TOKEN beside it",
+      key: "env-file-token",
+      login: false,
+      read: `${PROJECT} --env-file upload.env`,
+    },
+    { given: "the config file", key: "config", login: false, read: "" },
+    { given: "the config file, under a browser login", key: "config", login: true, read: PROJECT },
+    { given: "a ./.env", key: "auto-env-file", login: false, read: "" },
+  ])(
+    "names the project in the read command unless the read would use the key: $given",
+    async ({ key, login, read }) => {
+      pythonProject();
+      evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, replace: uploadedAs("evr_stub_1") });
+      if (login) {
+        browserLogin();
+      }
+      let env = uploadEnv();
+      const args: string[] = [];
+      if (key === "flag") {
+        env = uploadEnv(null);
+        args.push("--api-key", STUB_API_KEY);
+      } else if (key === "env-file" || key === "env-file-token") {
+        const token = key === "env-file-token" ? "TRACEROOT_TOKEN=session-0001\n" : "";
+        write(join(project, "upload.env"), `${token}TRACEROOT_API_KEY=${STUB_API_KEY}\n`);
+        env = uploadEnv(null);
+        args.push("--env-file", "upload.env");
+      } else if (key === "config") {
+        write(join(project, "cfg.json"), JSON.stringify({ api_key: STUB_API_KEY }));
+        env = { ...uploadEnv(null), TRACEROOT_CONFIG_PATH: join(project, "cfg.json") };
+      } else if (key === "auto-env-file") {
+        write(join(project, ".env"), `TRACEROOT_API_KEY=${STUB_API_KEY}\n`);
+        env = uploadEnv(null);
+      }
+
+      const run = await evalsRunWith(env, "x_eval.py", "--upload", ...args);
+
+      expect(run.status).toBe(0);
+      expect(seen("runner-env.json").api_key).toBe(STUB_API_KEY);
+      expect(openCommand(run.stdout)).toBe(`traceroot evals runs get evr_stub_1${read}`);
     },
   );
 
@@ -1870,7 +1917,7 @@ describe("evals run --upload", () => {
 
     expect(human.status).toBe(0);
     expect(human.stdout).toContain(
-      `  traceroot evals runs get evr_stub_1 --project ${STUB_PROJECT_ID}\nTraceRoot priced the run's LLM calls: task $0.0035, scorers $0.0012, total $0.0047.\n`,
+      `  traceroot evals runs get evr_stub_1\nTraceRoot priced the run's LLM calls: task $0.0035, scorers $0.0012, total $0.0047.\n`,
     );
     expect(machine.status).toBe(0);
     expect(json(machine.stdout)).toMatchObject({
@@ -1946,11 +1993,7 @@ describe("evals run --upload", () => {
       );
       expect(human.stdout).not.toContain("TraceRoot priced");
       expect(human.stdout).not.toContain("A cost is unknown");
-      expect(
-        human.stdout.endsWith(
-          `  traceroot evals runs get evr_stub_1 --project ${STUB_PROJECT_ID}\n`,
-        ),
-      ).toBe(true);
+      expect(human.stdout.endsWith("  traceroot evals runs get evr_stub_1\n")).toBe(true);
       expect(machine.status).toBe(0);
       expect(json(machine.stdout)).toMatchObject({
         runs: [
@@ -2158,9 +2201,7 @@ describe("evals run --upload", () => {
       "Regression check: failed against baseline run_first. 1 case and scorer pair newly fails.",
     );
     expect(run.stdout).toContain("Uploaded   run evr_stub_2\n");
-    expect(openCommand(run.stdout)).toBe(
-      `traceroot evals runs get evr_stub_2 --project ${STUB_PROJECT_ID}`,
-    );
+    expect(openCommand(run.stdout)).toBe("traceroot evals runs get evr_stub_2");
   });
 
   it("exits 17 naming an evaluation that finished without a TraceRoot run id", async () => {
