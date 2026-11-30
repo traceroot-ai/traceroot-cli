@@ -11,6 +11,7 @@ import {
   toDocument,
 } from "../../src/eval/report.js";
 import { type UsageBucket, emptyBucket } from "../../src/eval/usage.js";
+import type { Verdict } from "../../src/eval/verdict.js";
 import type { Sink } from "../../src/output.js";
 import { displayWidth } from "../../src/render/wrap.js";
 import { makeSecret } from "../../src/setup/secret.js";
@@ -376,6 +377,329 @@ describe("renderSummary on a narrow terminal", () => {
     expect(text).toContain(
       ["  SCORE   MEAN  SCORED  PASSED  FAILED", "  正确性  1     1 of 1  1       0"].join("\n"),
     );
+  });
+});
+
+describe("renderSummary's regression check", () => {
+  const BASE_ID = "run_01M8HD5AYQZ4K7N2B6C9X3VWTP";
+  const NEW_ID = "run_01M8HDCJ1WQ5R8T3M7D2Y6KHBS";
+
+  /** A run of `agent` whose cases give these scores, one case per list. */
+  function agent(id: string, scores: CaseScore[][], name = "agent"): SavedEvaluation {
+    return evaluation(
+      name,
+      id,
+      scores.map((given, n) => item(`case-${n}`, { scores: given })),
+    );
+  }
+
+  /** `runs` compared with `base`, with the verdict `changes` give: `ok` by default. */
+  function compared(
+    base: SavedEvaluation,
+    runs: SavedEvaluation[],
+    changes: Partial<Verdict> = {},
+  ): Report {
+    if (base.run === null) {
+      throw new Error("a baseline is a run that was read");
+    }
+    const verdict: Verdict = {
+      outcome: "ok",
+      newly_failing: [],
+      newly_errored: [],
+      changed: [],
+      not_comparable_reason: null,
+      payloads: "complete",
+      ...changes,
+    };
+    return {
+      ...report(runs),
+      outcome: verdict.outcome,
+      baseline: { id: base.event.local_run_id, path: base.path, run: base.run },
+      verdict,
+    };
+  }
+
+  /** The regression check as the summary prints it: from its label to the LLM use after it. */
+  function check(of: Report, columns?: number): string {
+    const text = summary(of, CWD, columns);
+    const start = text.indexOf("Regression check:");
+    return text.slice(start, text.indexOf("\n\nLLM use:", start));
+  }
+
+  const versioned = (scorer_version: string | null, of: CaseScore): CaseScore => ({
+    ...of,
+    scorer_version,
+  });
+
+  it("names both runs and puts each score's mean in both beside a passed verdict", () => {
+    const base = agent(BASE_ID, [
+      [
+        score("answer_correct", true, true),
+        score("required_tools", 0.5, null),
+        score("groundedness", 0.9, null),
+      ],
+    ]);
+    const current = agent(NEW_ID, [
+      [
+        score("answer_correct", true, true),
+        score("required_tools", 0.75, null),
+        score("groundedness", 0.8, null),
+      ],
+    ]);
+
+    expect(check(compared(base, [current]))).toBe(
+      [
+        "Regression check: passed. Nothing newly fails or newly errors.",
+        `Baseline   ${BASE_ID}`,
+        `Current    ${NEW_ID}`,
+        "",
+        "SCORE           BASELINE  CURRENT  CHANGE",
+        "answer_correct  1         1        0",
+        "required_tools  0.5       0.75     +0.25",
+        "groundedness    0.9       0.8      -0.1",
+      ].join("\n"),
+    );
+  });
+
+  it("reads two means that differ only by rounding as no change", () => {
+    const base = agent(BASE_ID, [[score("judge", 0.1, null)], [score("judge", 0.2, null)]]);
+    const current = agent(NEW_ID, [[score("judge", 0.15, null)], [score("judge", 0.15, null)]]);
+
+    expect(check(compared(base, [current]))).toContain(
+      ["SCORE  BASELINE  CURRENT  CHANGE", "judge  0.15      0.15     0"].join("\n"),
+    );
+  });
+
+  it("puts the means between a failed verdict and the pairs that newly fail", () => {
+    const base = agent(BASE_ID, [[score("judge", true, true)], [score("judge", true, true)]]);
+    const current = agent(NEW_ID, [[score("judge", true, true)], [score("judge", false, false)]]);
+
+    const text = check(
+      compared(base, [current], {
+        outcome: "regressed",
+        newly_failing: [
+          { case_id: "case-1", scorer_name: "judge", reason: "failed", value: false, error: null },
+        ],
+      }),
+    );
+
+    expect(text).toBe(
+      [
+        "Regression check: failed. 1 case and scorer pair newly fails.",
+        `Baseline   ${BASE_ID}`,
+        `Current    ${NEW_ID}`,
+        "",
+        "SCORE  BASELINE  CURRENT  CHANGE",
+        "judge  1         0.5      -0.5",
+        "",
+        "Newly failing",
+        "  CASE    SCORER  RESULT",
+        "  case-1  judge   failed: false",
+      ].join("\n"),
+    );
+  });
+
+  it("reads failed with every change 0 when a case newly errors, whose scores leave both means", () => {
+    const passing = [score("judge", true, true), score("length", 0.8, null)];
+    const base = agent(BASE_ID, [passing, passing]);
+    const current = evaluation("agent", NEW_ID, [
+      item("case-0", { scores: passing }),
+      item("case-1", { task_error: "TimeoutError: the model didn't answer" }),
+    ]);
+
+    const text = check(
+      compared(base, [current], {
+        outcome: "regressed",
+        newly_errored: [
+          {
+            case_id: "case-1",
+            task_error: "TimeoutError: the model didn't answer",
+            scorer_errors: [],
+          },
+        ],
+      }),
+    );
+
+    expect(text).toBe(
+      [
+        "Regression check: failed. 1 case newly errors.",
+        `Baseline   ${BASE_ID}`,
+        `Current    ${NEW_ID}`,
+        "",
+        "SCORE   BASELINE  CURRENT  CHANGE",
+        "judge   1         1        0",
+        "length  0.8       0.8      0",
+        "",
+        "Newly errored",
+        "  CASE    ERROR",
+        "  case-1  task: TimeoutError: the model didn't answer",
+      ].join("\n"),
+    );
+  });
+
+  it("names both runs and prints no table when neither run has a score", () => {
+    const base = agent(BASE_ID, [[], []]);
+    const current = agent(NEW_ID, [[], []]);
+
+    expect(check(compared(base, [current]))).toBe(
+      [
+        "Regression check: passed. Nothing newly fails or newly errors.",
+        `Baseline   ${BASE_ID}`,
+        `Current    ${NEW_ID}`,
+      ].join("\n"),
+    );
+  });
+
+  it("lists the current run's scores, then the baseline's own, with — for a run without one", () => {
+    const base = agent(BASE_ID, [[score("exact", true, true), score("legacy", 0.5, null)]]);
+    const current = agent(NEW_ID, [[score("fresh", 0.7, null), score("exact", true, true)]]);
+
+    expect(check(compared(base, [current]))).toContain(
+      [
+        "SCORE   BASELINE  CURRENT  CHANGE",
+        "fresh   —         0.7      —",
+        "exact   1         1        0",
+        "legacy  0.5       —        —",
+      ].join("\n"),
+    );
+  });
+
+  it("prints — for a score with no number or true/false, never 0", () => {
+    const base = agent(BASE_ID, [[score("tone", "warm", null), score("rating", "n/a", null)]]);
+    const current = agent(NEW_ID, [[score("tone", "cold", null), score("rating", 4, null)]]);
+
+    expect(check(compared(base, [current]))).toContain(
+      [
+        "SCORE   BASELINE  CURRENT  CHANGE",
+        "tone    —         —        —",
+        "rating  —         4        —",
+      ].join("\n"),
+    );
+  });
+
+  it("says new version for a score whose scorer versions differ, comparing them as sets", () => {
+    const base = agent(BASE_ID, [
+      [versioned("1", score("judge", 0.5, null)), score("exact", 0.5, null)],
+      [versioned("1", score("other", 0.5, null)), versioned("1", score("both", 0.5, null))],
+      [versioned("2", score("both", 0.5, null))],
+    ]);
+    const current = agent(NEW_ID, [
+      [versioned("2", score("judge", 0.8, null)), versioned("1", score("exact", 0.5, null))],
+      [versioned(null, score("other", 0.5, null)), versioned("2", score("both", 1, null))],
+      [versioned("1", score("both", 1, null)), versioned("2", score("both", 1, null))],
+    ]);
+
+    expect(check(compared(base, [current]))).toContain(
+      [
+        "SCORE  BASELINE  CURRENT  CHANGE",
+        "judge  0.5       0.8      new version",
+        "exact  0.5       0.5      new version",
+        "other  0.5       0.5      new version",
+        "both   0.5       1        +0.5",
+      ].join("\n"),
+    );
+  });
+
+  it("tables only the evaluation compared with the baseline, and names its run as current", () => {
+    const base = agent(BASE_ID, [[score("judge", 0.5, null)]]);
+    const first = agent("run_first", [[score("unrelated", 1, null)]], "first");
+    const current = agent(NEW_ID, [[score("judge", 0.75, null)]]);
+
+    const text = check(compared(base, [first, current]));
+
+    expect(text).toBe(
+      [
+        "Regression check: passed. Nothing newly fails or newly errors.",
+        `Baseline   ${BASE_ID}`,
+        `Current    ${NEW_ID}`,
+        "",
+        "SCORE  BASELINE  CURRENT  CHANGE",
+        "judge  0.5       0.75     +0.25",
+      ].join("\n"),
+    );
+  });
+
+  it("prints only the verdict when the compared run can't be read or isn't there", () => {
+    const base = agent(BASE_ID, [[score("judge", 0.5, null)]]);
+    const unread = { ...agent(NEW_ID, [[score("judge", 0.75, null)]]), run: null };
+    const other = agent(NEW_ID, [[score("judge", 0.75, null)]], "other");
+
+    for (const runs of [[unread], [other]]) {
+      const text = summary(compared(base, runs));
+      expect(text).toContain(
+        "\n\nRegression check: passed. Nothing newly fails or newly errors.\n\n",
+      );
+      expect(text).not.toContain("Baseline ");
+      expect(text).not.toContain("BASELINE");
+    }
+  });
+
+  it("keeps the sentence and prints no means without a baseline, for an interrupted run, or for runs it can't compare", () => {
+    const base = agent(BASE_ID, [[score("judge", 0.5, null)]]);
+    const current = agent(NEW_ID, [[score("judge", 0.75, null)]]);
+    const refused = compared(base, [current], {
+      outcome: "not_comparable",
+      not_comparable_reason: "the runs used different datasets",
+    });
+    const interrupted: Report = {
+      ...compared(base, [current]),
+      outcome: "interrupted",
+      verdict: null,
+      signal: "SIGINT",
+    };
+
+    expect(check(refused)).toBe(
+      `Regression check: not run, because the run can't be compared with baseline ${BASE_ID}: the runs used different datasets.`,
+    );
+    expect(check(report([current]))).toBe(
+      "Regression check: skipped, because no baseline was given.",
+    );
+    const stopped = summary(interrupted);
+    expect(stopped).toContain("\n\nInterrupted by SIGINT, so nothing was compared.\n\n");
+    for (const text of [check(refused), check(report([current])), stopped]) {
+      expect(text).not.toContain("Baseline ");
+      expect(text).not.toContain("BASELINE");
+    }
+  });
+
+  it("stacks the means on a narrow terminal, and puts an id that doesn't fit beside its label under it", () => {
+    const base = agent(BASE_ID, [
+      [
+        score("answer_correct", true, true),
+        score("required_tools", 0.5, null),
+        score("groundedness", 0.9, null),
+      ],
+    ]);
+    const current = agent(NEW_ID, [
+      [
+        score("answer_correct", true, true),
+        score("required_tools", 0.75, null),
+        score("groundedness", 0.8, null),
+      ],
+    ]);
+
+    const text = check(compared(base, [current]), 40);
+
+    expect(text).toBe(
+      [
+        "Regression check: passed. Nothing newly",
+        "  fails or newly errors.",
+        "Baseline",
+        `  ${BASE_ID}`,
+        "Current",
+        `  ${NEW_ID}`,
+        "",
+        "answer_correct",
+        "  baseline 1 · current 1 · change 0",
+        "required_tools",
+        "  baseline 0.5 · current 0.75",
+        "    change +0.25",
+        "groundedness",
+        "  baseline 0.9 · current 0.8",
+        "    change -0.1",
+      ].join("\n"),
+    );
+    expect(text.split("\n").filter((line) => displayWidth(line) > 40)).toEqual([]);
   });
 });
 
