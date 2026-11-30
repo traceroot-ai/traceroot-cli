@@ -227,9 +227,16 @@ describe("parseRunFile", () => {
 
     expect(parseRunFile(JSON.stringify(withoutTime)).created_at).toBeNull();
     expect(parseRunFile(JSON.stringify({ ...runFile, created_at: null })).created_at).toBeNull();
-    expect(() => parseRunFile(JSON.stringify({ ...runFile, created_at: 7 }))).toThrow(
-      'run file: "created_at" should be a string or null, found 7',
-    );
+  });
+
+  it("reads a created_at that isn't a string as null, and still reads the rest of the run file", () => {
+    const file = parseRunFile(JSON.stringify({ ...runFile, created_at: 1767225600000 }));
+
+    expect(file.created_at).toBeNull();
+    expect(file.evaluation_name).toBe("uppercase");
+    expect(
+      parseRunFile(JSON.stringify({ ...runFile, created_at: { at: "noon" } })).created_at,
+    ).toBeNull();
   });
 
   it("accepts a run without a dataset", () => {

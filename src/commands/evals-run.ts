@@ -62,6 +62,7 @@ import {
 } from "../eval/report.js";
 import { INTERRUPT_SIGNALS, runEvalRunner, runnerEnv } from "../eval/spawn.js";
 import {
+  type RunLoad,
   type SavedRun,
   type Verdict,
   compareRuns,
@@ -720,11 +721,11 @@ function compareFinished(
 /**
  * Picks the baseline for `--baseline latest` and compares the new run with it, as
  * {@link compareWithBaseline} compares a run given by id. The baseline is one evaluation's run, so
- * when several finished none is picked, and the reason names each one's latest earlier run to give
- * by id instead. The runs this run saved are never picked, even if one was listed in `earlier`.
- * Only the run picked has its case lines read, and when they can't be, nothing is compared: the
- * run is never swapped for an older one. The run picked goes into the report's `baseline` once it
- * is read, and what the search found into its `latest`.
+ * when several finished none is picked, and the reason names each one's latest earlier run, or
+ * says it has none, to give by id instead. The runs this run saved are never picked, even if one
+ * was listed in `earlier`. Only the run picked has its case lines read, and when it or they can't
+ * be read, nothing is compared: the run is never swapped for an older one. The run picked goes into
+ * the report's `baseline` once it is read, and what the search found into its `latest`.
  */
 function compareWithLatest(report: Report, runs: ReadEvaluation[], earlier: RunSnapshot): Verdict {
   const names = [...new Set(runs.map(({ event }) => event.name))];
@@ -742,28 +743,40 @@ function compareWithLatest(report: Report, runs: ReadEvaluation[], earlier: RunS
       "complete",
     );
   }
-  const { id, path } = only.run;
-  const load = loadRun(path);
+  const picked = only.run;
+  // A run file that names the evaluation but doesn't parse was picked without being read further.
+  const load: RunLoad =
+    picked.file === null
+      ? { ok: false, reason: "invalid", message: picked.problem }
+      : loadRun(picked.path);
   if (!load.ok) {
+    // The run file's payloads, as compareWithBaseline gives the baseline run file's; "complete"
+    // when the run file doesn't parse.
     return notComparable(
-      `the latest earlier run of ${JSON.stringify(only.evaluation)}, ${id}, can't be read: ${load.message}`,
-      "complete",
+      `the latest earlier run of ${JSON.stringify(only.evaluation)}, ${picked.id}, can't be read: ${load.message}`,
+      picked.file?.artifact.payloads ?? "complete",
     );
   }
-  report.baseline = { id, path, run: load.run };
+  report.baseline = { id: picked.id, path: picked.path, run: load.run };
   return compareWithBaseline(report.baseline, runs, report.failure !== null);
 }
 
 /**
  * Why `--baseline latest` picked no run when several evaluations finished: it compares one
  * evaluation's run. Names each evaluation with its latest earlier complete run, or says it has
- * none, so the run to compare with can be given by id.
+ * none, so the run to compare with can be given by id. A latest run whose run file doesn't parse
+ * is named as one that can't be read.
  */
 function severalReason(runs: ReadEvaluation[], found: LatestRun[]): string {
   const each = runs.map(({ event }) => {
     const run = found.find(({ evaluation }) => evaluation === event.name)?.run ?? null;
-    const latest =
-      run === null ? "no earlier complete run" : `latest earlier complete run: ${run.id}`;
+    let latest = "no earlier complete run";
+    if (run !== null) {
+      latest =
+        run.file === null
+          ? `latest earlier run can't be read: ${run.id}`
+          : `latest earlier complete run: ${run.id}`;
+    }
     return `${JSON.stringify(event.name)} (${latest})`;
   });
   return `${LATEST_FLAG} compares one evaluation, and ${runs.length} finished: ${each.join(", ")}; give the run to compare with as ${RUN_ID_FLAG}`;

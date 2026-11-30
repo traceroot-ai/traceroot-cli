@@ -333,12 +333,13 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   current directory, the path of a run file, or `latest`: the evaluation's
   latest earlier complete run saved there, picked once the run has finished.
   `latest` leaves out newer runs that didn't run every case and runs with no
-  readable time, and the summary names them and any saved run file it couldn't
-  read. It compares one evaluation, so when several finish it exits `2` and
-  names each one's latest run id to give instead. With no earlier complete run
-  it exits `4`, after the run is printed and saved, so the next run compares
-  with this one. A latest run that can't be read or compared is never swapped
-  for an older one. A run id gives a comparison that can be repeated, as in CI.
+  readable time, and the summary names them and any saved run file whose
+  evaluation it couldn't read. It compares one evaluation, so when several
+  finish it exits `2` and names each one's latest earlier run id, or says it has
+  none, to give instead. With no earlier complete run it exits `4`, after the
+  run is printed and saved, so the next run compares with this one if it ran
+  every case. A latest run that can't be read or compared is never swapped for
+  an older one. A run id gives a comparison that can be repeated, as in CI.
   A run file named `latest.json` is given by its path, as in
   `.traceroot/eval/runs/latest.json`.
 - **The summary** puts the results first: each evaluation's local run id, its
