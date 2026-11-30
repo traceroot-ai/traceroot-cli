@@ -1012,6 +1012,56 @@ describe("evals run --baseline latest", () => {
     });
   });
 
+  it("exits 2 naming the latest earlier run when its run file doesn't parse, and doesn't fall back to an older one", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_new", "2026-11-02T09:00:00.000000+00:00", [
+      ['"status": "completed",', ""],
+    ]);
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    const reason = `the latest earlier run of "uppercase", run_new, can't be read: ${join(project, RUNS, "run_new.json")}: run file: "status" is missing`;
+    expect(human.status).toBe(2);
+    expect(human.stdout).toContain(`\nRegression check: not run, because ${reason}.\n`);
+    expect(human.stdout).not.toContain("run_old");
+    expect(human.stdout).not.toContain("Couldn't read");
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      baseline: null,
+      verdict: {
+        newly_failing: [],
+        newly_errored: [],
+        changed: [],
+        not_comparable_reason: reason,
+        payloads: "complete",
+      },
+    });
+  });
+
+  it("gives the latest earlier run's payloads in the verdict when its case lines can't be read", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_new", "2026-11-02T09:00:00.000000+00:00", [
+      ['"payloads": "complete"', '"payloads": "truncated"'],
+    ]);
+    rmSync(join(project, RUNS, "run_new.cases.jsonl"));
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      verdict: {
+        not_comparable_reason: expect.stringContaining("run_new, can't be read"),
+        payloads: "truncated",
+      },
+    });
+  });
+
   it("leaves out a run with no readable time, names it, and compares with the latest run it can order", () => {
     pythonProject();
     saveEarlier(`${PYTHON}/all-pass`, "run_complete", "2026-11-01T09:00:00.000000+00:00");
@@ -1024,6 +1074,24 @@ describe("evals run --baseline latest", () => {
     expect(run.stdout).toContain("Baseline   run_complete · latest earlier run\n");
     expect(run.stdout).toContain(
       '\nLeft out a run of "uppercase" with no readable time: run_untimed.\n',
+    );
+    expect(run.stdout).not.toContain("Couldn't read");
+  });
+
+  it("leaves out a run whose created_at is a number as one with no readable time", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_complete", "2026-11-01T09:00:00.000000+00:00");
+    saveRun(`${PYTHON}/all-pass`, "run_number_time", [
+      [`"${RECORDED_CREATED_AT}"`, "1793523600000"],
+    ]);
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain("Baseline   run_complete · latest earlier run\n");
+    expect(run.stdout).toContain(
+      '\nLeft out a run of "uppercase" with no readable time: run_number_time.\n',
     );
     expect(run.stdout).not.toContain("Couldn't read");
   });
@@ -1110,6 +1178,30 @@ describe("evals run --baseline latest", () => {
 
     expect(run.status).toBe(2);
     expect(run.stdout).toContain("\nCouldn't read a saved run file: run_broken.\n");
+  });
+
+  it("says an evaluation's latest earlier run can't be read when several evaluations finished and its run file doesn't parse", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_upper_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_upper_new", "2026-11-02T09:00:00.000000+00:00", [
+      ['"status": "completed",', ""],
+    ]);
+    saveEarlier(`${PYTHON}/all-pass`, "run_second_now", "2026-11-03T09:00:00.000000+00:00", [
+      ['"uppercase"', '"second"'],
+    ]);
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_upper_now",
+      unfinished: true,
+      events: secondEvaluation("second", "run_second_now"),
+    });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(2);
+    expect(run.stdout).toContain(
+      `and 2 finished: "uppercase" (latest earlier run can't be read: run_upper_new), "second" (no earlier complete run); give the run`,
+    );
   });
 
   it("lists each evaluation that finished, so the count agrees when two share a name", () => {

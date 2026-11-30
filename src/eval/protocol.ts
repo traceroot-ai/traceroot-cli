@@ -140,7 +140,8 @@ export interface RunFile {
   evaluation_name: string;
   /**
    * When the run started, as the SDK wrote it: an ISO time both SDKs take when the evaluation
-   * starts. null when the file has none. `--baseline latest` orders an evaluation's runs by it.
+   * starts. null when the file has none, or has something other than a string: only
+   * `--baseline latest` reads it, to order an evaluation's runs, so it never fails the parse.
    */
   created_at: string | null;
   status: RunStatus;
@@ -291,7 +292,7 @@ export function parseRunFile(text: string): RunFile {
   const upload = file.nullableObject("upload");
   return {
     evaluation_name: file.string("evaluation_name"),
-    created_at: file.nullableString("created_at"),
+    created_at: stringOrNull(file.value("created_at")),
     status: file.oneOf("status", RUN_STATUSES),
     run_mode: file.oneOf("run_mode", RUN_MODES),
     is_final: file.boolean("is_final"),
@@ -308,6 +309,11 @@ export function parseRunFile(text: string): RunFile {
     },
     close_confirmed: upload?.value("close_confirmed") !== false,
   };
+}
+
+/** A string, or null for anything else. */
+function stringOrNull(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
 }
 
 /** A count of results, or 0 for anything else: an SDK that doesn't record it writes no key. */
