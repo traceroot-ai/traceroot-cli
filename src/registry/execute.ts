@@ -207,7 +207,7 @@ export async function executeTool(
 }
 
 const SQL_NARROW_HINT =
-  "Hint: filter on span_start_time or trace_start_time to scan less data (a trace_id filter alone does not narrow the scan), add a LIMIT, or select fewer columns.";
+  "Hint: filter on span_start_time or trace_start_time to scan less data, add a LIMIT, or select fewer columns.";
 
 function translate(err: unknown, transport: Transport, bearer: string, tool: string): unknown {
   if (err instanceof CliError) return err;
