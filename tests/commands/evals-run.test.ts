@@ -1918,6 +1918,8 @@ describe("evals run --upload", () => {
     const machine = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--json");
 
     expect(human.stdout).toContain("Uploaded   TraceRoot run #10 · evr_stub_1\n");
+    expect(machine.status).toBe(0);
+    expect(json(machine.stdout)).toMatchObject({ outcome: "ok" });
     expect(machine.stdout).not.toContain("run_number");
     expect(machine.stdout).not.toContain("TraceRoot run #");
   });

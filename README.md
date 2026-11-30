@@ -334,11 +334,12 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   case and error counts, the mean time a case took (its task and its scorers),
   and each score's mean. Then the regression check, then what the run took, then
   the run file and case file each evaluation saved (an uploaded run's TraceRoot
-  run and its number are printed under `Uploaded`), then the commands to run
-  next. Without `--baseline` the regression check says it was skipped, so an
-  exit `0` there isn't a claim that every case passed, and the commands to run
-  next start with the one that compares the next run with this one, unless the
-  run can't be a baseline, as a sampled or interrupted run can't.
+  run is printed under `Uploaded`, with its number when the read after the
+  upload returned one), then the commands to run next. Without `--baseline` the
+  regression check says it was skipped, so an exit `0` there isn't a claim that
+  every case passed, and the commands to run next start with the one that
+  compares the next run with this one, unless the run can't be a baseline, as a
+  sampled or interrupted run can't.
 - **What the run took** is how long it ran in all, apart from the mean time a
   case took, and each evaluation's LLM use as the SDK's runner counted it from
   the LLM calls its instrumentation saw: the calls, the input, output and total
