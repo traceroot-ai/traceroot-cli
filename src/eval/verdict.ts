@@ -311,8 +311,9 @@ export interface ComparisonCoverage {
   added: number;
   /**
    * The paired cases whose status is `errored` in both runs: the task or a scorer raised on them in
-   * each. A case whose task raised has no scores to pair, so it makes none of the pairs above. A
-   * case where only scorers raised still makes its pairs, which are counted above too.
+   * each. The pairs come from the baseline's scores and scorer errors, so a case whose task raised
+   * in the baseline makes none of the pairs above. Any other such case still makes its pairs, which
+   * are counted above too: as `unscored` when its task raised in the new run.
    */
   erroredBoth: number;
 }
