@@ -37,10 +37,12 @@ import {
 } from "./usage.js";
 import {
   type ChangedPair,
+  type ComparisonCoverage,
   type NewlyFailingPair,
   type SavedRun,
   type Verdict,
   casesPathOf,
+  comparisonCoverage,
   partialRunReason,
 } from "./verdict.js";
 
@@ -67,6 +69,12 @@ const LISTED_ERRORS = 10;
 
 /** How many run ids a note on `--baseline latest` lists before it counts the rest. */
 const LISTED_IDS = 3;
+
+/**
+ * How far apart two means can be and still read as the same: closer than this is floating-point
+ * noise, as between equal means summed in another order.
+ */
+const SAME_MEAN = 1e-9;
 
 /**
  * The `--baseline` that compares with the evaluation's latest earlier run saved here. Only this
@@ -336,12 +344,20 @@ export function toDocument(report: Report): Record<string, unknown> {
   };
 }
 
-/** Where the summary is printed from, which the paths and the commands it prints depend on. */
+/**
+ * Where the summary is printed from, which the paths and the commands it prints depend on, and how
+ * much of the regression check it prints.
+ */
 export interface SummaryContext {
   /** The CLI's environment, which says how to spell a command the summary prints. */
   env: NodeJS.ProcessEnv;
   /** The directory the CLI ran in, which the paths the summary prints are relative to. */
   cwd: string;
+  /**
+   * `--verbose`: the regression check tables every score's mean, unchanged ones too, where a check
+   * that passed tables only the ones that changed (see {@link meanTable}).
+   */
+  verbose?: boolean;
 }
 
 /** What the summary is fitted to. */
@@ -358,8 +374,9 @@ const LABEL_WIDTH = 11;
  * The summary on stdout, results first:
  * 1. each evaluation: its local run id and status, its cases and their mean time, each score's mean
  *    and what it is a mean of, and the cases that raised;
- * 2. the regression check: the verdict and each score's mean in the baseline and in this run, or
- *    that no baseline was given;
+ * 2. the regression check: the verdict, the two runs, how much of them it compared and what newly
+ *    fails or errors, then each score's mean in the baseline and in this run, or that no baseline
+ *    was given;
  * 3. what the run took: how long it ran, and each evaluation's LLM use (see {@link usageLines});
  * 4. what was saved: each run's run file and case file, and where an uploaded run went;
  * 5. what to do next: the command that compares the next run with this one, and the command that
@@ -559,9 +576,9 @@ export function displayPath(path: string, cwd: string): string {
 
 /**
  * The regression check, under its own label so it reads apart from the results: what comparing the
- * run with its baseline found, with each score's mean in both runs (see {@link meanLines}), or why
- * nothing was compared. With `--baseline latest`, notes on the runs it left out follow the check's
- * first lines (see {@link latestNotes}).
+ * run with its baseline found (see {@link comparedLines}), then the pairs that newly fail and the
+ * cases that newly error, or why nothing was compared. With `--baseline latest`, notes on the runs
+ * it left out follow the check's first lines (see {@link latestNotes}).
  */
 function verdictLines(report: Report, view: View): string[] {
   const { baseline, verdict, latest } = report;
@@ -607,35 +624,15 @@ function verdictLines(report: Report, view: View): string[] {
       ...notes,
     ];
   }
-  const lines: string[] = [];
-  if (verdict.outcome === "ok") {
-    lines.push(
-      ...prose(`${check} passed. Nothing newly fails or newly errors.`),
-      ...meanLines(baseline, report, notes, view),
-    );
-  } else {
-    const failing = verdict.newly_failing.length;
-    const errored = verdict.newly_errored.length;
-    const what: string[] = [];
-    const tables: string[] = [];
-    if (failing > 0) {
-      what.push(
-        `${failing} ${plural(failing, "case and scorer pair")} newly ${failing === 1 ? "fails" : "fail"}`,
-      );
-      tables.push("", view.bold("Newly failing"), ...failingTable(verdict.newly_failing, view));
-    }
-    if (errored > 0) {
-      what.push(
-        `${errored} ${plural(errored, "case")} newly ${errored === 1 ? "errors" : "error"}`,
-      );
-      tables.push("", view.bold("Newly errored"), ...erroredTable(verdict.newly_errored, view));
-    }
-    const found = what.join(", and ");
-    lines.push(
-      ...prose(`${check} failed. ${found.charAt(0).toUpperCase()}${found.slice(1)}.`),
-      ...meanLines(baseline, report, notes, view),
-      ...tables,
-    );
+  const lines = [
+    ...prose(`${check} ${verdict.outcome === "regressed" ? "failed" : "passed"}`),
+    ...comparedLines(baseline, verdict, report, notes, view),
+  ];
+  if (verdict.newly_failing.length > 0) {
+    lines.push("", view.bold("Newly failing"), ...failingTable(verdict.newly_failing, view));
+  }
+  if (verdict.newly_errored.length > 0) {
+    lines.push("", view.bold("Newly errored"), ...erroredTable(verdict.newly_errored, view));
   }
   const rescored = failingUnderNewVersion(verdict.changed);
   if (rescored.length > 0) {
@@ -643,7 +640,7 @@ function verdictLines(report: Report, view: View): string[] {
     lines.push(
       "",
       ...prose(
-        `${count} ${plural(count, "case and scorer pair")} that passed in the baseline run ${count === 1 ? "doesn't" : "don't"} pass under a new scorer version, which isn't a regression:`,
+        `${count} ${plural(count, "case/scorer pair")} that passed in the baseline run ${count === 1 ? "doesn't" : "don't"} pass under a new scorer version, which isn't a regression:`,
       ),
       ...failingTable(rescored, view),
     );
@@ -653,7 +650,7 @@ function verdictLines(report: Report, view: View): string[] {
     lines.push(
       "",
       ...prose(
-        `${changed} ${plural(changed, "score")} changed without regressing; --json lists ${changed === 1 ? "it" : "them"}.`,
+        `${changed} ${plural(changed, "case/scorer pair")} changed without regressing; --json lists ${changed === 1 ? "it" : "them"}.`,
       ),
     );
   }
@@ -669,26 +666,147 @@ function verdictLines(report: Report, view: View): string[] {
 }
 
 /**
- * The two runs the verdict compared, then `notes`, then each score's mean in both runs: the current
- * run's scores in their order, then the ones only the baseline has. The verdict is case-level, and
- * a mean can hide a case that fails, so the means explain the verdict without changing it. A score
- * missing from a run, or with no number or true/false, has no mean there and prints `—`. Only the
- * notes when the run compared with the baseline can't be read.
+ * What a check that ran compared, as one labelled block under its verdict: the two runs, how much
+ * of them it compared (see {@link coverageItems}), and how many pairs newly fail and cases newly
+ * error. Then `notes`, then each score's mean in both runs (see {@link meanTable}). Only the
+ * baseline, how many newly fail or error, then the notes, when the run compared with the baseline
+ * can't be read.
  *
  * A baseline `--baseline latest` picked is named as the latest earlier run, in two parts, so a
- * narrow terminal puts the label under the id rather than splitting it.
+ * narrow terminal puts the label under the id rather than splitting it. `Compared` and `Changes`
+ * are given in parts too, so a narrow terminal wraps them between their counts.
  */
-function meanLines(
+function comparedLines(
   baseline: Baseline,
+  verdict: Verdict,
   report: Report,
   notes: readonly string[],
   view: View,
 ): string[] {
+  const failing = verdict.newly_failing.length;
+  const errored = verdict.newly_errored.length;
+  const changes = labelled(
+    "Changes",
+    [
+      {
+        items: [
+          `${failing} newly failing ${plural(failing, "pair")}`,
+          `${errored} newly errored ${plural(errored, "case")}`,
+        ],
+        separator: " · ",
+      },
+    ],
+    "",
+    view.width,
+  );
+  const picked: LabelledValue =
+    report.latest === null
+      ? clean(baseline.id)
+      : { items: [clean(baseline.id), "latest earlier run"], separator: " · " };
+  const baselineLines = labelled("Baseline", [picked], "", view.width);
   const current = report.runs.find(({ event }) => event.name === baseline.run.file.evaluation_name);
   const run = current?.run ?? null;
   if (current === undefined || run === null) {
-    return [...notes];
+    return [...baselineLines, ...changes, ...notes];
   }
+  // Null only for runs that can't be paired, which a verdict that compared them never names.
+  const coverage = comparisonCoverage(baseline.run, run);
+  return [
+    ...baselineLines,
+    ...labelled("Current", [clean(current.event.local_run_id)], "", view.width),
+    ...labelled(
+      "Compared",
+      [coverage === null ? "—" : { items: coverageItems(coverage), separator: " · " }],
+      "",
+      view.width,
+    ),
+    ...changes,
+    ...notes,
+    ...meanTable(baseline.run, run, verdict, view),
+  ];
+}
+
+/**
+ * How much of the runs the check compared: the cases, then the case and scorer pairs compared
+ * directly, out of all of them when some weren't. Then each of these only when it isn't 0: the
+ * pairs under a new scorer version, the pairs not scored in one run, the scores that make no
+ * pair, and the cases whose status is `errored` in both runs, because the task or a scorer raised.
+ */
+function coverageItems(coverage: ComparisonCoverage): string[] {
+  const { cases, pairs, same, rescored, unscored, added, erroredBoth } = coverage;
+  const noun = plural(pairs, "case/scorer pair");
+  const items = [
+    `${cases} ${plural(cases, "case")}`,
+    same === pairs ? `${pairs} ${noun}` : `${same} of ${pairs} ${noun}`,
+  ];
+  if (rescored > 0) {
+    items.push(`${rescored} under a new scorer version`);
+  }
+  if (unscored > 0) {
+    items.push(`${unscored} not scored in one run`);
+  }
+  if (added > 0) {
+    items.push(`${added} only in this run`);
+  }
+  if (erroredBoth > 0) {
+    items.push(`${erroredBoth} errored in both runs`);
+  }
+  return items;
+}
+
+/**
+ * One score's mean in each run: undefined in a run that has no such score, and null in one that
+ * has it with no number or true/false.
+ */
+interface MeanRow {
+  name: string;
+  before: number | null | undefined;
+  after: number | null | undefined;
+  /**
+   * Whether the score is in both runs under different scorer versions, compared as sets, so its
+   * two means may measure different things.
+   */
+  rescored: boolean;
+}
+
+/**
+ * Each score's mean in both runs: the current run's scores in their order, then the ones only the
+ * baseline has. The verdict is case-level, and a mean can hide a case that fails, so the means
+ * explain the verdict without changing it. A check that failed tables every score, and so does
+ * `--verbose`. A check that passed tables only the scores that changed (see {@link isChanged}),
+ * with how many it leaves out under them, and no table when none changed.
+ */
+function meanTable(baseline: SavedRun, current: SavedRun, verdict: Verdict, view: View): string[] {
+  const rows = meanRows(baseline.cases, current.cases);
+  const shown =
+    verdict.outcome === "regressed" || view.verbose === true ? rows : rows.filter(isChanged);
+  if (shown.length === 0) {
+    return [];
+  }
+  const hidden = rows.length - shown.length;
+  return [
+    "",
+    ...fitTable(
+      ["SCORE", "BASELINE", "CURRENT", "CHANGE"],
+      shown.map((row) => [
+        clean(row.name),
+        formatMean(row.before),
+        formatMean(row.after),
+        meanChange(row),
+      ]),
+      { width: view.width, headerStyle: view.bold },
+    ),
+    ...(hidden === 0
+      ? []
+      : wrapLine(
+          `${hidden} unchanged ${plural(hidden, "score")} ${hidden === 1 ? "isn't" : "aren't"} shown; --verbose shows every score.`,
+          view.width,
+        )),
+  ];
+}
+
+/** Each score's {@link MeanRow}: the current run's scores in their order, then the baseline's own. */
+function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
   const means = (cases: CaseLine[]) =>
     new Map(scoreMeans(cases).map(({ name, mean }) => [name, mean]));
   // The scorer versions a score's values carry in a run, an unversioned scorer's null among them.
@@ -698,41 +816,34 @@ function meanLines(
         scores.flatMap((score) => (score.scorer_name === name ? [score.scorer_version] : [])),
       ),
     );
-  const was = means(baseline.run.cases);
-  const now = means(run.cases);
-  const rows = [...new Set([...now.keys(), ...was.keys()])].map((name) => {
-    const before = was.get(name) ?? null;
-    const after = now.get(name) ?? null;
-    const old = versions(baseline.run.cases, name);
-    const fresh = versions(run.cases, name);
-    const rescored = old.size !== fresh.size || [...old].some((version) => !fresh.has(version));
-    return [
-      clean(name),
-      formatMean(before),
-      formatMean(after),
-      meanChange(before, after, rescored),
-    ];
+  const was = means(baseline);
+  const now = means(current);
+  return [...new Set([...now.keys(), ...was.keys()])].map((name) => {
+    const old = versions(baseline, name);
+    const fresh = versions(current, name);
+    const differ = old.size !== fresh.size || [...old].some((version) => !fresh.has(version));
+    return {
+      name,
+      before: was.get(name),
+      after: now.get(name),
+      rescored: was.has(name) && now.has(name) && differ,
+    };
   });
-  const picked: LabelledValue =
-    report.latest === null
-      ? clean(baseline.id)
-      : { items: [clean(baseline.id), "latest earlier run"], separator: " · " };
-  const ids = [
-    ...labelled("Baseline", [picked], "", view.width),
-    ...labelled("Current", [clean(current.event.local_run_id)], "", view.width),
-    ...notes,
-  ];
-  if (rows.length === 0) {
-    return ids;
+}
+
+/**
+ * Whether a score's row shows a change: the score is in only one run, only one run has a mean for
+ * it, its scorer versions differ, or its two means are {@link SAME_MEAN} or more apart. A score in
+ * both runs with no mean in either, under the same versions, is unchanged.
+ */
+function isChanged({ before, after, rescored }: MeanRow): boolean {
+  if (rescored || before === undefined || after === undefined) {
+    return true;
   }
-  return [
-    ...ids,
-    "",
-    ...fitTable(["SCORE", "BASELINE", "CURRENT", "CHANGE"], rows, {
-      width: view.width,
-      headerStyle: view.bold,
-    }),
-  ];
+  if (before === null || after === null) {
+    return before !== after;
+  }
+  return Math.abs(after - before) >= SAME_MEAN;
 }
 
 /**
@@ -772,21 +883,20 @@ function someIds(ids: readonly string[]): string {
 }
 
 /**
- * How a score's mean changed from the baseline: `—` when either run has no mean for it,
- * `new version` when its scorer versions differ between the runs, whose means then measure
- * different things, and otherwise the difference, signed.
+ * How a score's mean changed from the baseline: `new version` when the score is in both runs under
+ * different scorer versions, whose means then measure different things, even when neither run has
+ * a mean for it; `—` when either run has no mean for it, as when the score is missing from one;
+ * and otherwise the difference, signed, or `0` for means closer than {@link SAME_MEAN}.
  */
-function meanChange(before: number | null, after: number | null, rescored: boolean): string {
-  if (before === null || after === null) {
-    return "—";
-  }
+function meanChange({ before, after, rescored }: MeanRow): string {
   if (rescored) {
     return "new version";
   }
+  if (before === null || before === undefined || after === null || after === undefined) {
+    return "—";
+  }
   const change = after - before;
-  // A difference this small is floating-point noise, as between equal means summed in another
-  // order.
-  if (Math.abs(change) < 1e-9) {
+  if (Math.abs(change) < SAME_MEAN) {
     return "0";
   }
   return `${change > 0 ? "+" : "-"}${formatMean(Math.abs(change))}`;

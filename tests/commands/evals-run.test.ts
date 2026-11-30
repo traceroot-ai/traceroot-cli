@@ -439,6 +439,17 @@ describe("evals run without a baseline", () => {
     expect(run.stdout).not.toContain("--baseline");
   });
 
+  it("prints the same summary with --verbose, which only the regression check reads", () => {
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_first" });
+
+    const plain = evalsRun("x_eval.py");
+    const verbose = evalsRun("x_eval.py", "--verbose");
+
+    expect(verbose.status).toBe(0);
+    expect(verbose.stdout).toBe(plain.stdout);
+  });
+
   it("writes one document on stdout under --json", () => {
     pythonProject();
     evalFile("x_eval.py", { replay: `${PYTHON}/one-fails`, run_id: "run_first" });
@@ -526,9 +537,11 @@ describe("evals run with a baseline", () => {
     expect(run.status).toBe(18);
     expect(run.stdout).toContain(
       [
-        "Regression check: failed. 1 case and scorer pair newly fails.",
+        "Regression check: failed",
         "Baseline   run_first",
         "Current    run_second",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    1 newly failing pair · 0 newly errored cases",
         "",
         "SCORE        BASELINE  CURRENT  CHANGE",
         "exact_match  1         0.667    -0.333",
@@ -587,7 +600,14 @@ describe("evals run with a baseline", () => {
 
     expect(run.status).toBe(18);
     expect(run.stdout).toContain(
-      "Regression check: failed. 2 case and scorer pairs newly fail, and 1 case newly errors.",
+      [
+        "Regression check: failed",
+        "Baseline   run_first",
+        "Current    run_second",
+        "Compared   3 cases · 4 of 6 case/scorer pairs · 2 not scored in one run",
+        "Changes    2 newly failing pairs · 1 newly errored case",
+        "",
+      ].join("\n"),
     );
     expect(run.stdout).toContain(
       `  ${BETA}  exact_match  task raised: ValueError: cannot convert 'beta'`,
@@ -615,8 +635,17 @@ describe("evals run with a baseline", () => {
     expect(run.stdout).toContain(
       `  Errors\n    CASE                     ERROR\n    ${BETA}  task: ValueError: cannot convert 'beta'\n`,
     );
+    // The case raised in both runs, so no scorer made a pair on it.
     expect(run.stdout).toContain(
-      "Regression check: passed. Nothing newly fails or newly errors.\nBaseline   run_first\n",
+      [
+        "Regression check: passed",
+        "Baseline   run_first",
+        "Current    run_second",
+        "Compared   3 cases · 4 case/scorer pairs · 1 errored in both runs",
+        "Changes    0 newly failing pairs · 0 newly errored cases",
+        "",
+        "The run took <elapsed> in all.",
+      ].join("\n"),
     );
   });
 
@@ -630,15 +659,17 @@ describe("evals run with a baseline", () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toContain(
       [
-        "Regression check: passed. Nothing newly fails or newly errors.",
+        "Regression check: passed",
         "Baseline   run_first",
         "Current    run_second",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    0 newly failing pairs · 0 newly errored cases",
         "",
         "SCORE        BASELINE  CURRENT  CHANGE",
         "exact_match  0.667     1        +0.333",
-        "not_empty    1         1        0",
+        "1 unchanged score isn't shown; --verbose shows every score.",
         "",
-        "1 score changed without regressing; --json lists it.",
+        "1 case/scorer pair changed without regressing; --json lists it.",
         "",
       ].join("\n"),
     );
@@ -663,22 +694,94 @@ describe("evals run with a baseline", () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toContain(
       [
-        "Regression check: passed. Nothing newly fails or newly errors.",
+        "Regression check: passed",
         "Baseline   run_first",
         "Current    run_second",
+        "Compared   3 cases · 3 of 6 case/scorer pairs · 3 under a new scorer version",
+        "Changes    0 newly failing pairs · 0 newly errored cases",
         "",
         "SCORE        BASELINE  CURRENT  CHANGE",
         "exact_match  1         0.667    new version",
-        "not_empty    1         1        0",
+        "1 unchanged score isn't shown; --verbose shows every score.",
         "",
-        "1 case and scorer pair that passed in the baseline run doesn't pass under a new scorer version, which isn't a regression:",
+        "1 case/scorer pair that passed in the baseline run doesn't pass under a new scorer version, which isn't a regression:",
         "  CASE                     SCORER       RESULT",
         `  ${BETA}  exact_match  failed: false`,
         "",
-        "3 scores changed without regressing; --json lists them.",
+        "3 case/scorer pairs changed without regressing; --json lists them.",
         "",
       ].join("\n"),
     );
+  });
+
+  it("prints a pass where nothing changed as a summary with no table, and exits 0", () => {
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_second" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "run_first");
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain(
+      [
+        "",
+        "Regression check: passed",
+        "Baseline   run_first",
+        "Current    run_second",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    0 newly failing pairs · 0 newly errored cases",
+        "",
+        "The run took <elapsed> in all.",
+      ].join("\n"),
+    );
+    expect(run.stdout).not.toContain("BASELINE");
+  });
+
+  it("tables every score with --verbose, and leaves the --json document and the exit code as they were", () => {
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_second" });
+    const args = ["x_eval.py", "--baseline", "run_first"];
+
+    const human = evalsRun(...args, "--verbose");
+    const machine = evalsRun(...args, "--json");
+    const verboseMachine = evalsRun(...args, "--json", "--verbose");
+
+    expect(human.status).toBe(0);
+    expect(human.stdout).toContain(
+      [
+        "Changes    0 newly failing pairs · 0 newly errored cases",
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+        "exact_match  1         1        0",
+        "not_empty    1         1        0",
+        "",
+        "The run took <elapsed> in all.",
+      ].join("\n"),
+    );
+    expect(machine.status).toBe(0);
+    expect(verboseMachine.status).toBe(0);
+    // The same document, key for key, but for how long the run took.
+    expect({ ...json(verboseMachine.stdout), elapsed_ms: 0 }).toEqual({
+      ...json(machine.stdout),
+      elapsed_ms: 0,
+    });
+  });
+
+  it("still exits 18 for a regression with --verbose, with the same table", () => {
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    evalFile("x_eval.py", { replay: `${PYTHON}/one-fails`, run_id: "run_second" });
+    const args = ["x_eval.py", "--baseline", "run_first"];
+
+    const plain = evalsRun(...args);
+    const verbose = evalsRun(...args, "--verbose");
+    const machine = evalsRun(...args, "--json", "--verbose");
+
+    expect(verbose.status).toBe(18);
+    expect(verbose.stdout).toBe(plain.stdout);
+    expect(machine.status).toBe(18);
+    expect(json(machine.stdout)).toMatchObject({ outcome: "regressed" });
   });
 
   it("reads a baseline from the path of its run file", () => {
@@ -759,9 +862,11 @@ describe("evals run --baseline latest", () => {
     expect(human.status).toBe(18);
     expect(human.stdout).toContain(
       [
-        "Regression check: failed. 1 case and scorer pair newly fails.",
+        "Regression check: failed",
         "Baseline   run_a_newer · latest earlier run",
         "Current    run_c_now",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    1 newly failing pair · 0 newly errored cases",
         "",
         "SCORE        BASELINE  CURRENT  CHANGE",
       ].join("\n"),
@@ -1036,9 +1141,11 @@ describe("evals run --baseline latest", () => {
     expect(run.status).toBe(18);
     expect(run.stdout).toContain(
       [
-        "Regression check: failed. 1 case and scorer pair newly fails.",
+        "Regression check: failed",
         "Baseline   run_complete · latest earlier run",
         "Current    run_now",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    1 newly failing pair · 0 newly errored cases",
         "Left out a newer run that didn't run every case: run_sampled.",
         "",
         "SCORE        BASELINE  CURRENT  CHANGE",
@@ -1057,11 +1164,41 @@ describe("evals run --baseline latest", () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toContain(
       [
-        "Regression check: passed. Nothing newly fails or newly errors.",
+        "Regression check: passed",
         "Baseline   run_complete · latest earlier run",
         "Current    run_now",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    0 newly failing pairs · 0 newly errored cases",
         "Couldn't read a saved run file: run_broken.",
         "",
+        "The run took <elapsed> in all.",
+      ].join("\n"),
+    );
+  });
+
+  it("tables every score after the notes with --verbose", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_complete", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/sampled`, "run_sampled", "2026-11-02T09:00:00.000000+00:00");
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest", "--verbose");
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain(
+      [
+        "Regression check: passed",
+        "Baseline   run_complete · latest earlier run",
+        "Current    run_now",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    0 newly failing pairs · 0 newly errored cases",
+        "Left out a newer run that didn't run every case: run_sampled.",
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+        "exact_match  1         1        0",
+        "not_empty    1         1        0",
+        "",
+        "The run took <elapsed> in all.",
       ].join("\n"),
     );
   });
@@ -1352,9 +1489,11 @@ describe("evals run when the runner fails after an evaluation finished", () => {
     expect(human.stdout).toContain("uppercase · local run run_second · completed\n");
     expect(human.stdout).toContain(
       [
-        "Regression check: failed. 1 case and scorer pair newly fails.",
+        "Regression check: failed",
         "Baseline   run_first",
         "Current    run_second",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    1 newly failing pair · 0 newly errored cases",
         "",
         "SCORE        BASELINE  CURRENT  CHANGE",
         "exact_match  1         0.667    -0.333",
@@ -1394,7 +1533,7 @@ describe("evals run when the runner fails after an evaluation finished", () => {
     expect(human.status).toBe(17);
     expect(human.stdout).toContain("uppercase · local run run_second · completed\n");
     expect(human.stdout).toContain(
-      "Regression check: passed. Nothing newly fails or newly errors.\n",
+      "Regression check: passed\nBaseline   run_first\nCurrent    run_second\n",
     );
     expect(human.stderr).toContain(`error: ${FATAL_ERROR}\n`);
     expect(machine.status).toBe(17);
@@ -2523,7 +2662,7 @@ describe("evals run --upload", () => {
     const machine = await evalsRunWith(uploadEnv(), ...args, "--json");
 
     expect(human.status).toBe(18);
-    expect(human.stdout).toContain("Regression check: failed. 1 case and scorer pair newly fails.");
+    expect(human.stdout).toContain("Regression check: failed\n");
     expect(human.stdout).toContain(
       "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them.\n",
     );
@@ -2580,7 +2719,7 @@ describe("evals run --upload", () => {
     expect(waited).toBeLessThan(1000);
     expect(status).toBe(18);
     const text = stripVTControlCharacters(out.data);
-    expect(text).toContain("Regression check: failed. 1 case and scorer pair newly fails.");
+    expect(text).toContain("Regression check: failed\n");
     expect(text).toContain(
       "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them.\n",
     );
@@ -2599,7 +2738,7 @@ describe("evals run --upload", () => {
     const run = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--baseline", "run_first");
 
     expect(run.status).toBe(18);
-    expect(run.stdout).toContain("Regression check: failed. 1 case and scorer pair newly fails.");
+    expect(run.stdout).toContain("Regression check: failed\n");
     expect(run.stdout).toContain("Uploaded   TraceRoot run evr_stub_2\n");
     expect(openCommand(run.stdout)).toBe("traceroot evals runs get evr_stub_2");
   });

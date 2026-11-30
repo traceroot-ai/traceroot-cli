@@ -1,8 +1,9 @@
 /**
- * `traceroot evals run <file> [--baseline <run id, path or latest>] [--upload]`: runs one
- * evaluation file on this machine through its SDK's own eval runner and, given a baseline run, says
- * whether a case newly fails or newly errors. With `--upload`, the runner also sends the run and
- * its traces to TraceRoot.
+ * `traceroot evals run <file> [--baseline <run id, path or latest>] [--upload] [--verbose]`: runs
+ * one evaluation file on this machine through its SDK's own eval runner and, given a baseline run,
+ * says whether a case newly fails or newly errors. With `--upload`, the runner also sends the run
+ * and its traces to TraceRoot. With `--verbose`, the summary's regression check tables every
+ * score's mean, unchanged ones too.
  *
  * The pieces live in src/eval: the lookup finds the runner, `runEvalRunner` runs it, without
  * credentials unless the run is uploaded, and reads its outcome, `latestRuns` finds the latest
@@ -106,6 +107,11 @@ export interface EvalsRunOptions {
   json: boolean;
   /** `--upload`: what the run is uploaded with. null keeps the run on this machine. */
   upload: UploadAccess | null;
+  /**
+   * `--verbose`: the summary's regression check tables every score's mean, unchanged ones too. It
+   * changes nothing else: not the verdict, the exit code or the `--json` document.
+   */
+  verbose?: boolean;
   /** Where the runner runs, and so where it saves its run. Relative paths resolve against it. */
   cwd: string;
   /** The CLI's environment, which the runner's is built from. */
@@ -152,6 +158,9 @@ const HELP = [
   "saved here, picked once the run has finished. A run id gives a comparison that",
   "can be repeated, as in CI.",
   "",
+  "The regression check shows only the scores that changed when it passes, and",
+  "every score when it fails or with --verbose.",
+  "",
   "--upload also sends the run and its traces to TraceRoot. That takes a project",
   "API key, from --api-key, --env-file, TRACEROOT_API_KEY, the config file",
   "traceroot login --api-key writes, or ./.env: a browser login can't upload. The",
@@ -193,15 +202,21 @@ export function registerEvalsRun(evals: Command): void {
       onceOption("--baseline"),
     )
     .option("--upload", "also upload the run and its traces to TraceRoot, with a project API key")
+    .option("--verbose", "show every score in the regression check, even unchanged ones")
     .allowExcessArguments(false)
     .addHelpText("after", HELP)
     .action(
-      async (file: string, opts: { baseline?: string; upload?: boolean }, command: Command) => {
+      async (
+        file: string,
+        opts: { baseline?: string; upload?: boolean; verbose?: boolean },
+        command: Command,
+      ) => {
         process.exitCode = await runEvalsRun({
           file,
           baseline: opts.baseline,
           json: command.optsWithGlobals().json === true,
           upload: opts.upload === true ? uploadAccess(command) : null,
+          verbose: opts.verbose === true,
           cwd: process.cwd(),
           env: process.env,
           writers: defaultWriters,
@@ -856,7 +871,11 @@ function print(report: Report, options: EvalsRunOptions): void {
   if (options.json) {
     writeJson(toDocument(report), options.writers);
   } else {
-    renderSummary(report, options.writers, { env: options.env, cwd: options.cwd });
+    renderSummary(report, options.writers, {
+      env: options.env,
+      cwd: options.cwd,
+      verbose: options.verbose === true,
+    });
   }
 }
 
