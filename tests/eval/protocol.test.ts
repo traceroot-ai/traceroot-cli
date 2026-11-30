@@ -138,6 +138,7 @@ const runFile = {
   kind: "eval_run",
   local_run_id: "run_00000000000000000000000001",
   run_id: null,
+  created_at: "2000-01-01T00:00:00.000000+00:00",
   evaluation_name: "uppercase",
   status: "completed_with_errors",
   run_mode: "full",
@@ -156,6 +157,7 @@ describe("parseRunFile", () => {
   it("reads the fields the CLI uses and nothing else", () => {
     expect(parseRunFile(JSON.stringify(runFile, null, 2))).toEqual({
       evaluation_name: "uppercase",
+      created_at: "2000-01-01T00:00:00.000000+00:00",
       status: "completed_with_errors",
       run_mode: "full",
       is_final: true,
@@ -218,6 +220,16 @@ describe("parseRunFile", () => {
     expect(() =>
       parseRunFile(JSON.stringify({ ...runFile, upload: { dashboard_url: 7 } })),
     ).toThrow('run file, upload: "dashboard_url" should be a string or null, found 7');
+  });
+
+  it("reads created_at as written, and as null when the file has none", () => {
+    const { created_at: _created, ...withoutTime } = runFile;
+
+    expect(parseRunFile(JSON.stringify(withoutTime)).created_at).toBeNull();
+    expect(parseRunFile(JSON.stringify({ ...runFile, created_at: null })).created_at).toBeNull();
+    expect(() => parseRunFile(JSON.stringify({ ...runFile, created_at: 7 }))).toThrow(
+      'run file: "created_at" should be a string or null, found 7',
+    );
   });
 
   it("accepts a run without a dataset", () => {
