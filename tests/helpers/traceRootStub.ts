@@ -36,6 +36,8 @@ export interface TraceRootStubOptions {
   failCompletion?: boolean;
   /** The `usage` a run read answers with. Without it the answer has none, as an older host's. */
   runUsage?: unknown;
+  /** The `run_number` a run read answers with; absent when undefined. */
+  runNumber?: number;
   /** Never answer a run read, as a host that stalls: the request stays open until the stub closes. */
   holdRunReads?: boolean;
 }
@@ -105,6 +107,7 @@ export async function startTraceRootStub(
           evaluation_run_id: id,
           evaluation_name: "uppercase",
           status: "completed",
+          ...(options.runNumber === undefined ? {} : { run_number: options.runNumber }),
           ...(options.runUsage === undefined ? {} : { usage: options.runUsage }),
         });
       } else if (route === `POST ${PUBLIC}/evaluation-runs`) {

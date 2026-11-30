@@ -3,7 +3,8 @@ import {
   type PricedUsage,
   isPriced,
   pricedCostLines,
-  readPricedUsage,
+  type UploadedRunRead,
+  readUploadedRuns,
 } from "../../src/eval/priced-cost.js";
 import type { UploadTarget } from "../../src/eval/spawn.js";
 import { makeSecret } from "../../src/setup/secret.js";
@@ -136,13 +137,19 @@ describe("isPriced", () => {
   });
 });
 
-describe("readPricedUsage", () => {
+describe("readUploadedRuns", () => {
   const KEY = "tr-fake-upload-0000";
   const target: UploadTarget = { host: "https://api.example/", apiKey: makeSecret(KEY) };
 
   /** What TraceRoot answers a run read with: the run, its usage among the rest. */
   const runRead = (id: string, u: unknown = usage()) =>
     jsonResponse({ evaluation_run_id: id, status: "completed", usage: u });
+
+  const read = (u: PricedUsage | null, runNumber: number | null = null) => ({
+    usage: u,
+    runNumber,
+  });
+  const UNREAD = read(null);
 
   const idOf = (call: FetchCall) => new URL(call.url).pathname.split("/").at(-1) ?? "";
 
@@ -153,14 +160,14 @@ describe("readPricedUsage", () => {
   it("reads each run once, at its path, with the upload key as the bearer", async () => {
     const fake = createFakeFetch((call) => runRead(idOf(call)));
 
-    const priced = await readPricedUsage(target, ["evr_1", "evr_2"], {
+    const priced = await readUploadedRuns(target, ["evr_1", "evr_2"], {
       fetchImpl: fake.fetchImpl,
     });
 
     expect(priced).toEqual(
       new Map([
-        ["evr_1", usage()],
-        ["evr_2", usage()],
+        ["evr_1", read(usage())],
+        ["evr_2", read(usage())],
       ]),
     );
     expect(fake.calls.map((call) => new URL(call.url).pathname).sort()).toEqual([
@@ -171,6 +178,33 @@ describe("readPricedUsage", () => {
       expect(call.init.method).toBe("GET");
       expect(new Headers(call.init.headers).get("authorization")).toBe(`Bearer ${KEY}`);
     }
+  });
+
+  it("returns the usage and the run number from one request per run", async () => {
+    const fake = createFakeFetch((call) =>
+      jsonResponse({ evaluation_run_id: idOf(call), run_number: 10, usage: usage() }),
+    );
+
+    const runs = await readUploadedRuns(target, ["evr_1"], { fetchImpl: fake.fetchImpl });
+
+    expect(runs).toEqual(new Map([["evr_1", read(usage(), 10)]]));
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it.each([
+    { found: "no run_number", body: {}, number: null },
+    { found: "a zero run_number", body: { run_number: 0 }, number: null },
+    { found: "a fractional run_number", body: { run_number: 2.5 }, number: null },
+    { found: "a negative run_number", body: { run_number: -3 }, number: null },
+    { found: "a string run_number", body: { run_number: "10" }, number: null },
+    { found: "an unsafe run_number", body: { run_number: 2 ** 60 }, number: null },
+    { found: "a run_number but no usage", body: { run_number: 7, usage: undefined }, number: 7 },
+  ])("reads the run number leniently: $found", async ({ body, number }) => {
+    const fake = createFakeFetch(() => jsonResponse({ evaluation_run_id: "evr_1", ...body }));
+
+    const runs = await readUploadedRuns(target, ["evr_1"], { fetchImpl: fake.fetchImpl });
+
+    expect(runs.get("evr_1")).toEqual(read(null, number));
   });
 
   it("maps a 500, a run without usage and a failed request each to null, and never throws", async () => {
@@ -189,7 +223,7 @@ describe("readPricedUsage", () => {
       }
     });
 
-    const priced = await readPricedUsage(
+    const priced = await readUploadedRuns(
       target,
       ["evr_500", "evr_bare", "evr_null", "evr_down", "evr_ok"],
       { fetchImpl: fake.fetchImpl },
@@ -197,23 +231,31 @@ describe("readPricedUsage", () => {
 
     expect(priced).toEqual(
       new Map([
-        ["evr_500", null],
-        ["evr_bare", null],
-        ["evr_null", null],
-        ["evr_down", null],
-        ["evr_ok", usage()],
+        ["evr_500", UNREAD],
+        ["evr_bare", UNREAD],
+        ["evr_null", UNREAD],
+        ["evr_down", UNREAD],
+        ["evr_ok", read(usage())],
       ]),
     );
+  });
+
+  it("gives nulls for a run that answers with an error status, even one with a run number", async () => {
+    const fake = createFakeFetch(() => jsonResponse({ run_number: 10, usage: usage() }, 404));
+
+    const runs = await readUploadedRuns(target, ["evr_1"], { fetchImpl: fake.fetchImpl });
+
+    expect(runs).toEqual(new Map([["evr_1", UNREAD]]));
   });
 
   it("gives null for every run when the host can't be read, without a request", async () => {
     const fake = createFakeFetch((call) => runRead(idOf(call)));
 
-    const priced = await readPricedUsage({ ...target, host: "not a host" }, ["evr_1"], {
+    const priced = await readUploadedRuns({ ...target, host: "not a host" }, ["evr_1"], {
       fetchImpl: fake.fetchImpl,
     });
 
-    expect(priced).toEqual(new Map([["evr_1", null]]));
+    expect(priced).toEqual(new Map([["evr_1", UNREAD]]));
     expect(fake.calls).toEqual([]);
   });
 
@@ -222,9 +264,9 @@ describe("readPricedUsage", () => {
     const fake = createFakeFetch((call) =>
       idOf(call) === "evr_ok" ? runRead("evr_ok") : new Promise<Response>(() => {}),
     );
-    let priced: Map<string, PricedUsage | null> | undefined;
+    let priced: Map<string, UploadedRunRead> | undefined;
 
-    void readPricedUsage(target, ["evr_ok", "evr_slow_1", "evr_slow_2"], {
+    void readUploadedRuns(target, ["evr_ok", "evr_slow_1", "evr_slow_2"], {
       fetchImpl: fake.fetchImpl,
       timeoutMs: 3000,
     }).then((result) => {
@@ -236,9 +278,9 @@ describe("readPricedUsage", () => {
 
     expect(priced).toEqual(
       new Map([
-        ["evr_ok", usage()],
-        ["evr_slow_1", null],
-        ["evr_slow_2", null],
+        ["evr_ok", read(usage())],
+        ["evr_slow_1", UNREAD],
+        ["evr_slow_2", UNREAD],
       ]),
     );
     // The reads still in flight are aborted, so no socket outlives the deadline.
@@ -253,9 +295,9 @@ describe("readPricedUsage", () => {
       idOf(call) === "evr_ok" ? runRead("evr_ok") : new Promise<Response>(() => {}),
     );
     const skip = new AbortController();
-    let priced: Map<string, PricedUsage | null> | undefined;
+    let priced: Map<string, UploadedRunRead> | undefined;
 
-    void readPricedUsage(target, ["evr_ok", "evr_slow"], {
+    void readUploadedRuns(target, ["evr_ok", "evr_slow"], {
       fetchImpl: fake.fetchImpl,
       signal: skip.signal,
     }).then((result) => {
@@ -268,8 +310,8 @@ describe("readPricedUsage", () => {
 
     expect(priced).toEqual(
       new Map([
-        ["evr_ok", usage()],
-        ["evr_slow", null],
+        ["evr_ok", read(usage())],
+        ["evr_slow", UNREAD],
       ]),
     );
     const slow = fake.calls.find((call) => idOf(call) === "evr_slow");
@@ -280,9 +322,9 @@ describe("readPricedUsage", () => {
   it("gives null at once when the caller's signal has already aborted", async () => {
     vi.useFakeTimers();
     const fake = createFakeFetch(() => new Promise<Response>(() => {}));
-    let priced: Map<string, PricedUsage | null> | undefined;
+    let priced: Map<string, UploadedRunRead> | undefined;
 
-    void readPricedUsage(target, ["evr_1"], {
+    void readUploadedRuns(target, ["evr_1"], {
       fetchImpl: fake.fetchImpl,
       signal: AbortSignal.abort(),
     }).then((result) => {
@@ -290,7 +332,7 @@ describe("readPricedUsage", () => {
     });
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(priced).toEqual(new Map([["evr_1", null]]));
+    expect(priced).toEqual(new Map([["evr_1", UNREAD]]));
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -298,7 +340,7 @@ describe("readPricedUsage", () => {
     vi.useFakeTimers();
     const fake = createFakeFetch((call) => runRead(idOf(call)));
 
-    await readPricedUsage(target, ["evr_1"], { fetchImpl: fake.fetchImpl });
+    await readUploadedRuns(target, ["evr_1"], { fetchImpl: fake.fetchImpl });
 
     expect(vi.getTimerCount()).toBe(0);
   });

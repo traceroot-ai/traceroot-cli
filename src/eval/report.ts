@@ -167,6 +167,11 @@ export interface Report {
    * interrupted run.
    */
   priced: Map<string, PricedUsage | null> | null;
+  /**
+   * The run number of each uploaded run, by TraceRoot run id, from the same read as `priced`. A run
+   * the read answered without one is missing from it. null when no run was read.
+   */
+  runNumbers: Map<string, number> | null;
 }
 
 /** The evaluations that finished without a TraceRoot run id. */
@@ -311,8 +316,8 @@ const LABEL_WIDTH = 11;
 
 /**
  * The summary on stdout, results first:
- * 1. each evaluation: its run id and status, its cases and their mean time, each score's mean and
- *    what it is a mean of, and the cases that raised;
+ * 1. each evaluation: its local run id and status, its cases and their mean time, each score's mean
+ *    and what it is a mean of, and the cases that raised;
  * 2. the regression check: the verdict, or that no baseline was given;
  * 3. what the run took: how long it ran, and each evaluation's LLM use (see {@link usageLines});
  * 4. what was saved: each run's run file and case file, and where an uploaded run went;
@@ -354,7 +359,11 @@ function evaluationLines(saved: SavedEvaluation, report: Report, view: View): st
   const duration = run === null ? null : meanDuration(run.cases).mean;
   const lines = [
     ...wrapItems(
-      [view.bold(clean(event.name)), clean(event.local_run_id), event.status.replaceAll("_", " ")],
+      [
+        view.bold(clean(event.name)),
+        `local run ${clean(event.local_run_id)}`,
+        event.status.replaceAll("_", " "),
+      ],
       view.width,
     ),
     ...wrapItems(
@@ -597,9 +606,10 @@ function verdictLines(report: Report, view: View): string[] {
 
 /**
  * Where each run was saved, its run file and case file relative to where the CLI ran, and for an
- * uploaded run, its TraceRoot run id and the link TraceRoot gave it. The link is the one the run
- * file saved, as TraceRoot gave it to the runner; the CLI never builds one from an id and a host.
- * Then the evaluations an upload left behind. A file of several evaluations names each one.
+ * uploaded run, its TraceRoot run id, its run number when the read made after the upload gave one,
+ * and the link TraceRoot gave it. The link is the one the run file saved, as TraceRoot gave it to
+ * the runner; the CLI never builds one from an id and a host. Then the evaluations an upload left
+ * behind. A file of several evaluations names each one.
  */
 function savedLines(report: Report, view: View): string[] {
   const { upload, runs, outcome, runner } = report;
@@ -621,10 +631,17 @@ function savedLines(report: Report, view: View): string[] {
     );
     if (upload !== null && event.run_id !== null) {
       const url = uploadedRunUrl(event, run);
+      const number = report.runNumbers?.get(event.run_id);
+      const id = clean(event.run_id);
+      // Two parts, so a narrow terminal puts the id on a line of its own rather than splitting it.
+      const uploadedRun: LabelledValue =
+        number === undefined
+          ? { items: ["TraceRoot run", id], separator: " " }
+          : { items: [`TraceRoot run #${number}`, id], separator: " · " };
       lines.push(
         ...labelled(
           "Uploaded",
-          [`run ${clean(event.run_id)}`, ...(url === null ? [] : [clean(url)])],
+          [uploadedRun, ...(url === null ? [] : [clean(url)])],
           indent,
           view.width,
         ),
@@ -653,24 +670,40 @@ function savedLines(report: Report, view: View): string[] {
   return lines;
 }
 
+/** A value {@link labelled} prints: one string, or parts it may put on lines of their own. */
+type LabelledValue = string | { items: readonly string[]; separator: string };
+
 /**
  * A label and its values, each value whole on its own line: beside the label when the first fits
- * there, with the rest under it, and otherwise each on a line under the label.
+ * there, with the rest under it, and otherwise each on a line under the label. A value given as
+ * parts is joined with its separator; under the label, one that doesn't fit wraps between its
+ * parts (see {@link wrapItems}).
  */
 function labelled(
   label: string,
-  values: readonly string[],
+  values: readonly LabelledValue[],
   indent: string,
   width: number | undefined,
 ): string[] {
+  const whole = (value: LabelledValue): string =>
+    typeof value === "string" ? value : value.items.join(value.separator);
   const beside = `${indent}${label.padEnd(LABEL_WIDTH)}`;
   const fits = values.every(
-    (value) => width === undefined || beside.length + displayWidth(value) <= width,
+    (value) => width === undefined || beside.length + displayWidth(whole(value)) <= width,
   );
   if (fits) {
-    return values.map((value, i) => `${i === 0 ? beside : " ".repeat(beside.length)}${value}`);
+    return values.map(
+      (value, i) => `${i === 0 ? beside : " ".repeat(beside.length)}${whole(value)}`,
+    );
   }
-  return [`${indent}${label}`, ...values.map((value) => `${indent}  ${value}`)];
+  return [
+    `${indent}${label}`,
+    ...values.flatMap((value) =>
+      typeof value === "string"
+        ? [`${indent}  ${value}`]
+        : wrapItems(value.items, width, { indent: `${indent}  `, separator: value.separator }),
+    ),
+  ];
 }
 
 /**
