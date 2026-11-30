@@ -334,12 +334,13 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   case and error counts, the mean time a case took (its task and its scorers),
   and each score's mean. Then the regression check, which shows each score's
   mean in the baseline and in this run, then what the run took, then the run
-  file and case file each evaluation saved (an uploaded run's TraceRoot run and
-  its number are printed under `Uploaded`), then the commands to run next.
-  Without `--baseline` the regression check says it was skipped, so an exit `0`
-  there isn't a claim that every case passed, and the commands to run next start
-  with the one that compares the next run with this one, unless the run can't be
-  a baseline, as a sampled or interrupted run can't.
+  file and case file each evaluation saved (an uploaded run's TraceRoot run is
+  printed under `Uploaded`, with its number when the read after the upload
+  returned one), then the commands to run next. Without `--baseline` the
+  regression check says it was skipped, so an exit `0` there isn't a claim that
+  every case passed, and the commands to run next start with the one that
+  compares the next run with this one, unless the run can't be a baseline, as a
+  sampled or interrupted run can't.
 - **What the run took** is how long it ran in all, apart from the mean time a
   case took, and each evaluation's LLM use as the SDK's runner counted it from
   the LLM calls its instrumentation saw: the calls, the input, output and total
@@ -435,13 +436,15 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
   files it saved, and ends with the command that reads it. The link is the one
   TraceRoot gave the run; a host that gives none gets the id alone. The command is
   `traceroot evals runs get <id>`. It adds `--project <project id>` unless the
-  read, run in the same shell, would use the key the run was uploaded with: a
-  browser login or `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config
-  file's key and `./.env`'s, and a read under a login needs a project. It
-  repeats `--host` and `--env-file` when the host or the key came from them, and
-  when the key came from `--api-key` it adds `--api-key <key>`, never the key
-  itself. Like the hint for a missing key, it's spelled the way the CLI was
-  started: under npx, as `npx -y traceroot-cli@<version> …`.
+  read, run in the same shell, would use the key the run was uploaded with, as a
+  read under a browser login or `TRACEROOT_TOKEN` needs a project. A login or
+  `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config file's key and
+  `./.env`'s; only `--api-key`, or a key in an `--env-file` with no
+  `TRACEROOT_TOKEN` in that file, outranks them. It repeats `--host` and
+  `--env-file` when the host or the key came from them, and when the key came
+  from `--api-key` it adds `--api-key <key>`, never the key itself. Like the
+  hint for a missing key, it's spelled the way the CLI was started: under npx,
+  as `npx -y traceroot-cli@<version> …`.
 - **The summary shows the cost TraceRoot priced the run's LLM calls at** in the
   LLM use table, as an `estimated cost` row with the task's and the scorers'
   cost, and an `estimated total` under the table when both show. The CLI reads
