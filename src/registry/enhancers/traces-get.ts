@@ -34,7 +34,7 @@ export interface RunGetDeps {
   json: boolean;
   writers: Writers;
   /** True when the user passed `--fields` (any value); suppresses the span I/O notice. */
-  fieldsPassed?: boolean;
+  fieldsPassed: boolean;
   /** Best-effort finding lookup; resolves to null when there is none. */
   getFinding: (traceId: string) => Promise<FindingDetail | null>;
 }
@@ -160,9 +160,12 @@ export async function runGet(trace: TraceDetail, deps: RunGetDeps): Promise<void
  * indistinguishable from "never stored".
  */
 function noteSpanIoOmitted(trace: TraceDetail, deps: RunGetDeps): void {
-  if (deps.fieldsPassed === true || trace.spans.length === 0) return;
+  if (deps.fieldsPassed || trace.spans.length === 0) return;
+  // Text mode never renders span input/output/metadata, so point at --json there.
   logProgress(
-    "span input, output and metadata were not requested — pass --fields full to include them",
+    deps.json
+      ? "span input, output and metadata were not requested — pass --fields full to include them"
+      : "span input, output and metadata are not shown here — use --json --fields full to read them",
     deps.writers,
   );
 }
