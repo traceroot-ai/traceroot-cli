@@ -40,13 +40,16 @@ function cellText(value: unknown): string {
 /**
  * A field's value as text. A field the API names as a time (`create_time`,
  * `updated_at`, `last_evaluated_at`) prints in local time with its zone, as the
- * curated commands print one. The key decides, not how the value looks, so a
- * name or a description that reads like a date prints as sent, and so does a
- * time that does not parse. A nested object or list prints as JSON, with the
- * times inside it as the server sent them.
+ * curated commands print one. The key decides, so a name or a description that
+ * reads like a date prints as sent. The value must also start with a date, as
+ * every time the API sends does: `Date` reads `10` or `May 5` as a day in 2001,
+ * so anything else under a time name prints as sent too. A nested object or
+ * list prints as JSON, with the times inside it as the server sent them.
  */
 function fieldText(key: string, value: unknown): string {
-  if (typeof value === "string" && /_(time|at)$/.test(key)) return formatTimestamp(value);
+  if (typeof value === "string" && /_(time|at)$/.test(key) && /^\d{4}-\d{2}-\d{2}/.test(value)) {
+    return formatTimestamp(value);
+  }
   return cellText(value);
 }
 

@@ -217,6 +217,20 @@ describe("renderDefault times", () => {
     );
   });
 
+  it("leaves a value under a time name as sent unless it starts with a date", () => {
+    // `Date` reads each of these as a day in 2001.
+    vi.stubEnv("TZ", "America/New_York");
+    const w = writers();
+    renderDefault(
+      { started_at: "10", ended_at: "May 5", update_time: "abc 12" },
+      { json: false, writers: w.writers, args: {} },
+    );
+    expect(w.out.data).not.toContain("2001");
+    expect(w.out.data).toContain("10\n");
+    expect(w.out.data).toContain("May 5\n");
+    expect(w.out.data).toContain("abc 12\n");
+  });
+
   it("prints a dash for a missing time", () => {
     vi.stubEnv("TZ", "America/New_York");
     const w = writers();
