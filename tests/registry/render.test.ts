@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { renderDashboard } from "../../src/registry/enhancers/dashboards-get.js";
 import { renderDefault } from "../../src/registry/render.js";
 import { withoutForcedColor } from "../helpers/plainColor.js";
 import { StringSink } from "../helpers/stringSink.js";
@@ -70,6 +71,7 @@ describe("renderDefault", () => {
   });
 
   it("names ids and times as the curated commands do, and shows a missing value as a dash", () => {
+    vi.stubEnv("TZ", "UTC");
     const w = writers();
     renderDefault(
       {
@@ -81,18 +83,19 @@ describe("renderDefault", () => {
       { json: false, writers: w.writers, args: {} },
     );
     expect(w.out.data).toBe(
-      'Detector ID:         d-1\nRun IDs:             ["r-1"]\nUpdated:             2026-11-17T00:00:00Z\nTrigger conditions:  —\n',
+      'Detector ID:         d-1\nRun IDs:             ["r-1"]\nUpdated:             2026-11-17 00:00:00 UTC\nTrigger conditions:  —\n',
     );
   });
 
   it("names a record's own id for its tool, and the API's create and update times as Created and Updated", () => {
+    vi.stubEnv("TZ", "UTC");
     const w = writers();
     renderDefault(
       { id: "d-1", create_time: "2026-11-01T00:00:00Z", update_time: "2026-11-02T00:00:00Z" },
       { json: false, writers: w.writers, args: {}, tool: "get_widget" },
     );
     expect(w.out.data).toBe(
-      "Widget ID:  d-1\nCreated:    2026-11-01T00:00:00Z\nUpdated:    2026-11-02T00:00:00Z\n",
+      "Widget ID:  d-1\nCreated:    2026-11-01 00:00:00 UTC\nUpdated:    2026-11-02 00:00:00 UTC\n",
     );
   });
 
@@ -134,6 +137,150 @@ describe("renderDefault", () => {
     // Falls through to the key/value renderer instead of fabricating
     // per-character index columns.
     expect(w.out.data).toBe('Data:  ["a","b"]\n');
+    expect(w.err.data).toBe("");
+  });
+});
+
+// withoutForcedColor() restores every stubbed variable after each test, TZ included.
+describe("renderDefault times", () => {
+  const SENT = "2026-11-17T02:44:22.118000Z";
+
+  it("prints a time in local time with its zone", () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const w = writers();
+    renderDefault(
+      { id: "seed-3-p-1", title: "p95 latency", create_time: SENT, update_time: SENT },
+      { json: false, writers: w.writers, args: {}, tool: "get_widget" },
+    );
+    expect(w.out.data).toBe(
+      [
+        "Widget ID:  seed-3-p-1",
+        "Title:      p95 latency",
+        "Created:    2026-11-16 21:44:22 EST",
+        "Updated:    2026-11-16 21:44:22 EST",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("prints a time exactly as dashboards get prints it", () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const generic = writers();
+    renderDefault(
+      { update_time: SENT },
+      { json: false, writers: generic.writers, args: {}, tool: "get_widget" },
+    );
+    const curated = writers();
+    renderDashboard({ id: "default_p-1", update_time: SENT }, curated.writers);
+    // The value after the label; the two blocks pad their labels to different widths.
+    const updated = (text: string) =>
+      text
+        .split("\n")
+        .find((line) => line.startsWith("Updated:"))
+        ?.replace(/^Updated: +/, "");
+    expect(updated(generic.out.data)).toBe("2026-11-16 21:44:22 EST");
+    expect(updated(curated.out.data)).toBe(updated(generic.out.data));
+  });
+
+  it("reads a time the server sent without a zone as UTC, and follows the local zone", () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    const w = writers();
+    renderDefault(
+      { created_at: "2026-11-20T15:05:00.412873", updated_at: "2026-11-21T09:30:00.118000" },
+      { json: false, writers: w.writers, args: {} },
+    );
+    expect(w.out.data).toBe(
+      "Created:  2026-11-20 20:35:00 GMT+5:30\nUpdated:  2026-11-21 15:00:00 GMT+5:30\n",
+    );
+  });
+
+  it("leaves a value that is not a time as the server sent it", () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const w = writers();
+    renderDefault(
+      {
+        name: "2026-11-17T02:44:22Z",
+        description: "Rebuilt on 2026-11-17T02:44:22Z",
+        last_evaluated_at: "never",
+        sample_rate: 100,
+      },
+      { json: false, writers: w.writers, args: {} },
+    );
+    expect(w.out.data).toBe(
+      [
+        "Name:            2026-11-17T02:44:22Z",
+        "Description:     Rebuilt on 2026-11-17T02:44:22Z",
+        "Last evaluated:  never",
+        "Sample rate:     100",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("prints a dash for a missing time", () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const w = writers();
+    renderDefault(
+      { updated_at: null, create_time: "" },
+      { json: false, writers: w.writers, args: {} },
+    );
+    expect(w.out.data).toBe("Updated:  —\nCreated:  —\n");
+  });
+
+  it("leaves the times inside a nested object as JSON, as the server sent them", () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const w = writers();
+    renderDefault(
+      {
+        window: {
+          start_time: "2026-11-30T14:00:00Z",
+          end_time: "2026-12-01T14:00:00Z",
+          range: "24h",
+          clamped: false,
+        },
+      },
+      { json: false, writers: w.writers, args: {} },
+    );
+    expect(w.out.data).toBe(
+      'Window:  {"start_time":"2026-11-30T14:00:00Z","end_time":"2026-12-01T14:00:00Z","range":"24h","clamped":false}\n',
+    );
+  });
+
+  it("prints the times in a list's table in local time with their zone, and a missing one as an empty cell", () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const w = writers();
+    renderDefault(
+      {
+        data: [
+          { session_id: "s-1", first_trace_time: SENT, last_trace_time: "2026-11-17T03:10:05Z" },
+          { session_id: "s-2", first_trace_time: SENT, last_trace_time: null },
+        ],
+        meta: { page: 1, limit: 50, total: 2 },
+      },
+      { json: false, writers: w.writers, args: {} },
+    );
+    expect(w.out.data).toBe(
+      [
+        "SESSION ID  FIRST TRACE TIME         LAST TRACE TIME",
+        "s-1         2026-11-16 21:44:22 EST  2026-11-16 22:10:05 EST",
+        "s-2         2026-11-16 21:44:22 EST",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("--json writes every time as the server sent it", () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const w = writers();
+    const payload = {
+      id: "seed-3-p-1",
+      create_time: SENT,
+      updated_at: "2026-11-21T09:30:00.118000",
+    };
+    renderDefault(payload, { json: true, writers: w.writers, args: {}, tool: "get_widget" });
+    expect(w.out.data).toBe(
+      '{"id":"seed-3-p-1","create_time":"2026-11-17T02:44:22.118000Z","updated_at":"2026-11-21T09:30:00.118000"}\n',
+    );
     expect(w.err.data).toBe("");
   });
 });

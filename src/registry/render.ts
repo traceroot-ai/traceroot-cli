@@ -2,7 +2,7 @@ import { type Writers, logProgress, writeJson } from "../output.js";
 import { renderFields } from "../render/fields.js";
 import { createStyler } from "../render/style.js";
 import { renderTable } from "../render/table.js";
-import { plural } from "../util/index.js";
+import { formatTimestamp, plural } from "../util/index.js";
 
 export interface DefaultRenderOptions {
   json: boolean;
@@ -38,10 +38,24 @@ function cellText(value: unknown): string {
 }
 
 /**
+ * A field's value as text. A field the API names as a time (`create_time`,
+ * `updated_at`, `last_evaluated_at`) prints in local time with its zone, as the
+ * curated commands print one. The key decides, not how the value looks, so a
+ * name or a description that reads like a date prints as sent, and so does a
+ * time that does not parse. A nested object or list prints as JSON, with the
+ * times inside it as the server sent them.
+ */
+function fieldText(key: string, value: unknown): string {
+  if (typeof value === "string" && /_(time|at)$/.test(key)) return formatTimestamp(value);
+  return cellText(value);
+}
+
+/**
  * Generic renderer for generated commands: `--json` emits the raw response;
  * list-shaped payloads (`{data: [...]}`) become the standard table + count
- * footer; anything else becomes an aligned key/value block. Enhancers replace
- * this per tool when curated output is required.
+ * footer; anything else becomes an aligned key/value block. Times print in
+ * local time with their zone in both. Enhancers replace this per tool when
+ * curated output is required.
  */
 export function renderDefault(payload: unknown, opts: DefaultRenderOptions): void {
   if (opts.json) {
@@ -67,7 +81,7 @@ function renderListPayload(payload: ListShape, opts: DefaultRenderOptions): void
   }
   if (keys.length > 0) {
     const headers = keys.map((key) => key.replaceAll("_", " ").toUpperCase());
-    const rows = payload.data.map((item) => keys.map((key) => cellText(item[key])));
+    const rows = payload.data.map((item) => keys.map((key) => fieldText(key, item[key])));
     const styler = createStyler(writers.out);
     writers.out.write(`${renderTable(headers, rows, { headerStyle: styler.bold })}\n`);
   }
@@ -117,11 +131,11 @@ function labelFor(key: string): string {
  * A missing value prints `—`, and an empty list or object `(none)`, as in the
  * curated commands.
  */
-function valueText(value: unknown): string {
+function valueText(key: string, value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   if (Array.isArray(value) && value.length === 0) return "(none)";
   if (isPlainObject(value) && Object.keys(value).length === 0) return "(none)";
-  return cellText(value);
+  return fieldText(key, value);
 }
 
 function renderObjectPayload(payload: unknown, opts: DefaultRenderOptions): void {
@@ -135,7 +149,10 @@ function renderObjectPayload(payload: unknown, opts: DefaultRenderOptions): void
   const noun = opts.tool?.match(/^[a-z]+_(.+)$/)?.[1];
   const idKey = noun === undefined ? "id" : `${noun}_id`;
   const fields = Object.entries(payload as Record<string, unknown>).map(
-    ([key, value]): [string, string] => [labelFor(key === "id" ? idKey : key), valueText(value)],
+    ([key, value]): [string, string] => [
+      labelFor(key === "id" ? idKey : key),
+      valueText(key, value),
+    ],
   );
   renderFields(fields, writers);
 }
