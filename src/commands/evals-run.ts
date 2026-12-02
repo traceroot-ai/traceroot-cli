@@ -42,11 +42,12 @@ import {
   reportError,
   writeJson,
 } from "../output.js";
-import { clean, compact, formatMean, plural } from "../registry/enhancers/eval-reads.js";
+import { clean, compact, formatMean } from "../registry/enhancers/eval-reads.js";
 import { onceOption } from "../registry/flags.js";
 import { createStyler } from "../render/style.js";
 import { renderTable } from "../render/table.js";
 import type { StackLanguage } from "../setup/types.js";
+import { plural } from "../util/index.js";
 
 /** Where the runners save their runs, under the directory they run in. */
 const RUNS_DIR = join(".traceroot", "eval", "runs");
