@@ -71,6 +71,13 @@ export interface Upload {
   projectId: string;
   /** The flags that gave the key or the host, which the command that opens an uploaded run repeats. */
   readFlags: string[];
+  /**
+   * Whether the command that opens an uploaded run names the project: true unless the CLI that
+   * printed it would read the run with the upload key, which fixes the project. A browser login or
+   * `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and a read
+   * under a login needs a project.
+   */
+  readNeedsProject: boolean;
 }
 
 /** A baseline run, read and checked. */
@@ -672,9 +679,12 @@ function labelled(
  *   a baseline, such as a sampled one, gets none. A file of several evaluations gets the command
  *   with a placeholder, because a baseline is one evaluation's run: the next run's evaluation of
  *   the same name is compared with it;
- * - for an uploaded run, the command that reads it. It names the project, which a read needs under
- *   a browser login; the key check said which project the run went to. It repeats the flags that
- *   gave the key or the host, so it reads from the same host with the same key.
+ * - for an uploaded run, the command that reads it. It names the project, which the key check said
+ *   the run went to, unless the CLI here would read the run with the upload key (see
+ *   {@link Upload.readNeedsProject}): a browser login or `TRACEROOT_TOKEN` outranks
+ *   `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and a read under a login needs a
+ *   project. It repeats the flags that gave the key or the host, so it reads from the same host
+ *   with the credential the CLI here would use.
  */
 function nextLines(
   report: Report,
@@ -717,7 +727,8 @@ function nextLines(
       ),
       ...uploaded.map(({ event }) => {
         const read = [
-          `evals runs get ${clean(event.run_id ?? "")} --project ${clean(upload.projectId)}`,
+          `evals runs get ${clean(event.run_id ?? "")}`,
+          ...(upload.readNeedsProject ? [`--project ${clean(upload.projectId)}`] : []),
           ...upload.readFlags.map(clean),
         ];
         return `  ${cliCommand(read.join(" "), env)}`;

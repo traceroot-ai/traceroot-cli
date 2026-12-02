@@ -34,7 +34,7 @@ import { existsSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import type { Command } from "commander";
 import { type Whoami, createApiClient } from "../api/client.js";
-import type { AuthSource, ResolvedField } from "../config/resolve.js";
+import type { AuthSource, ResolvedCredential, ResolvedField } from "../config/resolve.js";
 import type { RunOutcome } from "../eval/events.js";
 import { EVALS_RUN_EXIT_CODES, INTERRUPTED_EXIT_CODES } from "../eval/exit-codes.js";
 import { type EvalRunner, findEvalRunner } from "../eval/lookup.js";
@@ -122,6 +122,11 @@ export interface UploadAccess {
    * (see {@link readFlags}).
    */
   readFlags: string[];
+  /**
+   * Whether the command that opens an uploaded run must name the project: it must unless the CLI
+   * here would read the run with the upload key (see {@link readNeedsProject}).
+   */
+  readNeedsProject: boolean;
 }
 
 /** An evaluation whose saved run was read. */
@@ -206,7 +211,19 @@ function uploadAccess(command: Command): UploadAccess {
     host: host.value ?? DEFAULT_HOST,
     timeoutMs: context.timeoutMs,
     readFlags: readFlags(key.source, host, command.optsWithGlobals().envFile as string | undefined),
+    readNeedsProject: readNeedsProject(context.auth.credential),
   };
+}
+
+/**
+ * Whether the command that opens an uploaded run must name the project: it must unless the CLI
+ * here would read the run with the upload key. The credential it would read with is the upload key
+ * whenever it is an API key, since the CLI ranks the keys alike for both. A browser login or
+ * `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and a read
+ * under a login needs a project.
+ */
+function readNeedsProject(credential: ResolvedCredential): boolean {
+  return credential.kind !== "api-key";
 }
 
 /**
@@ -214,7 +231,8 @@ function uploadAccess(command: Command): UploadAccess {
  * Only a flag holds for this command alone, so only the flags that gave the key or the host are
  * repeated: `--host` and `--env-file` as given, and `--api-key <key>` for a key given with
  * `--api-key`, which is never printed. A key or host from the environment, the config file or
- * `./.env` reaches the later command the same way.
+ * `./.env` reaches the later command the same way. Whether it also needs `--project` depends on the
+ * credential, not on these flags (see {@link readNeedsProject}).
  */
 function readFlags(key: AuthSource, host: ResolvedField, envFile: string | undefined): string[] {
   const flags: string[] = [];
@@ -475,6 +493,7 @@ async function checkUpload(
     target: { host: access.host, apiKey: makeSecret(access.apiKey) },
     projectId: who.project_id,
     readFlags: access.readFlags,
+    readNeedsProject: access.readNeedsProject,
   };
 }
 

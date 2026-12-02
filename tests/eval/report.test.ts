@@ -5,6 +5,7 @@ import type { CaseLine, CaseScore, EvaluationCompletedEvent } from "../../src/ev
 import {
   type Report,
   type SavedEvaluation,
+  type Upload,
   formatDuration,
   renderSummary,
   toDocument,
@@ -633,6 +634,7 @@ describe("renderSummary for an uploaded run", () => {
         target: { host: "https://api.example", apiKey: makeSecret("tr-test-key") },
         projectId: "p_1",
         readFlags: [],
+        readNeedsProject: false,
       },
     };
   }
@@ -725,13 +727,14 @@ describe("renderSummary's priced cost for an uploaded run", () => {
         target: { host: "https://api.example", apiKey: makeSecret("tr-test-key") },
         projectId: "p_1",
         readFlags: [],
+        readNeedsProject: false,
       },
       priced,
     };
   }
 
   const READ_ONE =
-    "To read the uploaded run from the terminal:\n  traceroot evals runs get evr_1 --project p_1\n";
+    "To read the uploaded run from the terminal:\n  traceroot evals runs get evr_1\n";
 
   it("prints the cost TraceRoot priced the run's LLM calls at", () => {
     const text = summary(uploadedRuns(["agent"], new Map([["evr_1", usage()]])));
@@ -893,7 +896,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "  traceroot evals runs get evr_5 --project p_1",
+        "  traceroot evals runs get evr_5",
         "TraceRoot priced the runs' LLM calls:",
         "  agent: task $0.0035, scorers $0.0012, total $0.0047",
         "  judge\\u001b[2J: still being priced",
@@ -971,12 +974,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
       const text = summary(uploadedRuns(["agent", "judge"], priced));
 
       expect(text).toContain(
-        [
-          "  traceroot evals runs get evr_2 --project p_1",
-          "The runs' LLM cost:",
-          ...lines,
-          "",
-        ].join("\n"),
+        ["  traceroot evals runs get evr_2", "The runs' LLM cost:", ...lines, ""].join("\n"),
       );
       expect(text).not.toContain("TraceRoot priced");
     },
@@ -994,7 +992,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     );
 
     expect(text).toContain(
-      "  traceroot evals runs get evr_2 --project p_1\nTraceRoot is still pricing the runs' LLM calls; those commands show the cost once it has.\n",
+      "  traceroot evals runs get evr_2\nTraceRoot is still pricing the runs' LLM calls; those commands show the cost once it has.\n",
     );
   });
 
@@ -1011,7 +1009,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     const text = summary(uploadedRuns(["agent", "judge"], priced));
 
     expect(text).toContain(
-      "  traceroot evals runs get evr_2 --project p_1\nOnce TraceRoot has processed the runs' traces, those commands show the cost it derives from them.\n",
+      "  traceroot evals runs get evr_2\nOnce TraceRoot has processed the runs' traces, those commands show the cost it derives from them.\n",
     );
     expect(text).not.toContain("TraceRoot priced");
     expect(text).not.toContain("still pricing");
@@ -1115,17 +1113,35 @@ describe.each(LANGUAGES)(
           target: { host: "https://api.example", apiKey: makeSecret("tr-test-key") },
           projectId: "p_1",
           readFlags: [],
+          readNeedsProject: false,
         },
         priced,
       });
     }
 
     const READ_ONE =
-      "To read the uploaded run from the terminal:\n  traceroot evals runs get evr_1 --project p_1\n";
+      "To read the uploaded run from the terminal:\n  traceroot evals runs get evr_1\n";
     const NEUTRAL_ONE =
       "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them.\n";
     const LOWER_BOUND =
       "  A figure followed by (n of m calls) counts only those calls, so it's a lower bound.\n";
+
+    it("names the project in every read command only when the read needs it", () => {
+      const base = uploaded(["agent", "judge"], null);
+      const needs = (readNeedsProject: boolean, readFlags: string[]): string =>
+        summary({
+          ...base,
+          upload: { ...(base.upload as Upload), readNeedsProject, readFlags },
+        });
+
+      expect(needs(true, ["--env-file k.env"])).toContain(
+        "  traceroot evals runs get evr_1 --project p_1 --env-file k.env\n  traceroot evals runs get evr_2 --project p_1 --env-file k.env\n",
+      );
+      expect(needs(false, ["--env-file k.env"])).toContain(
+        "  traceroot evals runs get evr_1 --env-file k.env\n  traceroot evals runs get evr_2 --env-file k.env\n",
+      );
+      expect(needs(false, [])).not.toContain("--project");
+    });
 
     it("puts TraceRoot's priced cost in the table, with the total under it, and no line after the command", () => {
       const text = summary(uploaded(["agent"], new Map([["evr_1", read()]])));
@@ -1350,7 +1366,7 @@ describe.each(LANGUAGES)(
       expect(
         text.endsWith(
           [
-            "  traceroot evals runs get evr_2 --project p_1",
+            "  traceroot evals runs get evr_2",
             "The runs' LLM cost:",
             "  second: cost not read; its command above shows it",
             "",
