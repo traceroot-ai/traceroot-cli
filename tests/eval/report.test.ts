@@ -108,6 +108,7 @@ function report(runs: SavedEvaluation[], file = `${CWD}/evals/x_eval.py`): Repor
     failure: null,
     elapsedMs: null,
     priced: null,
+    runNumbers: null,
   };
 }
 
@@ -241,11 +242,11 @@ describe("renderSummary", () => {
 
     expect(text).toBe(
       [
-        "first · run_a · completed",
+        "first · local run run_a · completed",
         "  1 case · 0 errored",
         "  no scores",
         "",
-        "second · run_b · completed",
+        "second · local run run_b · completed",
         "  1 case · 0 errored",
         "  no scores",
         "",
@@ -291,6 +292,7 @@ describe("renderSummary on a narrow terminal", () => {
     expect(text).toBe(
       [
         "uppercase",
+        "  local run",
         `  ${id}`,
         "  completed with errors",
         "  2 cases",
@@ -644,7 +646,7 @@ describe("renderSummary for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "Uploaded   run evr_1",
+        "Uploaded   TraceRoot run evr_1",
         "  1 result didn't reach TraceRoot, so the uploaded run is missing that case.",
         "  TraceRoot hadn't confirmed 2 results when the run stopped, so the uploaded run may be missing those cases.",
       ].join("\n"),
@@ -659,7 +661,7 @@ describe("renderSummary for an uploaded run", () => {
   it("says nothing more when every result reached TraceRoot, and has no counts for a local run", () => {
     const text = summary(uploaded(0, 0));
 
-    expect(text).toContain("Uploaded   run evr_1\n\n");
+    expect(text).toContain("Uploaded   TraceRoot run evr_1\n\n");
     expect(text).not.toContain("reach TraceRoot");
     const local = toDocument(report([evaluation("agent", "run_a", [item("a")])])) as {
       runs: { upload_results: unknown }[];
@@ -715,7 +717,11 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them.\n";
 
   /** One uploaded run per name, `evr_<n>` in order, with what the read found for each. */
-  function uploadedRuns(names: string[], priced: Map<string, PricedUsage | null> | null): Report {
+  function uploadedRuns(
+    names: string[],
+    priced: Map<string, PricedUsage | null> | null,
+    runNumbers: Map<string, number> | null = null,
+  ): Report {
     const runs = names.map((name, n) => {
       const run = evaluation(name, `run_${n}`, [item("a")]);
       run.event = { ...run.event, run_id: `evr_${n + 1}` };
@@ -730,11 +736,82 @@ describe("renderSummary's priced cost for an uploaded run", () => {
         readNeedsProject: false,
       },
       priced,
+      runNumbers,
     };
   }
 
   const READ_ONE =
     "To read the uploaded run from the terminal:\n  traceroot evals runs get evr_1\n";
+  /** A TraceRoot run id as long as the ones TraceRoot gives. */
+  const CUID = "cmwzi21pd00q8cei40nbnztke";
+
+  it.each([
+    {
+      found: "a run number",
+      priced: new Map([["evr_1", usage()]]),
+      numbers: new Map([["evr_1", 10]]),
+      line: "Uploaded   TraceRoot run #10 · evr_1",
+    },
+    {
+      found: "no read",
+      priced: null,
+      numbers: null,
+      line: "Uploaded   TraceRoot run evr_1",
+    },
+    {
+      found: "a read that answered without run_number",
+      priced: new Map([["evr_1", usage()]]),
+      numbers: new Map<string, number>(),
+      line: "Uploaded   TraceRoot run evr_1",
+    },
+  ])("labels the uploaded run with $found", ({ priced, numbers, line }) => {
+    const text = summary(uploadedRuns(["agent"], priced, numbers));
+
+    expect(text).toContain(`${line}\n`);
+    expect(text).toContain("agent · local run run_0 · completed");
+  });
+
+  it.each([
+    { given: "a run number", numbers: new Map([[CUID, 10]]), run: "  TraceRoot run #10" },
+    { given: "no run number", numbers: null, run: "  TraceRoot run" },
+  ])(
+    "puts the uploaded run's id on a line of its own on a narrow terminal, with $given",
+    ({ numbers, run }) => {
+      const of = uploadedRuns(["agent"], null, numbers);
+      const text = summary(
+        {
+          ...of,
+          runs: of.runs.map((saved) => ({ ...saved, event: { ...saved.event, run_id: CUID } })),
+        },
+        CWD,
+        40,
+      );
+
+      expect(text).toContain(`\nUploaded\n${run}\n    ${CUID}\n\n`);
+      // Only a command that is wider than the terminal on its own runs past it.
+      expect(text.split("\n").filter((line) => displayWidth(line) > 40)).toEqual([
+        "  traceroot evals run evals/x_eval.py --baseline run_0",
+        `  traceroot evals runs get ${CUID}`,
+      ]);
+    },
+  );
+
+  it("gives each uploaded evaluation its own run number", () => {
+    const text = summary(
+      uploadedRuns(
+        ["first", "second", "third"],
+        null,
+        new Map([
+          ["evr_1", 4],
+          ["evr_3", 12],
+        ]),
+      ),
+    );
+
+    expect(text).toContain("Uploaded   TraceRoot run #4 · evr_1\n");
+    expect(text).toContain("Uploaded   TraceRoot run evr_2\n");
+    expect(text).toContain("Uploaded   TraceRoot run #12 · evr_3\n");
+  });
 
   it("prints the cost TraceRoot priced the run's LLM calls at", () => {
     const text = summary(uploadedRuns(["agent"], new Map([["evr_1", usage()]])));

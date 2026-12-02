@@ -91,26 +91,35 @@ export function isPriced(usage: PricedUsage): boolean {
 /** How long the end of an uploaded `evals run` waits for TraceRoot's priced cost, all runs together. */
 export const PRICED_READ_TIMEOUT_MS = 3000;
 
+/** What the read of an uploaded run found: the `usage` TraceRoot priced it at and its run number. */
+export interface UploadedRunRead {
+  usage: PricedUsage | null;
+  runNumber: number | null;
+}
+
+const UNREAD: UploadedRunRead = { usage: null, runNumber: null };
+
 /**
- * Reads the `usage` TraceRoot priced each uploaded run at, once per run, all in parallel, with no
- * retry. The read goes through the same client the registry reads a run with, under the upload key.
+ * Reads each uploaded run once, all in parallel, with no retry: the `usage` TraceRoot priced it at
+ * and its `run_number`, from the same request. The read goes through the same client the registry
+ * reads a run with, under the upload key.
  *
  * `timeoutMs` bounds the whole call, not each request: when it is up, every read still in flight is
- * aborted and its run maps to null, and the timer is never what keeps the process alive. `signal`
- * ends the call the same way, at once. A run whose read fails, answers with an error status, or has
- * no `usage` maps to null too. Never throws.
+ * aborted and its run maps to nulls, and the timer is never what keeps the process alive. `signal`
+ * ends the call the same way, at once. A run whose read fails or answers with an error status maps
+ * to nulls too, and a run's `usage` or `runNumber` is null when the answer has none. Never throws.
  */
-export async function readPricedUsage(
+export async function readUploadedRuns(
   target: UploadTarget,
   runIds: string[],
   opts: { timeoutMs?: number; fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
-): Promise<Map<string, PricedUsage | null>> {
+): Promise<Map<string, UploadedRunRead>> {
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), opts.timeoutMs ?? PRICED_READ_TIMEOUT_MS);
   timer.unref();
   // Settles every read at the deadline, even one whose fetch doesn't heed the abort.
-  const expired = new Promise<null>((resolve) => {
-    deadline.signal.addEventListener("abort", () => resolve(null), { once: true });
+  const expired = new Promise<UploadedRunRead>((resolve) => {
+    deadline.signal.addEventListener("abort", () => resolve(UNREAD), { once: true });
   });
   const stop = (): void => deadline.abort();
   opts.signal?.addEventListener("abort", stop, { once: true });
@@ -127,18 +136,19 @@ export async function readPricedUsage(
       },
       ...(opts.fetchImpl === undefined ? {} : { fetchImpl: opts.fetchImpl }),
     });
-    const read = async (id: string): Promise<PricedUsage | null> => {
+    const read = async (id: string): Promise<UploadedRunRead> => {
       try {
         const path = `/api/v1/public/evaluation-runs/${encodeURIComponent(id)}`;
-        return usageOf(await client.request("get", path, { signal: deadline.signal }));
+        const run = await client.request("get", path, { signal: deadline.signal });
+        return { usage: usageOf(run), runNumber: runNumberOf(run) };
       } catch {
-        return null;
+        return UNREAD;
       }
     };
-    const usages = await Promise.all(runIds.map((id) => Promise.race([read(id), expired])));
-    return new Map(runIds.map((id, i) => [id, usages[i] ?? null]));
+    const reads = await Promise.all(runIds.map((id) => Promise.race([read(id), expired])));
+    return new Map(runIds.map((id, i) => [id, reads[i] ?? UNREAD]));
   } catch {
-    return new Map(runIds.map((id) => [id, null]));
+    return new Map(runIds.map((id) => [id, UNREAD]));
   } finally {
     clearTimeout(timer);
     opts.signal?.removeEventListener("abort", stop);
@@ -152,4 +162,13 @@ function usageOf(run: unknown): PricedUsage | null {
   }
   const { usage } = run;
   return typeof usage === "object" && usage !== null ? (usage as PricedUsage) : null;
+}
+
+/** A run read's `run_number`, or null when the answer has none that is a positive integer. */
+function runNumberOf(run: unknown): number | null {
+  if (typeof run !== "object" || run === null || !("run_number" in run)) {
+    return null;
+  }
+  const { run_number: number } = run;
+  return typeof number === "number" && Number.isSafeInteger(number) && number > 0 ? number : null;
 }
