@@ -162,7 +162,7 @@ project-scoped and need none of this.
 | `evals list` | List the project's evaluations, newest first: how many runs each has and how its latest one ended. The `EVALUATION ID` column is what `evals runs list --evaluation-id` takes. `--limit <n>`, `--cursor <cursor>`, `--name <substring>` |
 | `evals runs list` | List evaluation runs, newest first, with the id each is read by. The row is identity and outcome only — counts and scores come from `evals runs get`. `--limit <n>`, `--cursor <cursor>`, `--evaluation-id <id>`, `--status <status>` |
 | `evals runs get <run-id>` | Show one run: the dataset version it pinned, how its cases came out, its per-scorer means and per-case cost and duration, the run's task, scorer and total cost, and a link to open it. |
-| `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's local run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--upload`, also send the run and its traces to TraceRoot. `--baseline <run id or path>`, `--upload` |
+| `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's local run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--upload`, also send the run and its traces to TraceRoot. `--baseline <run id, path or latest>`, `--upload` |
 | `skills list` | List first-party traceroot skills and install status across supported agents. |
 | `skills install [skill]` | Copy a bundled skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
 | `instrument` | Generate an agent-ready prompt to add traceroot tracing to this repo. Prompts for missing agent/output path in an interactive terminal. `--agent <agent>`, `--print`, `--output <path>`, `--force` |
@@ -329,7 +329,18 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   Otherwise the command exits `2` and says why. A sampled or interrupted baseline
   is refused before the runner starts, so a wrong `--baseline` doesn't cost a run.
 - **`--baseline`** takes a run id, read from `.traceroot/eval/runs` under the
-  current directory, or the path of a run file.
+  current directory, the path of a run file, or `latest`: the evaluation's
+  latest earlier complete run saved there, picked once the run has finished.
+  `latest` leaves out newer runs that didn't run every case and runs with no
+  readable time, and the summary names them and any saved run file whose
+  evaluation it couldn't read. It compares one evaluation, so when several
+  finish it exits `2` and names each one's latest earlier run id, or says it has
+  none, to give instead. With no earlier complete run it exits `4`, after the
+  run is printed and saved, so the next run compares with this one if it ran
+  every case. A latest run that can't be read or compared is never swapped for
+  an older one. A run id gives a comparison that can be repeated, as in CI.
+  A run file named `latest.json` is given by its path, as in
+  `.traceroot/eval/runs/latest.json`.
 - **The summary** puts the results first: each evaluation's local run id, its
   case and error counts, the mean time a case took (its task and its scorers),
   and each score's mean. Then the regression check, which shows each score's
@@ -553,9 +564,9 @@ envelope:
 | Code | Meaning |
 | ---- | ------- |
 | `0` | Nothing newly fails or newly errors, or no baseline was given. |
-| `2` | Invalid arguments, or a baseline the new run can't be compared with: sampled, interrupted, of another evaluation or dataset, or with a case that repeats a score name. The reason is printed. |
+| `2` | Invalid arguments, or a baseline the new run can't be compared with: sampled, interrupted, of another evaluation or dataset, or with a case that repeats a score name. Also `--baseline latest` when several evaluations finished. The reason is printed. |
 | `3` | `--upload` found no project API key, or TraceRoot rejected it. Nothing ran. |
-| `4` | The baseline run doesn't exist. |
+| `4` | The baseline run doesn't exist, or `--baseline latest` found no earlier complete run of the evaluation. |
 | `5` | `--upload` couldn't reach TraceRoot. Nothing ran. |
 | `17` | The evaluation couldn't run: no interpreter or tsx, an SDK too old to run it, a failure the runner reported, no evaluation in the file, a runner that crashed, or a reader that closed the CLI's output while the runner ran. The message carries the fix, or the runner's own kind and message. With `--upload`, also cases that aren't a `Dataset`, an upload that failed, or an evaluation that finished without a TraceRoot run id. The evaluations that finished before the failure are still compared and reported, and a regression among them exits `18`. |
 | `18` | A case and scorer pair newly fails, or a case newly errors. |

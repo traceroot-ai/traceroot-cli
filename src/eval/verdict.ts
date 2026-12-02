@@ -41,7 +41,8 @@ export type RunLoad =
   | { ok: true; run: SavedRun }
   | { ok: false; reason: "missing" | "invalid"; message: string };
 
-const RUN_FILE_SUFFIX = ".json";
+/** What a run file's name ends with. */
+export const RUN_FILE_SUFFIX = ".json";
 const CASES_FILE_SUFFIX = ".cases.jsonl";
 
 /**
@@ -112,7 +113,7 @@ function failure(path: string, error: unknown): RunLoad {
 }
 
 /** Whether the file system raised `error`, which then carries a code such as `EISDIR`. */
-function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
+export function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && typeof (error as NodeJS.ErrnoException).code === "string";
 }
 

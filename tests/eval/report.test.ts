@@ -5,6 +5,8 @@ import type { CaseLine, CaseScore, EvaluationCompletedEvent } from "../../src/ev
 import {
   type Report,
   type SavedEvaluation,
+  LATEST_FLAG,
+  RUN_ID_FLAG,
   type Upload,
   formatDuration,
   renderSummary,
@@ -76,6 +78,7 @@ function evaluation(name: string, id: string, cases: CaseLine[]): SavedEvaluatio
     run: {
       file: {
         evaluation_name: name,
+        created_at: null,
         status: event.status,
         run_mode: "full",
         is_final: true,
@@ -103,6 +106,7 @@ function report(runs: SavedEvaluation[], file = `${CWD}/evals/x_eval.py`): Repor
     },
     runs,
     baseline: null,
+    baselineAsked: false,
     upload: null,
     verdict: null,
     signal: null,
@@ -110,6 +114,8 @@ function report(runs: SavedEvaluation[], file = `${CWD}/evals/x_eval.py`): Repor
     elapsedMs: null,
     priced: null,
     runNumbers: null,
+    latest: null,
+    unreadable: [],
   };
 }
 
@@ -415,6 +421,7 @@ describe("renderSummary's regression check", () => {
       ...report(runs),
       outcome: verdict.outcome,
       baseline: { id: base.event.local_run_id, path: base.path, run: base.run },
+      baselineAsked: true,
       verdict,
     };
   }
@@ -656,6 +663,17 @@ describe("renderSummary's regression check", () => {
     );
     const stopped = summary(interrupted);
     expect(stopped).toContain("\n\nInterrupted by SIGINT, so nothing was compared.\n\n");
+    // `--baseline latest` is asked for, and has no baseline before a run is picked.
+    const latest: Report = {
+      ...report([current]),
+      outcome: "interrupted",
+      signal: "SIGINT",
+      baselineAsked: true,
+    };
+    expect(summary(latest)).toContain("\n\nInterrupted by SIGINT, so nothing was compared.\n\n");
+    expect(summary({ ...latest, baselineAsked: false })).toContain(
+      "\n\nInterrupted by SIGINT.\n\n",
+    );
     for (const text of [check(refused), check(report([current])), stopped]) {
       expect(text).not.toContain("Baseline ");
       expect(text).not.toContain("BASELINE");
@@ -700,6 +718,232 @@ describe("renderSummary's regression check", () => {
       ].join("\n"),
     );
     expect(text.split("\n").filter((line) => displayWidth(line) > 40)).toEqual([]);
+  });
+
+  /** `of`, with its baseline picked by `--baseline latest`, which left out `partial` and `unreadable`. */
+  function pickedAsLatest(of: Report, partial: string[] = [], unreadable: string[] = []): Report {
+    if (of.baseline === null) {
+      throw new Error("a picked report has a baseline");
+    }
+    const { id, path, run } = of.baseline;
+    return {
+      ...of,
+      latest: {
+        evaluation: "agent",
+        run: { id, path, file: run.file },
+        partial,
+        untimed: [],
+        unreadable,
+      },
+      unreadable,
+    };
+  }
+
+  it("names the run --baseline latest picked as the latest earlier run, with what it left out under the two runs", () => {
+    const base = agent(BASE_ID, [[score("judge", 0.5, null)]]);
+    const current = agent(NEW_ID, [[score("judge", 0.75, null)]]);
+    const partial = ["run_p1", "run_p2", "run_p3", "run_p4", "run_p5"];
+
+    const text = check(pickedAsLatest(compared(base, [current]), partial, ["run_broken"]));
+
+    expect(text).toBe(
+      [
+        "Regression check: passed. Nothing newly fails or newly errors.",
+        `Baseline   ${BASE_ID} · latest earlier run`,
+        `Current    ${NEW_ID}`,
+        "Left out newer runs that didn't run every case: run_p1, run_p2, run_p3 and 2 more.",
+        "Couldn't read a saved run file: run_broken.",
+        "",
+        "SCORE  BASELINE  CURRENT  CHANGE",
+        "judge  0.5       0.75     +0.25",
+      ].join("\n"),
+    );
+  });
+
+  it("wraps the latest earlier run between its id and its label on a narrow terminal, and the notes between ids", () => {
+    const base = agent(BASE_ID, [[score("judge", 0.5, null)]]);
+    const current = agent(NEW_ID, [[score("judge", 0.75, null)]]);
+    const partial = "run_01M8HDA2C5V0T9Q4N6B8R1XZKE";
+    const unreadable = ["run_b1", "run_b2", "run_b3", "run_b4"];
+
+    const text = check(pickedAsLatest(compared(base, [current]), [partial], unreadable), 40);
+
+    expect(text).toBe(
+      [
+        "Regression check: passed. Nothing newly",
+        "  fails or newly errors.",
+        "Baseline",
+        `  ${BASE_ID}`,
+        "    latest earlier run",
+        "Current",
+        `  ${NEW_ID}`,
+        "Left out a newer run that didn't run",
+        "  every case:",
+        `  ${partial}.`,
+        "Couldn't read saved run files: run_b1,",
+        "  run_b2, run_b3 and 1 more.",
+        "",
+        "SCORE  BASELINE  CURRENT  CHANGE",
+        "judge  0.5       0.75     +0.25",
+      ].join("\n"),
+    );
+    expect(text.split("\n").filter((line) => displayWidth(line) > 40)).toEqual([]);
+  });
+
+  it("says the run it can't compare with was the latest earlier run of the evaluation", () => {
+    const base = agent(BASE_ID, [[score("judge", 0.5, null)]]);
+    const current = agent(NEW_ID, [[score("judge", 0.75, null)]]);
+    const refused = compared(base, [current], {
+      outcome: "not_comparable",
+      not_comparable_reason: "the runs used different datasets",
+    });
+
+    expect(check(pickedAsLatest(refused, ["run_p1"]))).toBe(
+      [
+        `Regression check: not run, because the run can't be compared with baseline ${BASE_ID}, the latest earlier run of "agent": the runs used different datasets.`,
+        "Left out a newer run that didn't run every case: run_p1.",
+      ].join("\n"),
+    );
+  });
+
+  /** A run `--baseline latest` picked no baseline for, for `reason`. */
+  function notPicked(reason: string): Report {
+    return {
+      ...report([agent(NEW_ID, [[score("judge", 0.75, null)]])]),
+      outcome: "not_comparable",
+      verdict: {
+        outcome: "not_comparable",
+        newly_failing: [],
+        newly_errored: [],
+        changed: [],
+        not_comparable_reason: reason,
+        payloads: "complete",
+      },
+    };
+  }
+
+  it("says why --baseline latest picked no run, as a check not run, with what it left out", () => {
+    const none = 'no earlier complete run of "agent" is saved in .traceroot/eval/runs';
+    const several = "--baseline latest compares one evaluation, and 2 finished";
+
+    expect(
+      check({
+        ...notPicked(none),
+        latest: {
+          evaluation: "agent",
+          run: null,
+          partial: ["run_p1", "run_p2"],
+          untimed: [],
+          unreadable: [],
+        },
+      }),
+    ).toBe(
+      [
+        `Regression check: not run, because ${none}.`,
+        "Left out runs that didn't run every case: run_p1, run_p2.",
+      ].join("\n"),
+    );
+    expect(check(notPicked(several))).toBe(`Regression check: not run, because ${several}.`);
+  });
+
+  it("names the saved run files it couldn't read when several evaluations finished", () => {
+    const text = check({ ...notPicked("two finished"), unreadable: ["run_broken"] });
+
+    expect(text).toBe(
+      [
+        "Regression check: not run, because two finished.",
+        "Couldn't read a saved run file: run_broken.",
+      ].join("\n"),
+    );
+  });
+
+  it("names the evaluation's runs with no readable time apart from the files it couldn't read", () => {
+    const none = 'no earlier complete run of "agent" is saved in .traceroot/eval/runs';
+    const text = check({
+      ...notPicked(none),
+      latest: {
+        evaluation: "agent",
+        run: null,
+        partial: [],
+        untimed: ["run_t1", "run_t2", "run_t3", "run_t4"],
+        unreadable: ["run_broken"],
+      },
+      unreadable: ["run_broken"],
+    });
+
+    expect(text).toBe(
+      [
+        `Regression check: not run, because ${none}.`,
+        'Left out runs of "agent" with no readable time: run_t1, run_t2, run_t3 and 1 more.',
+        "Couldn't read a saved run file: run_broken.",
+      ].join("\n"),
+    );
+  });
+
+  /** A run whose latest earlier run, saved at `path`, `--baseline latest` picked and can't read. */
+  function unreadablePick(reason: string, path: string): Report {
+    const { run } = agent(BASE_ID, [[score("judge", 0.5, null)]]);
+    if (run === null) {
+      throw new Error("the picked run's file was read");
+    }
+    return {
+      ...notPicked(reason),
+      latest: {
+        evaluation: "agent",
+        run: { id: BASE_ID, path, file: run.file },
+        partial: ["run_p1"],
+        untimed: [],
+        unreadable: [],
+      },
+    };
+  }
+
+  it("says the latest earlier run it picked can't be read, with what it left out", () => {
+    const runs = `${CWD}/.traceroot/eval/runs`;
+    const path = `${runs}/${BASE_ID}.json`;
+    const reason = `the latest earlier run of "agent", ${BASE_ID}, can't be read: the saved run ${path} has no case lines: ${runs}/${BASE_ID}.cases.jsonl is missing`;
+
+    expect(check(unreadablePick(reason, path))).toBe(
+      [
+        `Regression check: not run, because ${reason}.`,
+        "Left out a newer run that didn't run every case: run_p1.",
+      ].join("\n"),
+    );
+  });
+
+  it("never splits the files of the latest earlier run it can't read on a narrow terminal", () => {
+    const runs = "/work/my evals/.traceroot/eval/runs";
+    const path = `${runs}/${BASE_ID}.json`;
+    const cases = `${runs}/${BASE_ID}.cases.jsonl`;
+    const reason = `the latest earlier run of "agent", ${BASE_ID}, can't be read: the saved run ${path} has no case lines: ${cases} is missing`;
+
+    for (let width = 30; width <= 60; width += 1) {
+      const text = check(unreadablePick(reason, path), width);
+
+      expect(text, `${width} columns`).toContain(path);
+      expect(text, `${width} columns`).toContain(cases);
+    }
+  });
+
+  it("never splits --baseline latest or --baseline <run id> in the reason on a narrow terminal", () => {
+    const several = `${LATEST_FLAG} compares one evaluation, and 2 finished: "agent" (latest earlier complete run: ${BASE_ID}), "other" (no earlier complete run); give the run to compare with as ${RUN_ID_FLAG}`;
+
+    for (let width = 30; width <= 60; width += 1) {
+      const text = check(notPicked(several), width);
+
+      expect(text, `${width} columns`).toContain(LATEST_FLAG);
+      expect(text, `${width} columns`).toContain(`${RUN_ID_FLAG}.`);
+    }
+  });
+
+  it("adds nothing to the --json document but the picked run, as its baseline", () => {
+    const base = agent(BASE_ID, [[score("judge", 0.5, null)]]);
+    const current = agent(NEW_ID, [[score("judge", 0.75, null)]]);
+    const given = compared(base, [current]);
+
+    expect(toDocument(pickedAsLatest(given, ["run_p1"], ["run_broken"]))).toEqual(
+      toDocument(given),
+    );
   });
 });
 
