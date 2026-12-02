@@ -287,6 +287,82 @@ export function compareRuns(baseline: SavedRun, current: SavedRun): Verdict {
 }
 
 /**
+ * How much of two runs a comparison of them looks at, counted as {@link compareRuns} walks them.
+ * `same`, `rescored` and `unscored` add up to `pairs`; `added` counts scores outside the pairs.
+ */
+export interface ComparisonCoverage {
+  /** The cases paired by id. */
+  cases: number;
+  /** The case and scorer pairs: on each case, each scorer the baseline scored or saw raise. */
+  pairs: number;
+  /** The pairs scored in both runs under the same scorer version, which are compared directly. */
+  same: number;
+  /** The pairs scored in both runs under different scorer versions. */
+  rescored: number;
+  /**
+   * The pairs without a score in one of the runs: the scorer raised in the baseline, or the new run
+   * has no score for it, because the task raised, the scorer raised or the scorer is gone.
+   */
+  unscored: number;
+  /**
+   * The new run's scores that make no pair, because the baseline neither scored their scorer on
+   * the case nor saw it raise there. Nothing is compared for them.
+   */
+  added: number;
+  /**
+   * The paired cases whose status is `errored` in both runs: the task or a scorer raised on them in
+   * each. The pairs come from the baseline's scores and scorer errors, so a case whose task raised
+   * in the baseline makes none of the pairs above. Any other such case still makes its pairs, which
+   * are counted above too: as `unscored` when its task raised in the new run.
+   */
+  erroredBoth: number;
+}
+
+/**
+ * How much of the two runs comparing them looks at (see {@link ComparisonCoverage}), or null when
+ * they can't be compared. The cases are paired and each case's pairs made just as
+ * {@link compareRuns} pairs and makes them, so the counts describe the comparison that gave the
+ * verdict. Reads nothing but its arguments.
+ */
+export function comparisonCoverage(
+  baseline: SavedRun,
+  current: SavedRun,
+): ComparisonCoverage | null {
+  const cases = pairCases(baseline, current);
+  if (typeof cases === "string") {
+    return null;
+  }
+  const coverage = {
+    cases: cases.length,
+    pairs: 0,
+    same: 0,
+    rescored: 0,
+    unscored: 0,
+    added: 0,
+    erroredBoth: 0,
+  };
+  for (const paired of cases) {
+    if (paired.baseline.status === "errored" && paired.current.status === "errored") {
+      coverage.erroredBoth += 1;
+    }
+    const pairs = scorerPairs(paired);
+    coverage.pairs += pairs.length;
+    for (const { old, now } of pairs) {
+      if (old === undefined || now === undefined) {
+        coverage.unscored += 1;
+      } else if (old.scorer_version === now.scorer_version) {
+        coverage.same += 1;
+      } else {
+        coverage.rescored += 1;
+      }
+    }
+    const names = new Set(pairs.map(({ name }) => name));
+    coverage.added += paired.current.scores.filter((score) => !names.has(score.scorer_name)).length;
+  }
+  return coverage;
+}
+
+/**
  * Why a run covers only part of its evaluation, or null when it ran every case to the end.
  *
  * A run of some of the cases (`sample` or `first`) and an interrupted run are partial, and no run
@@ -503,8 +579,46 @@ function someIds(ids: string[]): string {
 }
 
 /**
- * Adds what regressed or changed on one case to the verdict. The scorers the baseline scored or
- * saw raise are taken in name order, so the verdict's lists stay sorted.
+ * What each run recorded on a case for one scorer the baseline scored or saw raise there: one case
+ * and scorer pair. Runs that list a scorer name both among a case's scores and among its scorer
+ * errors are never compared ({@link repeatedNameReason}), so exactly one of `old` and `raised` is
+ * set.
+ */
+interface ScorerPair {
+  name: string;
+  /** The baseline's score, or undefined when the scorer raised there. */
+  old: CaseScore | undefined;
+  /** The baseline's scorer error, or undefined when the scorer gave a score there. */
+  raised: ScorerError | undefined;
+  /** The new run's score, or undefined when it has none. */
+  now: CaseScore | undefined;
+  /** The new run's scorer error, or undefined when the scorer didn't raise there. */
+  error: ScorerError | undefined;
+}
+
+/**
+ * A case's pairs, one for each scorer the baseline scored or saw raise on it, in name order.
+ * {@link compareCase} judges them and {@link comparisonCoverage} counts them, so the two always
+ * agree on what the pairs are.
+ */
+function scorerPairs({ baseline, current }: CasePair): ScorerPair[] {
+  const oldScores = byScorer(baseline.scores);
+  const oldErrors = byScorer(baseline.scorer_errors);
+  const scores = byScorer(current.scores);
+  const errors = byScorer(current.scorer_errors);
+  const names = new Set([...oldScores.keys(), ...oldErrors.keys()]);
+  return [...names].sort(byCodeUnit).map((name) => ({
+    name,
+    old: oldScores.get(name),
+    raised: oldErrors.get(name),
+    now: scores.get(name),
+    error: errors.get(name),
+  }));
+}
+
+/**
+ * Adds what regressed or changed on one case to the verdict. The case's pairs are taken in name
+ * order ({@link scorerPairs}), so the verdict's lists stay sorted.
  */
 function compareCase({ baseline, current }: CasePair, verdict: Verdict): void {
   if (current.status === "errored" && baseline.status !== "errored") {
@@ -514,19 +628,12 @@ function compareCase({ baseline, current }: CasePair, verdict: Verdict): void {
       scorer_errors: [...current.scorer_errors].sort(byScorerName),
     });
   }
-  const oldScores = byScorer(baseline.scores);
-  const oldErrors = byScorer(baseline.scorer_errors);
-  const scores = byScorer(current.scores);
-  const errors = byScorer(current.scorer_errors);
-  const names = new Set([...oldScores.keys(), ...oldErrors.keys()]);
-  const unmatched = unmatchedErrors(current.scorer_errors, names);
-  for (const name of [...names].sort(byCodeUnit)) {
+  const pairs = scorerPairs({ baseline, current });
+  const unmatched = unmatchedErrors(current.scorer_errors, new Set(pairs.map(({ name }) => name)));
+  for (const { name, old, raised, now, error } of pairs) {
     const pair = { case_id: baseline.case_id, scorer_name: name };
-    const old = oldScores.get(name);
-    const now = scores.get(name);
     if (old === undefined) {
       // The scorer raised in the baseline, which never counts as passing.
-      const raised = oldErrors.get(name);
       if (raised !== undefined && now !== undefined) {
         verdict.changed.push({
           ...pair,
@@ -539,7 +646,7 @@ function compareCase({ baseline, current }: CasePair, verdict: Verdict): void {
     }
     if (now === undefined) {
       if (old.passed === true) {
-        verdict.newly_failing.push({ ...pair, ...unscored(current, errors.get(name), unmatched) });
+        verdict.newly_failing.push({ ...pair, ...unscored(current, error, unmatched) });
       }
       continue;
     }

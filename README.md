@@ -162,7 +162,7 @@ project-scoped and need none of this.
 | `evals list` | List the project's evaluations, newest first: how many runs each has and how its latest one ended. The `EVALUATION ID` column is what `evals runs list --evaluation-id` takes. `--limit <n>`, `--cursor <cursor>`, `--name <substring>` |
 | `evals runs list` | List evaluation runs, newest first, with the id each is read by. The row is identity and outcome only — counts and scores come from `evals runs get`. `--limit <n>`, `--cursor <cursor>`, `--evaluation-id <id>`, `--status <status>` |
 | `evals runs get <run-id>` | Show one run: the dataset version it pinned, how its cases came out, its per-scorer means and per-case cost and duration, the run's task, scorer and total cost, and a link to open it. |
-| `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's local run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--upload`, also send the run and its traces to TraceRoot. `--baseline <run id, path or latest>`, `--upload` |
+| `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's local run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--upload`, also send the run and its traces to TraceRoot. `--baseline <run id, path or latest>`, `--upload`, `--verbose` |
 | `skills list` | List first-party traceroot skills and install status across supported agents. |
 | `skills install [skill]` | Copy a bundled skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
 | `instrument` | Generate an agent-ready prompt to add traceroot tracing to this repo. Prompts for missing agent/output path in an interactive terminal. `--agent <agent>`, `--print`, `--output <path>`, `--force` |
@@ -309,6 +309,7 @@ change the code, and run it again against the first run:
 
 ```sh
 traceroot evals run evals/triage_eval.py                       # prints the local run id and the command to compare with it
+traceroot evals run evals/triage_eval.py --baseline latest     # compares with the latest earlier run, as you iterate
 traceroot evals run evals/triage_eval.py --baseline <run-id>   # exits 18 if a case regressed
 traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdict.newly_failing'
 ```
@@ -343,8 +344,8 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   `.traceroot/eval/runs/latest.json`.
 - **The summary** puts the results first: each evaluation's local run id, its
   case and error counts, the mean time a case took (its task and its scorers),
-  and each score's mean. Then the regression check, which shows each score's
-  mean in the baseline and in this run, then what the run took, then the run
+  and each score's mean. Then the regression check, which says what it compared
+  and what changed between the runs, then what the run took, then the run
   file and case file each evaluation saved (an uploaded run's TraceRoot run is
   printed under `Uploaded`, with its number when the read after the upload
   returned one), then the commands to run next. Without `--baseline` the
@@ -352,6 +353,16 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   every case passed, and the commands to run next start with the one that
   compares the next run with this one, unless the run can't be a baseline, as a
   sampled or interrupted run can't.
+- **The regression check** says whether it passed and names the two runs. Then
+  `Compared` counts the cases and the case/scorer pairs compared directly, out
+  of all of them, with how many were under a new scorer version or not scored in
+  one of the runs, the pairs only this run scores, and the cases that errored in
+  both runs. `Changes` counts the pairs that newly fail and the cases that newly
+  error. A table of each score's mean in the baseline and in this run follows:
+  every score when the check fails, and only the scores that changed when it
+  passes, so a run where nothing changed prints no table. `--verbose` shows
+  every score either way, and changes nothing else: not the verdict, the exit
+  code or `--json`.
 - **What the run took** is how long it ran in all, apart from the mean time a
   case took, and each evaluation's LLM use as the SDK's runner counted it from
   the LLM calls its instrumentation saw: the calls, the input, output and total
