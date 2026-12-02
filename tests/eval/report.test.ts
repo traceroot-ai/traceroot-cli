@@ -2,7 +2,13 @@ import { stripVTControlCharacters } from "node:util";
 import { describe, expect, it } from "vitest";
 import type { Sink } from "../../src/output.js";
 import type { CaseLine, CaseScore, EvaluationCompletedEvent } from "../../src/eval/protocol.js";
-import { type Report, type SavedEvaluation, renderSummary } from "../../src/eval/report.js";
+import {
+  type Report,
+  type SavedEvaluation,
+  renderSummary,
+  toDocument,
+} from "../../src/eval/report.js";
+import { makeSecret } from "../../src/setup/secret.js";
 
 /**
  * The summary's edge cases, from runs built here rather than recorded: what the recorded runs
@@ -68,6 +74,7 @@ function evaluation(name: string, id: string, cases: CaseLine[]): SavedEvaluatio
         scorers: [],
         artifact: { payloads: "complete" },
         dashboard_url: null,
+        upload_results: { failed: 0, unconfirmed: 0 },
       },
       cases,
     },
@@ -203,5 +210,52 @@ describe("renderSummary", () => {
         "  traceroot evals run evals/x_eval.py --baseline <run id>",
       ].join("\n"),
     );
+  });
+});
+
+describe("renderSummary for an uploaded run", () => {
+  function uploaded(failed: number, unconfirmed: number): Report {
+    const run = evaluation("agent", "run_a", [item("a"), item("b"), item("c"), item("d")]);
+    run.event = { ...run.event, run_id: "evr_1", status: "incomplete" };
+    if (run.run !== null) {
+      run.run.file = { ...run.run.file, upload_results: { failed, unconfirmed } };
+    }
+    return {
+      ...report([run]),
+      outcome: "interrupted",
+      upload: {
+        target: { host: "https://api.example", apiKey: makeSecret("tr-test-key") },
+        projectId: "p_1",
+        readFlags: [],
+      },
+    };
+  }
+
+  it("says when TraceRoot may be missing some of the run's results, and why", () => {
+    const text = summary(uploaded(1, 2));
+
+    expect(text).toContain(
+      [
+        "  traceroot evals runs get evr_1 --project p_1",
+        "  1 result didn't reach TraceRoot, so the uploaded run is missing that case.",
+        "  TraceRoot hadn't confirmed 2 results when the run stopped, so the uploaded run may be missing those cases.",
+      ].join("\n"),
+    );
+    expect(
+      (toDocument(uploaded(1, 2)) as { runs: { upload_results: unknown }[] }).runs[0],
+    ).toMatchObject({
+      upload_results: { failed: 1, unconfirmed: 2 },
+    });
+  });
+
+  it("says nothing more when every result reached TraceRoot, and has no counts for a local run", () => {
+    const text = summary(uploaded(0, 0));
+
+    expect(text).toContain("  traceroot evals runs get evr_1 --project p_1\n");
+    expect(text).not.toContain("reach TraceRoot");
+    const local = toDocument(report([evaluation("agent", "run_a", [item("a")])])) as {
+      runs: { upload_results: unknown }[];
+    };
+    expect(local.runs[0]?.upload_results).toBeNull();
   });
 });
