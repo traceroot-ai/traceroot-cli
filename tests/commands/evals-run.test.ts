@@ -470,6 +470,7 @@ describe("evals run without a baseline", () => {
               unjudged: 0,
             },
           ],
+          upload_results: null,
         },
       ],
       baseline: null,
