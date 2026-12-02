@@ -5,11 +5,12 @@
  */
 
 import type { Writers } from "../output.js";
-import { clean, compact, formatMean, plural } from "../registry/enhancers/eval-reads.js";
+import { clean, compact, formatMean } from "../registry/enhancers/eval-reads.js";
 import { createStyler } from "../render/style.js";
 import { renderTable } from "../render/table.js";
 import { cliCommand } from "../setup/invocation.js";
 import type { StackLanguage } from "../setup/types.js";
+import { plural } from "../util/index.js";
 import type { InterruptSignal } from "./events.js";
 import type { EvalRunner } from "./lookup.js";
 import type { CaseLine, EvaluationCompletedEvent } from "./protocol.js";
