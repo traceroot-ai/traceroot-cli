@@ -332,10 +332,11 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   current directory, or the path of a run file.
 - **The summary** puts the results first: each evaluation's local run id, its
   case and error counts, the mean time a case took (its task and its scorers),
-  and each score's mean. Then the regression check, then what the run took, then
-  the run file and case file each evaluation saved (an uploaded run's TraceRoot
-  run is printed under `Uploaded`, with its number when the read after the
-  upload returned one), then the commands to run next. Without `--baseline` the
+  and each score's mean. Then the regression check, which shows each score's
+  mean in the baseline and in this run, then what the run took, then the run
+  file and case file each evaluation saved (an uploaded run's TraceRoot run is
+  printed under `Uploaded`, with its number when the read after the upload
+  returned one), then the commands to run next. Without `--baseline` the
   regression check says it was skipped, so an exit `0` there isn't a claim that
   every case passed, and the commands to run next start with the one that
   compares the next run with this one, unless the run can't be a baseline, as a

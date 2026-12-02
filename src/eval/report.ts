@@ -318,7 +318,8 @@ const LABEL_WIDTH = 11;
  * The summary on stdout, results first:
  * 1. each evaluation: its local run id and status, its cases and their mean time, each score's mean
  *    and what it is a mean of, and the cases that raised;
- * 2. the regression check: the verdict, or that no baseline was given;
+ * 2. the regression check: the verdict and each score's mean in the baseline and in this run, or
+ *    that no baseline was given;
  * 3. what the run took: how long it ran, and each evaluation's LLM use (see {@link usageLines});
  * 4. what was saved: each run's run file and case file, and where an uploaded run went;
  * 5. what to do next: the command that compares the next run with this one, and the command that
@@ -518,7 +519,8 @@ export function displayPath(path: string, cwd: string): string {
 
 /**
  * The regression check, under its own label so it reads apart from the results: what comparing the
- * run with its baseline found, or why nothing was compared.
+ * run with its baseline found, with each score's mean in both runs (see {@link meanLines}), or why
+ * nothing was compared.
  */
 function verdictLines(report: Report, view: View): string[] {
   const { baseline, verdict } = report;
@@ -537,16 +539,16 @@ function verdictLines(report: Report, view: View): string[] {
   if (verdict === null) {
     return [];
   }
-  const against = `baseline ${clean(baseline.id)}`;
   if (verdict.outcome === "not_comparable") {
     return prose(
-      `${check} not run, because the run can't be compared with ${against}: ${clean(verdict.not_comparable_reason ?? "")}.`,
+      `${check} not run, because the run can't be compared with baseline ${clean(baseline.id)}: ${clean(verdict.not_comparable_reason ?? "")}.`,
     );
   }
   const lines: string[] = [];
   if (verdict.outcome === "ok") {
     lines.push(
-      ...prose(`${check} passed against ${against}. Nothing newly fails or newly errors.`),
+      ...prose(`${check} passed. Nothing newly fails or newly errors.`),
+      ...meanLines(baseline, report.runs, view),
     );
   } else {
     const failing = verdict.newly_failing.length;
@@ -567,9 +569,8 @@ function verdictLines(report: Report, view: View): string[] {
     }
     const found = what.join(", and ");
     lines.push(
-      ...prose(
-        `${check} failed against ${against}. ${found.charAt(0).toUpperCase()}${found.slice(1)}.`,
-      ),
+      ...prose(`${check} failed. ${found.charAt(0).toUpperCase()}${found.slice(1)}.`),
+      ...meanLines(baseline, report.runs, view),
       ...tables,
     );
   }
@@ -579,7 +580,7 @@ function verdictLines(report: Report, view: View): string[] {
     lines.push(
       "",
       ...prose(
-        `${count} ${plural(count, "case and scorer pair")} that passed there ${count === 1 ? "doesn't" : "don't"} pass under a new scorer version, which isn't a regression:`,
+        `${count} ${plural(count, "case and scorer pair")} that passed in the baseline run ${count === 1 ? "doesn't" : "don't"} pass under a new scorer version, which isn't a regression:`,
       ),
       ...failingTable(rescored, view),
     );
@@ -602,6 +603,81 @@ function verdictLines(report: Report, view: View): string[] {
     );
   }
   return lines;
+}
+
+/**
+ * The two runs the verdict compared, and each score's mean in both: the current run's scores in
+ * their order, then the ones only the baseline has. The verdict is case-level, and a mean can hide
+ * a case that fails, so the means explain the verdict without changing it. A score missing from a
+ * run, or with no number or true/false, has no mean there and prints `—`. Nothing when the run
+ * compared with the baseline can't be read.
+ */
+function meanLines(baseline: Baseline, runs: SavedEvaluation[], view: View): string[] {
+  const current = runs.find(({ event }) => event.name === baseline.run.file.evaluation_name);
+  const run = current?.run ?? null;
+  if (current === undefined || run === null) {
+    return [];
+  }
+  const means = (cases: CaseLine[]) =>
+    new Map(scoreMeans(cases).map(({ name, mean }) => [name, mean]));
+  // The scorer versions a score's values carry in a run, an unversioned scorer's null among them.
+  const versions = (cases: CaseLine[], name: string) =>
+    new Set(
+      cases.flatMap(({ scores }) =>
+        scores.flatMap((score) => (score.scorer_name === name ? [score.scorer_version] : [])),
+      ),
+    );
+  const was = means(baseline.run.cases);
+  const now = means(run.cases);
+  const rows = [...new Set([...now.keys(), ...was.keys()])].map((name) => {
+    const before = was.get(name) ?? null;
+    const after = now.get(name) ?? null;
+    const old = versions(baseline.run.cases, name);
+    const fresh = versions(run.cases, name);
+    const rescored = old.size !== fresh.size || [...old].some((version) => !fresh.has(version));
+    return [
+      clean(name),
+      formatMean(before),
+      formatMean(after),
+      meanChange(before, after, rescored),
+    ];
+  });
+  const ids = [
+    ...labelled("Baseline", [clean(baseline.id)], "", view.width),
+    ...labelled("Current", [clean(current.event.local_run_id)], "", view.width),
+  ];
+  if (rows.length === 0) {
+    return ids;
+  }
+  return [
+    ...ids,
+    "",
+    ...fitTable(["SCORE", "BASELINE", "CURRENT", "CHANGE"], rows, {
+      width: view.width,
+      headerStyle: view.bold,
+    }),
+  ];
+}
+
+/**
+ * How a score's mean changed from the baseline: `—` when either run has no mean for it,
+ * `new version` when its scorer versions differ between the runs, whose means then measure
+ * different things, and otherwise the difference, signed.
+ */
+function meanChange(before: number | null, after: number | null, rescored: boolean): string {
+  if (before === null || after === null) {
+    return "—";
+  }
+  if (rescored) {
+    return "new version";
+  }
+  const change = after - before;
+  // A difference this small is floating-point noise, as between equal means summed in another
+  // order.
+  if (Math.abs(change) < 1e-9) {
+    return "0";
+  }
+  return `${change > 0 ? "+" : "-"}${formatMean(Math.abs(change))}`;
 }
 
 /**
