@@ -98,7 +98,13 @@ async function renderAtColumns(trace: TraceDetail, columns: number | undefined):
   stdout.columns = columns;
   try {
     const { writers: w, out } = writers();
-    await runGet(trace, { json: false, writers: w, traceId: "t-1", getFinding: fakeGetFinding() });
+    await runGet(trace, {
+      json: false,
+      writers: w,
+      traceId: "t-1",
+      fieldsPassed: true,
+      getFinding: fakeGetFinding(),
+    });
     return out.data;
   } finally {
     stdout.columns = original;
@@ -109,7 +115,13 @@ describe("runGet (human)", () => {
   it("renders the span tree and the verbatim trace_url", async () => {
     const trace = detail({});
     const { writers: w, out } = writers();
-    await runGet(trace, { json: false, writers: w, traceId: "t-1", getFinding: fakeGetFinding() });
+    await runGet(trace, {
+      json: false,
+      writers: w,
+      traceId: "t-1",
+      fieldsPassed: true,
+      getFinding: fakeGetFinding(),
+    });
 
     // span tree
     expect(out.data).toContain("root-span");
@@ -133,7 +145,13 @@ describe("runGet (human)", () => {
       ],
     });
     const { writers: w, out } = writers();
-    await runGet(trace, { json: false, writers: w, traceId: "t-1", getFinding: fakeGetFinding() });
+    await runGet(trace, {
+      json: false,
+      writers: w,
+      traceId: "t-1",
+      fieldsPassed: true,
+      getFinding: fakeGetFinding(),
+    });
 
     const spanLine = out.data.split("\n").find((l) => l.includes("root-span")) as string;
     expect(spanLine).toBeDefined();
@@ -197,7 +215,13 @@ describe("runGet (human)", () => {
       ],
     });
     const { writers: w, out } = writers();
-    await runGet(trace, { json: false, writers: w, traceId: "t-1", getFinding: fakeGetFinding() });
+    await runGet(trace, {
+      json: false,
+      writers: w,
+      traceId: "t-1",
+      fieldsPassed: true,
+      getFinding: fakeGetFinding(),
+    });
 
     const lines = out.data.split("\n");
     const spanLineIndex = lines.findIndex((l) => l.includes("root-span"));
@@ -218,7 +242,13 @@ describe("runGet (human)", () => {
       ],
     });
     const { writers: w, out } = writers();
-    await runGet(trace, { json: false, writers: w, traceId: "t-1", getFinding: fakeGetFinding() });
+    await runGet(trace, {
+      json: false,
+      writers: w,
+      traceId: "t-1",
+      fieldsPassed: true,
+      getFinding: fakeGetFinding(),
+    });
 
     const lines = out.data.split("\n");
     const spanLineIndex = lines.findIndex((l) => l.includes("root-span"));
@@ -236,6 +266,7 @@ describe("runGet (human)", () => {
       json: false,
       writers: { out, err },
       traceId: "t-1",
+      fieldsPassed: true,
       getFinding: fakeGetFinding(),
     });
     const url = "https://app.example.com/trace/t-1";
@@ -245,7 +276,13 @@ describe("runGet (human)", () => {
   it("does not construct a frontend URL (only the backend trace_url appears)", async () => {
     const trace = detail({ trace_url: "https://backend-built.example/abc" });
     const { writers: w, out } = writers();
-    await runGet(trace, { json: false, writers: w, traceId: "t-1", getFinding: fakeGetFinding() });
+    await runGet(trace, {
+      json: false,
+      writers: w,
+      traceId: "t-1",
+      fieldsPassed: true,
+      getFinding: fakeGetFinding(),
+    });
     expect(out.data).toContain("https://backend-built.example/abc");
     expect(out.data).not.toContain("app.example.com");
   });
@@ -259,7 +296,13 @@ describe("runGet (human)", () => {
       ],
     });
     const { writers: w, out } = writers();
-    await runGet(trace, { json: false, writers: w, traceId: "t-1", getFinding: fakeGetFinding() });
+    await runGet(trace, {
+      json: false,
+      writers: w,
+      traceId: "t-1",
+      fieldsPassed: true,
+      getFinding: fakeGetFinding(),
+    });
 
     // Ended = latest span end (the child's), duration = 2s from trace start.
     // (The displayed timestamp is localized, so assert the duration, not the raw string.)
@@ -273,7 +316,13 @@ describe("runGet (human)", () => {
       spans: [span({ span_id: "root", span_end_time: null })],
     });
     const { writers: w, out } = writers();
-    await runGet(trace, { json: false, writers: w, traceId: "t-1", getFinding: fakeGetFinding() });
+    await runGet(trace, {
+      json: false,
+      writers: w,
+      traceId: "t-1",
+      fieldsPassed: true,
+      getFinding: fakeGetFinding(),
+    });
 
     // Ongoing: no end time, a LIVE status, and a marker that more spans are coming.
     expect(out.data).not.toContain("Ended:");
@@ -314,6 +363,7 @@ describe("runGet live Duration under a non-UTC timezone", () => {
         json: false,
         writers: w,
         traceId: "t-1",
+        fieldsPassed: true,
         getFinding: fakeGetFinding(),
       });
       expect(out.data).toContain("Duration:");
@@ -328,7 +378,13 @@ describe("runGet (--json)", () => {
   it("writes exactly one doc: the full untruncated trace plus finding:null when unflagged", async () => {
     const trace = detail({});
     const { writers: w, out, err } = writers();
-    await runGet(trace, { json: true, writers: w, traceId: "t-1", getFinding: fakeGetFinding() });
+    await runGet(trace, {
+      json: true,
+      writers: w,
+      traceId: "t-1",
+      fieldsPassed: true,
+      getFinding: fakeGetFinding(),
+    });
 
     const docs = out.data.trim().split("\n");
     expect(docs).toHaveLength(1);
@@ -348,6 +404,7 @@ describe("runGet (--json)", () => {
       json: true,
       writers: w,
       traceId: "t-1",
+      fieldsPassed: true,
       getFinding: fakeGetFinding(f),
     });
     const parsed = JSON.parse(out.data.trim());
@@ -364,6 +421,7 @@ describe("runGet (finding indicator)", () => {
         json: false,
         writers: w,
         traceId: "t-1",
+        fieldsPassed: true,
         getFinding: fakeGetFinding(finding()),
       });
     } finally {
@@ -388,6 +446,7 @@ describe("runGet (finding indicator)", () => {
       json: false,
       writers: w,
       traceId: "t-1",
+      fieldsPassed: true,
       getFinding: fakeGetFinding(finding({ detectors: ["", "failure"] })),
     });
     const lines = out.data.split("\n");
@@ -402,6 +461,7 @@ describe("runGet (finding indicator)", () => {
       json: false,
       writers: w,
       traceId: "t-1",
+      fieldsPassed: true,
       getFinding: fakeGetFinding(finding()),
     });
     expect(out.data).toContain("Finding ID:");
@@ -420,6 +480,7 @@ describe("runGet (finding indicator)", () => {
       json: false,
       writers: w,
       traceId: "t-1",
+      fieldsPassed: true,
       getFinding: fakeGetFinding(finding({ finding_id: "9402640d-c949-4150-ac84-458ea7b95190" })),
     });
     expect(out.data).toContain("9402640dc9494150ac84458ea7b95190");
@@ -434,6 +495,7 @@ describe("runGet (finding indicator)", () => {
       json: false,
       writers: w,
       traceId: "t-1",
+      fieldsPassed: true,
       getFinding: fakeGetFinding(null),
     });
     expect(out.data).not.toContain("Finding ID:");
@@ -447,6 +509,7 @@ describe("runGet (finding indicator)", () => {
       json: false,
       writers: w,
       traceId: "t-1",
+      fieldsPassed: true,
       getFinding: fakeGetFinding(finding({ rca: null })),
     });
     expect(out.data).toContain("Finding ID:");
@@ -460,6 +523,7 @@ describe("runGet (finding indicator)", () => {
       json: false,
       writers: w,
       traceId: "t-1",
+      fieldsPassed: true,
       getFinding: fakeGetFinding(
         finding({ rca: { inherited: false, status: "running", result: null } }),
       ),
@@ -477,6 +541,7 @@ describe("runGet (finding indicator)", () => {
       json: false,
       writers: w,
       traceId: "t-1",
+      fieldsPassed: true,
       getFinding: fakeGetFinding(finding({ detectors: [] })),
     });
     expect(out.data).toContain("Finding ID:");
@@ -492,6 +557,7 @@ describe("runGet (finding indicator)", () => {
       json: false,
       writers: w,
       traceId: "t-1",
+      fieldsPassed: true,
       getFinding: fakeGetFinding(
         finding({ rca: { inherited: false, status: "done", result: longResult } }),
       ),
@@ -509,6 +575,7 @@ describe("runGet (finding indicator)", () => {
       json: false,
       writers: w,
       traceId: "t-1",
+      fieldsPassed: true,
       getFinding: fakeGetFinding(
         finding({ rca: { inherited: false, status: "done", result: "- Root cause: boom" } }),
       ),
@@ -528,6 +595,7 @@ describe("runGet (finding indicator)", () => {
       json: false,
       writers: w,
       traceId: "t-1",
+      fieldsPassed: true,
       getFinding: () => Promise.resolve(null),
     });
     expect(out.data).toContain("root-span"); // trace still rendered
@@ -544,10 +612,49 @@ describe("runGet (finding indicator)", () => {
         json: false,
         writers: w,
         traceId: "t-1",
+        fieldsPassed: true,
         getFinding: () => Promise.reject(new CliError("Failed to read finding")),
       }),
     ).rejects.toThrow("Failed to read finding");
     expect(out.data).toBe(""); // the lookup precedes all output
+  });
+});
+
+const IO_NOTICE =
+  "span input, output and metadata were not requested — pass --fields full to include them";
+const IO_NOTICE_TEXT =
+  "span input, output and metadata are not shown here — use --json --fields full to read them";
+
+describe("runGet (span I/O notice)", () => {
+  const base = { traceId: "t-1", getFinding: fakeGetFinding() };
+
+  it("--json: notice on stderr when --fields was not passed; stdout unchanged", async () => {
+    const trace = detail({});
+    const { writers: w, out, err } = writers();
+    await runGet(trace, { ...base, json: true, writers: w, fieldsPassed: false });
+    expect(err.data).toBe(`${IO_NOTICE}\n`);
+    expect(JSON.parse(out.data)).toEqual({ ...trace, finding: null });
+    expect(out.data).not.toContain("not requested");
+  });
+
+  it("text: notice on stderr when --fields was not passed", async () => {
+    const { writers: w, out, err } = writers();
+    await runGet(detail({}), { ...base, json: false, writers: w, fieldsPassed: false });
+    expect(err.data).toBe(`${IO_NOTICE_TEXT}\n`);
+    expect(out.data).not.toContain("not requested");
+    expect(out.data).not.toContain("not shown here");
+  });
+
+  it.each([true, false])("no notice when --fields was passed (json=%s)", async (json) => {
+    const { writers: w, err } = writers();
+    await runGet(detail({}), { ...base, json, writers: w, fieldsPassed: true });
+    expect(err.data).toBe("");
+  });
+
+  it.each([true, false])("no notice for a trace with zero spans (json=%s)", async (json) => {
+    const { writers: w, err } = writers();
+    await runGet(detail({ spans: [] }), { ...base, json, writers: w, fieldsPassed: false });
+    expect(err.data).toBe("");
   });
 });
 
@@ -562,15 +669,19 @@ describe("runGet (finding indicator)", () => {
 // tests/registry/factory.test.ts ("traces get (enhancer path)").
 
 describe("tracesGet.resolveArgs (--fields)", () => {
-  it("threads --fields through into the dispatched args", () => {
-    const resolved = tracesGet.resolveArgs?.({
-      opts: { fields: "full" },
-      positionals: { trace_id: "t-1" },
-      extras: [],
-    });
+  it.each(["full", "skeleton"])(
+    "threads --fields %s through into the dispatched args",
+    (fields) => {
+      const resolved = tracesGet.resolveArgs?.({
+        opts: { fields },
+        positionals: { trace_id: "t-1" },
+        extras: [],
+      });
 
-    expect(resolved?.args).toEqual({ trace_id: "t-1", fields: "full" });
-  });
+      expect(resolved?.args).toEqual({ trace_id: "t-1", fields });
+      expect(resolved?.state).toMatchObject({ fieldsPassed: true });
+    },
+  );
 
   it("omits fields from the dispatched args when --fields is not given", () => {
     const resolved = tracesGet.resolveArgs?.({
@@ -580,5 +691,6 @@ describe("tracesGet.resolveArgs (--fields)", () => {
     });
 
     expect(resolved?.args).toEqual({ trace_id: "t-1" });
+    expect(resolved?.state).toMatchObject({ fieldsPassed: false });
   });
 });
