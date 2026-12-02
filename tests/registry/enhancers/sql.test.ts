@@ -375,7 +375,7 @@ describe("traceroot sql (through the registry factory)", () => {
     const h = harness(errorResponse(400, "Query exceeded the maximum execution time."));
     const err = await h.run("sql", "SELECT * FROM spans").catch((e) => e);
     expect((err as CliError).message).toMatch(
-      /^Query exceeded the maximum execution time\.\nHint: add a LIMIT/,
+      /^Query exceeded the maximum execution time\.\nHint: filter on span_start_time/,
     );
   });
 });
