@@ -403,6 +403,7 @@ describe("evals run without a baseline", () => {
               mean: 2 / 3,
               count: 3,
               mean_count: 3,
+              scored_cases: 3,
               passed: 2,
               failed: 1,
               unjudged: 0,
@@ -412,6 +413,7 @@ describe("evals run without a baseline", () => {
               mean: 1,
               count: 3,
               mean_count: 3,
+              scored_cases: 3,
               passed: 3,
               failed: 0,
               unjudged: 0,
@@ -1801,9 +1803,67 @@ describe("scoreMeans", () => {
         ]),
       ]),
     ).toEqual([
-      { name: "label", mean: null, count: 2, mean_count: 0, passed: 0, failed: 0, unjudged: 2 },
-      { name: "passed", mean: 2 / 3, count: 3, mean_count: 3, passed: 2, failed: 1, unjudged: 0 },
-      { name: "length", mean: 5, count: 3, mean_count: 2, passed: 0, failed: 0, unjudged: 3 },
+      {
+        name: "label",
+        mean: null,
+        count: 2,
+        mean_count: 0,
+        scored_cases: 0,
+        passed: 0,
+        failed: 0,
+        unjudged: 2,
+      },
+      {
+        name: "passed",
+        mean: 2 / 3,
+        count: 3,
+        mean_count: 3,
+        scored_cases: 3,
+        passed: 2,
+        failed: 1,
+        unjudged: 0,
+      },
+      {
+        name: "length",
+        mean: 5,
+        count: 3,
+        mean_count: 2,
+        scored_cases: 2,
+        passed: 0,
+        failed: 0,
+        unjudged: 3,
+      },
+    ]);
+  });
+
+  it("counts a case that gives one score twice once among its scored cases, and both values in its mean", () => {
+    const item = (case_id: string, values: unknown[]): CaseLine => ({
+      case_id,
+      status: "not_scored",
+      input: null,
+      expected: null,
+      task_error: null,
+      scorer_errors: [],
+      duration_ms: null,
+      scores: values.map((value) => ({
+        scorer_name: "judge",
+        scorer_version: null,
+        value,
+        passed: null,
+      })),
+    });
+
+    expect(scoreMeans([item("a", [1, 3]), item("b", [5]), item("c", ["n/a"])])).toEqual([
+      {
+        name: "judge",
+        mean: 3,
+        count: 4,
+        mean_count: 3,
+        scored_cases: 2,
+        passed: 0,
+        failed: 0,
+        unjudged: 4,
+      },
     ]);
   });
 });

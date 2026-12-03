@@ -64,7 +64,7 @@ function evaluation(name: string, id: string, cases: CaseLine[]): SavedEvaluatio
         status: event.status,
         run_mode: "full",
         is_final: true,
-        dataset: null,
+        dataset: { revision: "rev-1" },
         scorers: [],
         artifact: { payloads: "complete" },
         dashboard_url: null,
@@ -186,6 +186,18 @@ describe("renderSummary", () => {
     expect(summary(report([evaluation("agent", "run_a", [item("a")])]), "/other")).toContain(
       "  Run file   /work/project/.traceroot/eval/runs/run_a.json\n",
     );
+  });
+
+  it("offers no command for a run the verdict would refuse as a baseline, such as one with two scores of one name on a case", () => {
+    // Two scorers that each give a score named quality, on every case.
+    const cases = ["a", "b", "c"].map((id) =>
+      item(id, { scores: [score("quality", true, true), score("quality", true, true)] }),
+    );
+
+    const text = summary(report([evaluation("agent", "run_a", cases)]));
+
+    expect(text).toContain("No baseline given, so regressions weren't checked.\n");
+    expect(text).not.toContain("--baseline");
   });
 
   it("asks for a run id when the file ran several evaluations, since a baseline is one evaluation's run", () => {
