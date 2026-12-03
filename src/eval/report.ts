@@ -22,7 +22,7 @@ import {
   type SavedRun,
   type Verdict,
   casesPathOf,
-  partialRunReason,
+  incomparableRunReason,
 } from "./verdict.js";
 
 /** The package each language's runner comes from. */
@@ -68,13 +68,15 @@ export interface ScoreMean {
   name: string;
   /** null when no case gave the score a number or a boolean. */
   mean: number | null;
-  /** How many cases produced the score. */
+  /** How many values the run gave the score. A case that gives it twice counts twice. */
   count: number;
   /**
    * How many of those values the mean is over: the finite numbers and the booleans. A string, a
    * NaN or any other value is left out of the mean, never read as 0.
    */
   mean_count: number;
+  /** How many cases gave the score a value the mean is over, each case once. */
+  scored_cases: number;
   /** How many of the values passed, as each value's `passed` says. */
   passed: number;
   /** How many of the values failed. */
@@ -140,18 +142,21 @@ export function notUploaded(runs: SavedEvaluation[]): SavedEvaluation[] {
 /**
  * Each score's mean over a run's cases, computed the way both SDKs compute the means they report:
  * a finite number or a boolean counts toward the mean, a boolean as 1 or 0, and any other value
- * only toward how many cases produced the score. Whether a value passed is read from its `passed`,
+ * only toward how many values the score got. Whether a value passed is read from its `passed`,
  * never from the value, so a number from a scorer with no threshold neither passes nor fails. In
  * the order the scores first appear.
  */
 export function scoreMeans(cases: CaseLine[]): ScoreMean[] {
   const totals = new Map<string, { sum: number } & Omit<ScoreMean, "name" | "mean">>();
   for (const item of cases) {
+    // The scores this case has counted toward `scored_cases`, so a case counts once per score.
+    const scored = new Set<string>();
     for (const score of item.scores) {
       const total = totals.get(score.scorer_name) ?? {
         sum: 0,
         count: 0,
         mean_count: 0,
+        scored_cases: 0,
         passed: 0,
         failed: 0,
         unjudged: 0,
@@ -162,6 +167,10 @@ export function scoreMeans(cases: CaseLine[]): ScoreMean[] {
       if (typeof value === "number" && Number.isFinite(value)) {
         total.sum += value;
         total.mean_count += 1;
+        if (!scored.has(score.scorer_name)) {
+          scored.add(score.scorer_name);
+          total.scored_cases += 1;
+        }
       }
       if (score.passed === true) {
         total.passed += 1;
@@ -329,7 +338,7 @@ function scoreLines(
       return [
         clean(score.name),
         formatMean(score.mean),
-        `${scoredCases(cases, score.name)} of ${caseCount}`,
+        `${score.scored_cases} of ${caseCount}`,
         judged ? String(score.passed) : "—",
         judged ? String(score.failed) : "—",
       ];
@@ -337,20 +346,6 @@ function scoreLines(
     { headerStyle: bold },
   );
   return [...indent(table), ...means.flatMap((score) => scoreNotes(score, cases))];
-}
-
-/**
- * How many cases gave a score a value its mean is over, a finite number or a boolean. Each case
- * counts once: a case can give one score name twice, and `mean_count` counts values.
- */
-function scoredCases(cases: CaseLine[], name: string): number {
-  return cases.filter((item) =>
-    item.scores.some(
-      ({ scorer_name, value }) =>
-        scorer_name === name &&
-        (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))),
-    ),
-  ).length;
 }
 
 function scoreNotes(score: ScoreMean, cases: CaseLine[]): string[] {
@@ -505,14 +500,16 @@ function verdictLines(
 
 /**
  * That no baseline was given, so the exit status says nothing about regressions, and the command
- * that compares the next run with this one. A run that can't be a baseline, such as a sampled one,
- * gets no command. A file of several evaluations gets the command with a placeholder, because a
- * baseline is one evaluation's run: the next run's evaluation of the same name is compared with it.
+ * that compares the next run with this one. A run that can't be a baseline gets no command: one the
+ * verdict would refuse on its own ({@link incomparableRunReason}), such as a sampled one, or one
+ * that gives two scores of one name on a case. A file of several evaluations gets the command with
+ * a placeholder, because a baseline is one evaluation's run: the next run's evaluation of the same
+ * name is compared with it.
  */
 function noBaselineLines(report: Report, { env, cwd }: SummaryContext): string[] {
   const lines = ["No baseline given, so regressions weren't checked."];
   const usable = report.runs.filter(
-    ({ run }) => run !== null && partialRunReason(run.file, "baseline") === null,
+    ({ run }) => run !== null && incomparableRunReason(run, "baseline") === null,
   );
   const [only] = usable;
   if (only === undefined) {
@@ -586,15 +583,16 @@ function uploadLines({ upload, runs, outcome, runner }: Report, env: NodeJS.Proc
 
 /**
  * What an uploaded run's saved file says about results TraceRoot may not have: ones whose upload
- * failed, and ones a cancelled run kept before TraceRoot had acknowledged them. Either way the
- * uploaded run can show fewer cases than this one.
+ * the SDK recorded as failed, which TraceRoot can still have stored if only its response was lost,
+ * and ones a cancelled run kept before TraceRoot had acknowledged them. Either way the uploaded run
+ * can show fewer cases than this one.
  */
 function missingResults(run: SavedRun | null): string[] {
   const { failed, unconfirmed } = run?.file.upload_results ?? { failed: 0, unconfirmed: 0 };
   const notes: string[] = [];
   if (failed > 0) {
     notes.push(
-      `${failed} ${plural(failed, "result")} didn't reach TraceRoot, so the uploaded run is missing ${failed === 1 ? "that case" : "those cases"}.`,
+      `The SDK couldn't confirm delivery of ${failed} ${plural(failed, "result")}. The uploaded run may be missing ${failed === 1 ? "that case" : "those cases"}.`,
     );
   }
   if (unconfirmed > 0) {

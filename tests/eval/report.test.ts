@@ -70,7 +70,7 @@ function evaluation(name: string, id: string, cases: CaseLine[]): SavedEvaluatio
         status: event.status,
         run_mode: "full",
         is_final: true,
-        dataset: null,
+        dataset: { revision: "rev-1" },
         scorers: [],
         artifact: { payloads: "complete" },
         dashboard_url: null,
@@ -195,6 +195,18 @@ describe("renderSummary", () => {
     );
   });
 
+  it("offers no command for a run the verdict would refuse as a baseline, such as one with two scores of one name on a case", () => {
+    // Two scorers that each give a score named quality, on every case.
+    const cases = ["a", "b", "c"].map((id) =>
+      item(id, { scores: [score("quality", true, true), score("quality", true, true)] }),
+    );
+
+    const text = summary(report([evaluation("agent", "run_a", cases)]));
+
+    expect(text).toContain("No baseline given, so regressions weren't checked.\n");
+    expect(text).not.toContain("--baseline");
+  });
+
   it("asks for a run id when the file ran several evaluations, since a baseline is one evaluation's run", () => {
     const text = summary(
       report([
@@ -237,8 +249,14 @@ describe("renderSummary for an uploaded run", () => {
     expect(text).toContain(
       [
         "  traceroot evals runs get evr_1 --project p_1",
-        "  1 result didn't reach TraceRoot, so the uploaded run is missing that case.",
+        "  The SDK couldn't confirm delivery of 1 result. The uploaded run may be missing that case.",
         "  TraceRoot hadn't confirmed 2 results when the run stopped, so the uploaded run may be missing those cases.",
+      ].join("\n"),
+    );
+    expect(summary(uploaded(3, 1))).toContain(
+      [
+        "  The SDK couldn't confirm delivery of 3 results. The uploaded run may be missing those cases.",
+        "  TraceRoot hadn't confirmed 1 result when the run stopped, so the uploaded run may be missing that case.",
       ].join("\n"),
     );
     expect(
@@ -252,7 +270,7 @@ describe("renderSummary for an uploaded run", () => {
     const text = summary(uploaded(0, 0));
 
     expect(text).toContain("  traceroot evals runs get evr_1 --project p_1\n");
-    expect(text).not.toContain("reach TraceRoot");
+    expect(text).not.toContain("may be missing");
     const local = toDocument(report([evaluation("agent", "run_a", [item("a")])])) as {
       runs: { upload_results: unknown }[];
     };
