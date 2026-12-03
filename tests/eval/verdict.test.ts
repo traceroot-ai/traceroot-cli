@@ -834,8 +834,11 @@ describe("compareRuns: integers past 2^53", () => {
     const baseline = score("run_baseline", "9007199254740992");
     const current = score("run_new", "9007199254740993");
 
-    // Both values read as 2^53, the number nearest to each, which is how they print.
-    expect(compareRuns(baseline, current)).toEqual({
+    const verdict = compareRuns(baseline, current);
+
+    // Both values read as 2^53, the number nearest to each. 2^53 is that number exactly, so only
+    // the new score carries its digits.
+    expect(verdict).toEqual({
       outcome: "ok",
       newly_failing: [],
       newly_errored: [],
@@ -845,13 +848,51 @@ describe("compareRuns: integers past 2^53", () => {
           scorer_name: "output_length",
           change: "value",
           baseline: { scorer_version: null, value: 2 ** 53, passed: null },
-          current: { scorer_version: null, value: 2 ** 53, passed: null },
+          current: {
+            scorer_version: null,
+            value: 2 ** 53,
+            exact_value: "9007199254740993",
+            passed: null,
+          },
         },
       ],
       not_comparable_reason: null,
       payloads: "complete",
     });
+    expect(verdict.changed[0]?.baseline).not.toHaveProperty("exact_value");
     expect(compareRuns(current, score("run_again", "9007199254740993")).changed).toEqual([]);
+  });
+
+  it("gives a newly failing score past 2^53 its digits, and no other entry any", () => {
+    const failing = saved(
+      "all-pass",
+      "run_new",
+      '"BETA", "scores": [{"scorer_name": "exact_match", "scorer_version": null, "value": true, "passed": true',
+      '"BETA", "scores": [{"scorer_name": "exact_match", "scorer_version": null, "value": 9007199254740993, "passed": false',
+    );
+
+    expect(compareRuns(recorded("python-0.5.1", "all-pass"), failing).newly_failing).toEqual([
+      {
+        case_id: BETA,
+        scorer_name: "exact_match",
+        reason: "failed",
+        value: 2 ** 53,
+        exact_value: "9007199254740993",
+        error: null,
+      },
+    ]);
+    // Runs with no such integer, with a score that newly fails and one whose number changed.
+    const numeric = recorded("python-0.5.1", "numeric-no-threshold");
+    const longer = changed(numeric, (run) => {
+      scoreOn(run, BETA, "output_length").value = 7;
+    });
+    for (const verdict of [
+      compareRuns(recorded("python-0.5.1", "all-pass"), recorded("python-0.5.1", "one-fails")),
+      compareRuns(numeric, longer),
+    ]) {
+      expect(verdict.newly_failing.length + verdict.changed.length).toBe(1);
+      expect(JSON.stringify(verdict)).not.toContain("exact_value");
+    }
   });
 
   it("refuses two runs whose stored input differs only past 2^53, or only in its type", () => {
