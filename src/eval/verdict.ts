@@ -172,7 +172,8 @@ export interface NewlyErroredCase {
  * - `passed`: a score that didn't pass in the baseline changed whether it passes. From failing to
  *   passing is the usual one.
  * - `value`: a score that neither passes nor fails, such as a number from a scorer with no
- *   threshold, has a new value.
+ *   threshold, has a new value. An integer past 2^53 is compared by its digits but reads as the
+ *   nearest number, so the two values of such a change can be the same number.
  * - `scorer_recovered`: the scorer raised in the baseline, and has a score in the new run.
  */
 export type PairChange = "scorer_version" | "passed" | "value" | "scorer_recovered";
@@ -460,8 +461,18 @@ function differentRowsReason(
 
 /** Which stored fields of a case differ between the runs, or null when neither does. */
 function rowDifference(baseline: CaseLine, current: CaseLine): string | null {
-  const input = !isDeepStrictEqual(baseline.input, current.input);
-  const expected = !isDeepStrictEqual(baseline.expected, current.expected);
+  const input = !sameStored(
+    baseline.input,
+    current.input,
+    baseline.exact_input,
+    current.exact_input,
+  );
+  const expected = !sameStored(
+    baseline.expected,
+    current.expected,
+    baseline.exact_expected,
+    current.exact_expected,
+  );
   if (input && expected) {
     return "input and expected";
   }
@@ -599,7 +610,28 @@ function scoreChange(
   if (old.passed !== now.passed) {
     return "passed";
   }
-  return now.passed === null && !isDeepStrictEqual(old.value, now.value) ? "value" : null;
+  return now.passed === null && !sameStored(old.value, now.value, old.exact_value, now.exact_value)
+    ? "value"
+    : null;
+}
+
+/**
+ * Whether two stored values are the same, given each one's exact form where its case line keeps
+ * one ({@link CaseLine.exact_input}). An integer a JavaScript number can't hold exactly is compared
+ * by its digits, so 9007199254740992 and 9007199254740993 differ, though both read as the same
+ * number. The values themselves are compared too, which tells such an integer from a string of
+ * its digits.
+ */
+function sameStored(
+  before: unknown,
+  after: unknown,
+  exactBefore: unknown,
+  exactAfter: unknown,
+): boolean {
+  return (
+    isDeepStrictEqual(before, after) &&
+    isDeepStrictEqual(exactBefore ?? before, exactAfter ?? after)
+  );
 }
 
 function pairScore(score: CaseScore): PairScore {
