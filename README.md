@@ -335,7 +335,8 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   run file and case file it saved. Without `--baseline` it says that regressions
   weren't checked, so an exit `0` there isn't a claim that every case passed, and
   prints the command that compares the next run with this one, unless the run
-  can't be a baseline, as a sampled or interrupted run can't.
+  can't be a baseline: one that is sampled or interrupted, records no dataset
+  revision, or repeats a case id, or a score name on a case.
 - **Each score's mean says what it is a mean of.** `SCORED` counts the cases that
   gave the score a number or true/false, out of the run's cases: a case whose task
   or scorer raised has none, and any other value is left out of the mean rather
@@ -406,9 +407,10 @@ stdout holds one document whenever the evaluation ran: `schema_version`,
 `failed`), the file, the SDK, `project_id` (the key's project under `--upload`,
 otherwise null), each run with its `path` and `cases_path` (its run file and
 case file), its counts, `duration_ms` (the mean time a case took, and how many
-cases were timed), its `scores` (each with its `mean`, how many cases produced
-it as `count`, how many values the mean is over as `mean_count`, and how many
-`passed`, `failed` and neither as `unjudged`), `uploaded_run_id` and
+cases were timed), its `scores` (each with its `mean`, how many values it got as
+`count`, how many of them the mean is over as `mean_count`, how many cases gave
+it one of those, each case once, as `scored_cases` (the summary's `SCORED`), and
+how many `passed`, `failed` and neither as `unjudged`), `uploaded_run_id` and
 `uploaded_run_url` (null unless it was uploaded, and the link null too when
 TraceRoot gave none), `upload_results` (null unless it was uploaded: how many
 results the SDK couldn't confirm it delivered as `failed` and how many were
