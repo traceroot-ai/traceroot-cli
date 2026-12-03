@@ -154,6 +154,8 @@ export interface NewlyFailingPair {
   reason: FailingReason;
   /** The new run's score when the reason is `failed` or `unjudged`, otherwise null. */
   value: unknown;
+  /** {@link PairScore.exact_value}, for the new run's score. */
+  exact_value?: string;
   /**
    * What raised when the reason is `scorer_error` or `task_error`, otherwise null. An error from a
    * scorer named after none of the baseline's pairs starts with that scorer's name, as in
@@ -177,14 +179,20 @@ export interface NewlyErroredCase {
  * - `passed`: a score that didn't pass in the baseline changed whether it passes. From failing to
  *   passing is the usual one.
  * - `value`: a score that neither passes nor fails, such as a number from a scorer with no
- *   threshold, has a new value. An integer past 2^53 is compared by its digits but reads as the
- *   nearest number, so the two values of such a change can be the same number.
+ *   threshold, has a new value. An integer past 2^53 is compared by its digits, and a score holding
+ *   one carries them as {@link PairScore.exact_value}.
  * - `scorer_recovered`: the scorer raised in the baseline, and has a score in the new run.
  */
 export type PairChange = "scorer_version" | "passed" | "value" | "scorer_recovered";
 
 /** A score, without the scorer name its pair already gives. */
-export type PairScore = Omit<CaseScore, "scorer_name">;
+export type PairScore = Omit<CaseScore, "scorer_name" | "exact_value"> & {
+  /**
+   * The digits of `value` when it is an integer a JavaScript number can't hold exactly, such as
+   * 9007199254740993, which `value` holds as the nearest number. Absent for any other value.
+   */
+  exact_value?: string;
+};
 
 /** A scorer error, without the scorer name its pair already gives. */
 export type PairError = Omit<ScorerError, "scorer_name">;
@@ -567,7 +575,13 @@ function compareCase({ baseline, current }: CasePair, verdict: Verdict): void {
     }
     const change = scoreChange(old, now);
     if (change === "failed" || change === "unjudged") {
-      verdict.newly_failing.push({ ...pair, reason: change, value: now.value, error: null });
+      verdict.newly_failing.push({
+        ...pair,
+        reason: change,
+        value: now.value,
+        ...exactDigits(now),
+        error: null,
+      });
     } else if (change !== null) {
       verdict.changed.push({ ...pair, change, baseline: pairScore(old), current: pairScore(now) });
     }
@@ -652,7 +666,23 @@ function sameStored(
 }
 
 function pairScore(score: CaseScore): PairScore {
-  return { scorer_version: score.scorer_version, value: score.value, passed: score.passed };
+  return {
+    scorer_version: score.scorer_version,
+    value: score.value,
+    ...exactDigits(score),
+    passed: score.passed,
+  };
+}
+
+/**
+ * `exact_value` with the digits of a score's value when it is an integer a JavaScript number can't
+ * hold exactly ({@link PairScore.exact_value}), or nothing for any other value. Such an integer is
+ * the one value read as a number whose exact form is a string.
+ */
+function exactDigits(score: CaseScore): Pick<PairScore, "exact_value"> {
+  return typeof score.value === "number" && typeof score.exact_value === "string"
+    ? { exact_value: score.exact_value }
+    : {};
 }
 
 /**
