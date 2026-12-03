@@ -237,8 +237,14 @@ describe("renderSummary for an uploaded run", () => {
     expect(text).toContain(
       [
         "  traceroot evals runs get evr_1 --project p_1",
-        "  1 result didn't reach TraceRoot, so the uploaded run is missing that case.",
+        "  The SDK couldn't confirm delivery of 1 result. The uploaded run may be missing that case.",
         "  TraceRoot hadn't confirmed 2 results when the run stopped, so the uploaded run may be missing those cases.",
+      ].join("\n"),
+    );
+    expect(summary(uploaded(3, 1))).toContain(
+      [
+        "  The SDK couldn't confirm delivery of 3 results. The uploaded run may be missing those cases.",
+        "  TraceRoot hadn't confirmed 1 result when the run stopped, so the uploaded run may be missing that case.",
       ].join("\n"),
     );
     expect(
@@ -252,7 +258,7 @@ describe("renderSummary for an uploaded run", () => {
     const text = summary(uploaded(0, 0));
 
     expect(text).toContain("  traceroot evals runs get evr_1 --project p_1\n");
-    expect(text).not.toContain("reach TraceRoot");
+    expect(text).not.toContain("may be missing");
     const local = toDocument(report([evaluation("agent", "run_a", [item("a")])])) as {
       runs: { upload_results: unknown }[];
     };

@@ -586,15 +586,16 @@ function uploadLines({ upload, runs, outcome, runner }: Report, env: NodeJS.Proc
 
 /**
  * What an uploaded run's saved file says about results TraceRoot may not have: ones whose upload
- * failed, and ones a cancelled run kept before TraceRoot had acknowledged them. Either way the
- * uploaded run can show fewer cases than this one.
+ * the SDK recorded as failed, which TraceRoot can still have stored if only its response was lost,
+ * and ones a cancelled run kept before TraceRoot had acknowledged them. Either way the uploaded run
+ * can show fewer cases than this one.
  */
 function missingResults(run: SavedRun | null): string[] {
   const { failed, unconfirmed } = run?.file.upload_results ?? { failed: 0, unconfirmed: 0 };
   const notes: string[] = [];
   if (failed > 0) {
     notes.push(
-      `${failed} ${plural(failed, "result")} didn't reach TraceRoot, so the uploaded run is missing ${failed === 1 ? "that case" : "those cases"}.`,
+      `The SDK couldn't confirm delivery of ${failed} ${plural(failed, "result")}. The uploaded run may be missing ${failed === 1 ? "that case" : "those cases"}.`,
     );
   }
   if (unconfirmed > 0) {

@@ -129,9 +129,9 @@ export interface RunScorer {
 /**
  * A saved run (`<run id>.json`).
  *
- * Of the file's `upload` block, the link is read as `dashboard_url`, and the counts of results that
- * didn't reach TraceRoot as `upload_results`. Its `status` is left out on purpose: a run that never
- * left the machine records `uploaded` too, so it says nothing about whether the run reached
+ * Of the file's `upload` block, the link is read as `dashboard_url`, and the counts of results
+ * TraceRoot may be missing as `upload_results`. Its `status` is left out on purpose: a run that
+ * never left the machine records `uploaded` too, so it says nothing about whether the run reached
  * TraceRoot.
  */
 export interface RunFile {
@@ -157,7 +157,8 @@ export interface RunFile {
   dashboard_url: string | null;
   /**
    * The run's results that may be missing from TraceRoot, for an uploaded run:
-   * - `failed`: results whose upload failed, so TraceRoot doesn't have them;
+   * - `failed`: results whose upload the SDK recorded as failed, so it couldn't confirm their
+   *   delivery: TraceRoot can still have one whose response was lost, as on a timeout;
    * - `unconfirmed`: results a cancelled run kept although TraceRoot hadn't acknowledged their
    *   upload when the run was saved, so TraceRoot may or may not have them.
    *
