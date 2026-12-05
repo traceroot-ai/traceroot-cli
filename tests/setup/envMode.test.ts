@@ -113,6 +113,7 @@ describe("the line that reports writing the env file", () => {
       const said = await run();
 
       expect(said).toContain("Created .env with TRACEROOT_API_KEY, TRACEROOT_HOST_URL.");
+      expect(statSync(join(dir, ".env")).isFile()).toBe(true);
       expect(said).not.toMatch(/\(0\d{3}\)/);
     } finally {
       Object.defineProperty(globalThis.process, "platform", realPlatform);
