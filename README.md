@@ -388,7 +388,11 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
   under the uploaded run's command: results whose delivery the SDK couldn't
   confirm, as when their upload failed or timed out, and, for an interrupted
   run, results it kept although TraceRoot hadn't confirmed them when it stopped.
-  Either way the uploaded run can show fewer cases than the one saved here.
+  Either way the uploaded run can show fewer cases than the one saved here. It
+  also says when TraceRoot didn't confirm closing the run, as can happen when
+  the run is interrupted, so the run may still show as running there. When
+  TraceRoot never answered the run's registration, the run has no TraceRoot run
+  id, and the summary says a run may exist there that was never closed.
 - **The summary ends with each uploaded run's link and the command that opens
   it.** The link is the one TraceRoot gave the run; a host that gives none gets
   the command alone. The command is
@@ -412,9 +416,12 @@ cases were timed), its `scores` (each with its `mean`, how many values it got as
 it one of those, each case once, as `scored_cases` (the summary's `SCORED`), and
 how many `passed`, `failed` and neither as `unjudged`), `uploaded_run_id` and
 `uploaded_run_url` (null unless it was uploaded, and the link null too when
-TraceRoot gave none), `upload_results` (null unless it was uploaded: how many
+TraceRoot gave none), `upload_results` (null unless it was uploaded, or its
+registration went unanswered: how many
 results the SDK couldn't confirm it delivered as `failed` and how many were
-`unconfirmed`, 0 when the SDK doesn't record it), the baseline, a `verdict`
+`unconfirmed`, 0 when the SDK doesn't record it, and `close_confirmed`, false
+when TraceRoot didn't confirm closing the run and true when the SDK doesn't
+record it), the baseline, a `verdict`
 with `newly_failing` (each with its `reason`), `newly_errored`, `changed`,
 `not_comparable_reason` and `payloads`, and `failure`. `failure` is null unless
 the runner failed after some evaluations finished; then it holds the failure's

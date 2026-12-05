@@ -228,9 +228,11 @@ export function toDocument(report: Report): Record<string, unknown> {
       duration_ms: run === null ? null : meanDuration(run.cases),
       scores: run === null ? null : scoreMeans(run.cases),
       upload_results:
-        report.upload === null || event.run_id === null || run === null
-          ? null
-          : run.file.upload_results,
+        report.upload !== null &&
+        run !== null &&
+        (event.run_id !== null || unansweredRegistration(event, run))
+          ? run.file.upload_results
+          : null,
     })),
     baseline:
       baseline === null
@@ -537,7 +539,9 @@ function noBaselineLines(report: Report, { env, cwd }: SummaryContext): string[]
  * it to the runner; the CLI never builds one from an id and a host, so a run TraceRoot gave none
  * gets the command alone. The command is spelled the way the CLI was started, and names the project, which a
  * read needs under a browser login; the key check said which project the run went to. It repeats
- * the flags that gave the key or the host, so it reads from the same host with the same key.
+ * the flags that gave the key or the host, so it reads from the same host with the same key. Under
+ * the command go the results TraceRoot may be missing ({@link missingResults}), and a close
+ * TraceRoot didn't confirm, which can leave the run showing as running there.
  */
 function uploadLines({ upload, runs, outcome, runner }: Report, env: NodeJS.ProcessEnv): string[] {
   if (upload === null) {
@@ -557,6 +561,11 @@ function uploadLines({ upload, runs, outcome, runner }: Report, env: NodeJS.Proc
         ...(url === null ? [] : [`  ${clean(url)}`]),
         `  ${cliCommand(read.join(" "), env)}`,
         ...missingResults(run).map((note) => `  ${note}`),
+        ...(run?.file.upload_results.close_confirmed === false
+          ? [
+              "  TraceRoot didn't confirm closing the uploaded run, so it may still show as running there.",
+            ]
+          : []),
       );
     }
   }
@@ -564,6 +573,16 @@ function uploadLines({ upload, runs, outcome, runner }: Report, env: NodeJS.Proc
   // the summary can't print them and says where they go instead of printing nothing.
   if (lines.length > 0) {
     lines.push("TraceRoot adds cost and token use once it has processed the traces.");
+  }
+  // A run whose registration TraceRoot never answered has no TraceRoot run id, yet TraceRoot may
+  // have made the run, and nothing closed it.
+  for (const { event, run } of runs) {
+    if (unansweredRegistration(event, run)) {
+      lines.push(
+        ...(lines.length > 0 ? [""] : []),
+        `TraceRoot didn't confirm registering the run of ${clean(JSON.stringify(event.name))}, so a run may exist there that was never closed.`,
+      );
+    }
   }
   // An interrupted run's evaluations stopped short, which says why they have no TraceRoot run id.
   const missing = outcome === "interrupted" ? [] : notUploaded(runs);
@@ -601,6 +620,15 @@ function missingResults(run: SavedRun | null): string[] {
     );
   }
   return notes;
+}
+
+/**
+ * Whether an evaluation without a TraceRoot run id may still have a run on TraceRoot: the runner
+ * sent its registration and had no answer, which the SDK records as no run id and an unconfirmed
+ * close (`close_confirmed` false).
+ */
+function unansweredRegistration(event: EvaluationCompletedEvent, run: SavedRun | null): boolean {
+  return event.run_id === null && run !== null && !run.file.upload_results.close_confirmed;
 }
 
 /** The link TraceRoot gave an uploaded run, or null for a run it never registered. */
