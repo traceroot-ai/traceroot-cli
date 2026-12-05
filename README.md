@@ -336,7 +336,13 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   weren't checked, so an exit `0` there isn't a claim that every case passed, and
   prints the command that compares the next run with this one, unless the run
   can't be a baseline: one that is sampled or interrupted, records no dataset
-  revision, or repeats a case id, or a score name on a case.
+  revision, or repeats a case id, or a score name on a case. Nor does it offer a
+  run that couldn't catch a regression: one in which every case raised and no
+  case and scorer pair passed. Nor a run of an evaluation whose name another
+  evaluation in the file shares, since the next run would have two of that name.
+  When only some of a file's runs can be a baseline, it names those. After a
+  runner that failed partway it prints no command: the evaluations it didn't
+  reach are unknown, and one of them could share a name.
 - **Each score's mean says what it is a mean of.** `SCORED` counts the cases that
   gave the score a number or true/false, out of the run's cases: a case whose task
   or scorer raised has none, and any other value is left out of the mean rather

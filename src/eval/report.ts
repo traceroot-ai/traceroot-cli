@@ -498,30 +498,50 @@ function verdictLines(
  * That no baseline was given, so the exit status says nothing about regressions, and the command
  * that compares the next run with this one. A run that can't be a baseline gets no command: one the
  * verdict would refuse on its own ({@link incomparableRunReason}), such as a sampled one, or one
- * that gives two scores of one name on a case. A file of several evaluations gets the command with
- * a placeholder, because a baseline is one evaluation's run: the next run's evaluation of the same
- * name is compared with it.
+ * that gives two scores of one name on a case. Nor does a run that couldn't catch a regression: one
+ * in which every case errored and no case and scorer pair passed, as when every task raised. A
+ * regression needs a pair that passed in the baseline, or a case that didn't error there. Nor does a
+ * run of an evaluation whose name another evaluation in the file shares: the next run would have two
+ * evaluations of that name, and the command refuses to pick one. A file of several evaluations gets
+ * the command with a placeholder, because a baseline is one evaluation's run: the next run's
+ * evaluation of the same name is compared with it. When only some of them can be a baseline, the
+ * summary names those.
+ *
+ * A runner that failed partway gets no command at all. Only the evaluations that finished are known,
+ * and the file's next run runs the rest too, so a name one of them repeats can't be ruled out.
  */
 function noBaselineLines(report: Report, { env, cwd }: SummaryContext): string[] {
   const lines = ["No baseline given, so regressions weren't checked."];
+  if (report.failure !== null) {
+    return lines;
+  }
   const usable = report.runs.filter(
-    ({ run }) => run !== null && incomparableRunReason(run, "baseline") === null,
+    ({ event, run }) =>
+      run !== null &&
+      incomparableRunReason(run, "baseline") === null &&
+      run.cases.some(
+        (item) => item.status !== "errored" || item.scores.some((score) => score.passed === true),
+      ) &&
+      report.runs.filter((other) => other.event.name === event.name).length === 1,
   );
   const [only] = usable;
   if (only === undefined) {
     return lines;
   }
   const file = clean(shellWord(displayPath(report.file, cwd)));
+  const ids = usable.map(({ event }) => clean(shellWord(event.local_run_id)));
+  const id = usable.length === 1 ? clean(shellWord(only.event.local_run_id)) : "<run id>";
+  const command = `  ${cliCommand(`evals run ${file} --baseline ${id}`, env)}`;
   if (report.runs.length === 1) {
-    const id = clean(shellWord(only.event.local_run_id));
-    lines.push(
-      "To compare the next run with this one:",
-      `  ${cliCommand(`evals run ${file} --baseline ${id}`, env)}`,
-    );
+    lines.push("To compare the next run with this one:", command);
+  } else if (usable.length === report.runs.length) {
+    lines.push("To compare the next run with one of these, give its run id:", command);
   } else {
+    const named = ids.length === 1 ? ids[0] : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;
+    const which = usable.length === 1 ? "it" : "one of them, give its run id";
     lines.push(
-      "To compare the next run with one of these, give its run id:",
-      `  ${cliCommand(`evals run ${file} --baseline <run id>`, env)}`,
+      `Only ${named} of these can be a baseline. To compare the next run with ${which}:`,
+      command,
     );
   }
   return lines;

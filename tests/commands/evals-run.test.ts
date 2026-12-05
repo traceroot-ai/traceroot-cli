@@ -362,6 +362,23 @@ describe("evals run without a baseline", () => {
     expect(run.stdout).toContain("  output_length  4.67  3 of 3  —       —\n");
   });
 
+  it("offers the --baseline command for a run in which no score has a threshold, since its clean cases can newly error", () => {
+    pythonProject();
+    // The recording's other two scorers pass; without their thresholds nothing passes or fails.
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/numeric-no-threshold`,
+      run_id: "run_first",
+      replace: [['"passed": true', '"passed": null']],
+    });
+
+    const run = evalsRun("x_eval.py");
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain(
+      "To compare the next run with this one:\n  traceroot evals run x_eval.py --baseline run_first\n",
+    );
+  });
+
   it("says no baseline was checked, and offers no command, for a run that can't be a baseline", () => {
     pythonProject();
     evalFile("x_eval.py", { replay: `${PYTHON}/sampled`, run_id: "run_first" });
@@ -914,6 +931,24 @@ describe("evals run when the runner fails after an evaluation finished", () => {
       failure: { kind: "harness_error", message: FATAL_ERROR },
     });
     expect(machine.stderr).not.toContain('"error"');
+  });
+
+  it("offers no --baseline command after the runner failed partway", () => {
+    pythonProject();
+    // The file's later evaluations are unknown: one of them could share the finished one's name.
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_first",
+      unfinished: true,
+      events: [FATAL],
+    });
+
+    const run = evalsRun("x_eval.py");
+
+    expect(run.status).toBe(17);
+    expect(run.stdout).toContain("uppercase · run_first · completed\n");
+    expect(run.stdout).toContain("No baseline given, so regressions weren't checked.\n");
+    expect(run.stdout).not.toContain("--baseline");
   });
 
   it("exits 17 with the outcome failed when the evaluations that finished didn't regress", () => {
