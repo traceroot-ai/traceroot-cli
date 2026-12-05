@@ -190,17 +190,13 @@ export function buildInvocation(input: BuildInvocationInput): AgentInvocation {
     "Edit(**)",
     ...allowed.flatMap((p) => [`Bash(${p}:*)`, `Bash(${TRACEROOT_OFF} ${p}:*)`]),
   ];
-  // ORDER MATTERS. `--disallowedTools` is variadic, so anything following it
-  // is swallowed as another tool name — including a positional prompt, which
-  // gets split on whitespace into hundreds of bogus deny rules and leaves the
-  // agent running with no task at all. Any variadic flag must therefore be
-  // followed by a single-value flag before the prompt, never by the prompt.
+  // `--disallowedTools` is variadic: `--permission-mode` must close it, before the prompt.
   const denyRules = [
     "--disallowedTools",
     "EnterPlanMode",
     "Task",
     "Agent",
-    // Real env files only; `.env.example` stays readable for variable names.
+    // Real env files only; `.env.example` stays readable.
     ...[
       ".env",
       ".env.local",
