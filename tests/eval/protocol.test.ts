@@ -296,6 +296,47 @@ describe("parseCaseLines", () => {
       'case line 1: "status" should be one of errored, not_scored, found "passed"',
     );
   });
+
+  // traceroot writes a Python int in full, which JSON.stringify can't, so these lines are text.
+  it("keeps the digits of an integer past 2^53 that a number can't hold exactly", () => {
+    const line = (input: string, value: string) =>
+      `{"case_id": "case-1", "status": "not_scored", "input": ${input}, "expected": "9007199254740993", "task_error": null, "scorer_errors": [], "scores": [{"scorer_name": "size", "scorer_version": null, "value": ${value}, "passed": null}, {"scorer_name": "ratio", "scorer_version": null, "value": NaN, "passed": null}, {"scorer_name": "scale", "scorer_version": null, "value": 1.5e300, "passed": null}]}`;
+
+    const [item] = parseCaseLines(line('{"id": 9007199254740993}', "9007199254740993"));
+
+    // The values read as before. Next to them, the integer is kept as its digits, and the rest of
+    // the line, a string of the same digits included, as the values read.
+    expect(item).toMatchObject({
+      input: { id: 2 ** 53 },
+      exact_input: { id: "9007199254740993" },
+      expected: "9007199254740993",
+      exact_expected: "9007199254740993",
+    });
+    expect(item?.scores).toEqual([
+      {
+        scorer_name: "size",
+        scorer_version: null,
+        value: 2 ** 53,
+        exact_value: "9007199254740993",
+        passed: null,
+      },
+      { scorer_name: "ratio", scorer_version: null, value: null, exact_value: null, passed: null },
+      {
+        scorer_name: "scale",
+        scorer_version: null,
+        value: 1.5e300,
+        exact_value: 1.5e300,
+        passed: null,
+      },
+    ]);
+
+    // 2^53 itself is a number exactly, so a line whose integers all are keeps nothing more.
+    const [exact] = parseCaseLines(line('{"id": 9007199254740992}', "-9007199254740992"));
+
+    expect(exact).not.toHaveProperty("exact_input");
+    expect(exact).not.toHaveProperty("exact_expected");
+    expect(exact?.scores.some((score) => "exact_value" in score)).toBe(false);
+  });
 });
 
 const FIXTURES = fileURLToPath(new URL("../fixtures/eval/", import.meta.url));
