@@ -362,6 +362,23 @@ describe("evals run without a baseline", () => {
     expect(run.stdout).toContain("  output_length  4.67  3 of 3  —       —\n");
   });
 
+  it("offers the --baseline command for a run in which no score has a threshold, since its clean cases can newly error", () => {
+    pythonProject();
+    // The recording's other two scorers pass; without their thresholds nothing passes or fails.
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/numeric-no-threshold`,
+      run_id: "run_first",
+      replace: [['"passed": true', '"passed": null']],
+    });
+
+    const run = evalsRun("x_eval.py");
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain(
+      "To compare the next run with this one:\n  traceroot evals run x_eval.py --baseline run_first\n",
+    );
+  });
+
   it("says no baseline was checked, and offers no command, for a run that can't be a baseline", () => {
     pythonProject();
     evalFile("x_eval.py", { replay: `${PYTHON}/sampled`, run_id: "run_first" });
@@ -574,6 +591,45 @@ describe("evals run with a baseline", () => {
         "",
         "3 scores changed without regressing; --json lists them.",
         "",
+      ].join("\n"),
+    );
+  });
+
+  it("prints the exact digits of a failing integer score past 2^53, as --json gives them", () => {
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    // Beta's exact_match is the one score that fails in the recording.
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/one-fails`,
+      run_id: "run_second",
+      replace: [['"value": false, "passed": false', '"value": 9007199254740995, "passed": false']],
+    });
+
+    const run = evalsRun("x_eval.py", "--baseline", "run_first");
+
+    expect(run.status).toBe(18);
+    expect(run.stdout).toContain(`  ${BETA}  exact_match  failed: 9007199254740995\n`);
+
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/one-fails`,
+      run_id: "run_third",
+      replace: [
+        ['"value": false, "passed": false', '"value": -9007199254740997, "passed": false'],
+        [
+          '"scorer_name": "exact_match", "scorer_version": null',
+          '"scorer_name": "exact_match", "scorer_version": "2"',
+        ],
+      ],
+    });
+
+    const rescored = evalsRun("x_eval.py", "--baseline", "run_first");
+
+    expect(rescored.status).toBe(0);
+    expect(rescored.stdout).toContain(
+      [
+        "1 case and scorer pair that passed there doesn't pass under a new scorer version, which isn't a regression:",
+        "  CASE                     SCORER       RESULT",
+        `  ${BETA}  exact_match  failed: -9007199254740997`,
       ].join("\n"),
     );
   });
@@ -917,6 +973,24 @@ describe("evals run when the runner fails after an evaluation finished", () => {
     expect(machine.stderr).not.toContain('"error"');
   });
 
+  it("offers no --baseline command after the runner failed partway", () => {
+    pythonProject();
+    // The file's later evaluations are unknown: one of them could share the finished one's name.
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_first",
+      unfinished: true,
+      events: [FATAL],
+    });
+
+    const run = evalsRun("x_eval.py");
+
+    expect(run.status).toBe(17);
+    expect(run.stdout).toContain("uppercase · run_first · completed\n");
+    expect(run.stdout).toContain("No baseline given, so regressions weren't checked.\n");
+    expect(run.stdout).not.toContain("--baseline");
+  });
+
   it("exits 17 with the outcome failed when the evaluations that finished didn't regress", () => {
     pythonProject();
     saveRun(`${PYTHON}/all-pass`, "run_first");
@@ -1250,6 +1324,109 @@ describe("evals run --upload", () => {
       ].join("\n"),
     );
     expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(STUB_API_KEY);
+  });
+
+  it("keeps the key out of the summary and the --json document when a case's error quotes it", async () => {
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    // Long enough that the summary clips the error partway through the key.
+    const quoted = `cannot convert 'beta' (${"x".repeat(25)}), sent Authorization: Bearer ${STUB_API_KEY}`;
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/task-error`,
+      run_id: "run_second",
+      replace: [...uploadedAs("evr_stub_1"), ["cannot convert 'beta'", quoted]],
+    });
+
+    const human = await evalsRunWith(
+      uploadEnv(),
+      "x_eval.py",
+      "--upload",
+      "--baseline",
+      "run_first",
+    );
+    const machine = await evalsRunWith(
+      uploadEnv(),
+      "x_eval.py",
+      "--upload",
+      "--baseline",
+      "run_first",
+      "--json",
+    );
+
+    expect(human.status).toBe(18);
+    expect(human.stdout).toContain(`  ${BETA}  task: ValueError: cannot convert 'beta' (xxxxx`);
+    expect(machine.status).toBe(18);
+    const document = json(machine.stdout) as {
+      verdict: { newly_errored: { task_error: string }[] };
+    };
+    expect(document.verdict.newly_errored[0]?.task_error).toBe(
+      `ValueError: cannot convert 'beta' (${"x".repeat(25)}), sent Authorization: Bearer <redacted>`,
+    );
+    for (const run of [human, machine]) {
+      expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(STUB_API_KEY.slice(0, 8));
+    }
+  });
+
+  it("keeps the key out of an object score's property names, and out of an error that quotes the run file", async () => {
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    // Beta's exact_match is the one score that fails in the recording.
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/one-fails`,
+      run_id: "run_second",
+      replace: [
+        ...uploadedAs("evr_stub_1"),
+        ['"value": false, "passed": false', `"value": {"${STUB_API_KEY}": 1}, "passed": false`],
+      ],
+    });
+    const args = ["x_eval.py", "--upload", "--baseline", "run_first"];
+
+    const human = await evalsRunWith(uploadEnv(), ...args);
+    const machine = await evalsRunWith(uploadEnv(), ...args, "--json");
+
+    expect(human.status).toBe(18);
+    expect(human.stdout).toContain(`  ${BETA}  exact_match  failed: {"<redacted>":1}`);
+    expect(machine.status).toBe(18);
+    expect(json(machine.stdout)).toMatchObject({
+      verdict: { newly_failing: [{ value: { "<redacted>": 1 } }] },
+    });
+
+    // A scorer version the CLI can't read fails the run, with an error that quotes it.
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/one-fails`,
+      run_id: "run_third",
+      replace: [
+        ...uploadedAs("evr_stub_2"),
+        ['"scorer_version": "2"', `"scorer_version": ["${STUB_API_KEY}"]`],
+      ],
+    });
+
+    const failed = await evalsRunWith(uploadEnv(), ...args);
+    const failedJson = await evalsRunWith(uploadEnv(), ...args, "--json");
+
+    expect(failed.status).toBe(17);
+    expect(failed.stderr).toContain('found ["<redacted>"]');
+    expect(failedJson.status).toBe(17);
+    expect(envelope(failedJson.stderr).message).toContain('found ["<redacted>"]');
+
+    // The error cuts the quoted value short at 57 characters, here 10 characters into the key.
+    const padding = "x".repeat(45);
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/one-fails`,
+      run_id: "run_fourth",
+      replace: [
+        ...uploadedAs("evr_stub_3"),
+        ['"scorer_version": "2"', `"scorer_version": ["${padding}${STUB_API_KEY}"]`],
+      ],
+    });
+
+    const clipped = await evalsRunWith(uploadEnv(), ...args);
+
+    expect(clipped.status).toBe(17);
+    expect(clipped.stderr).toContain(`found ["${padding}<redacted>...`);
+    for (const run of [human, machine, failed, failedJson, clipped]) {
+      expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(STUB_API_KEY.slice(0, 8));
+    }
   });
 
   it("adds each run's TraceRoot run id and link to the --json document", async () => {

@@ -134,9 +134,9 @@ export interface RunScorer {
  * A saved run (`<run id>.json`).
  *
  * Of the file's `upload` block, the link is read as `dashboard_url`, and the counts of results
- * TraceRoot may be missing as `upload_results`. Its `status` is left out on purpose: a run that
- * never left the machine records `uploaded` too, so it says nothing about whether the run reached
- * TraceRoot.
+ * TraceRoot may be missing and whether it confirmed closing the run as `upload_results`. Its
+ * `status` is left out on purpose: a run that never left the machine records `uploaded` too, so it
+ * says nothing about whether the run reached TraceRoot.
  */
 export interface RunFile {
   evaluation_name: string;
@@ -167,8 +167,12 @@ export interface RunFile {
    *   upload when the run was saved, so TraceRoot may or may not have them.
    *
    * Each is 0 when the SDK doesn't record it, or records something other than a count.
+   *
+   * `close_confirmed` is false only when the SDK records `false`: TraceRoot didn't confirm closing
+   * the run, as when a cancelled run's close got no answer, so TraceRoot may still show the run as
+   * running. A missing value means true, as the SDKs define it.
    */
-  upload_results: { failed: number; unconfirmed: number };
+  upload_results: { failed: number; unconfirmed: number; close_confirmed: boolean };
 }
 
 export interface CaseScore {
@@ -286,6 +290,7 @@ export function parseRunFile(text: string): RunFile {
     upload_results: {
       failed: resultCount(upload?.value("failed_result_count")),
       unconfirmed: resultCount(upload?.value("unconfirmed_result_count")),
+      close_confirmed: upload?.value("close_confirmed") !== false,
     },
   };
 }

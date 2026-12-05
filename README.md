@@ -336,7 +336,13 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   weren't checked, so an exit `0` there isn't a claim that every case passed, and
   prints the command that compares the next run with this one, unless the run
   can't be a baseline: one that is sampled or interrupted, records no dataset
-  revision, or repeats a case id, or a score name on a case.
+  revision, or repeats a case id, or a score name on a case. Nor does it offer a
+  run that couldn't catch a regression: one in which every case raised and no
+  case and scorer pair passed. Nor a run of an evaluation whose name another
+  evaluation in the file shares, since the next run would have two of that name.
+  When only some of a file's runs can be a baseline, it names those. After a
+  runner that failed partway it prints no command: the evaluations it didn't
+  reach are unknown, and one of them could share a name.
 - **Each score's mean says what it is a mean of.** `SCORED` counts the cases that
   gave the score a number or true/false, out of the run's cases: a case whose task
   or scorer raised has none, and any other value is left out of the mean rather
@@ -388,7 +394,11 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
   under the uploaded run's command: results whose delivery the SDK couldn't
   confirm, as when their upload failed or timed out, and, for an interrupted
   run, results it kept although TraceRoot hadn't confirmed them when it stopped.
-  Either way the uploaded run can show fewer cases than the one saved here.
+  Either way the uploaded run can show fewer cases than the one saved here. It
+  also says when TraceRoot didn't confirm closing the run, as can happen when
+  the run is interrupted, so the run may still show as running there. When
+  TraceRoot never answered the run's registration, the run has no TraceRoot run
+  id, and the summary says a run may exist there that was never closed.
 - **The summary ends with each uploaded run's link and the command that opens
   it.** The link is the one TraceRoot gave the run; a host that gives none gets
   the command alone. The command is
@@ -412,9 +422,12 @@ cases were timed), its `scores` (each with its `mean`, how many values it got as
 it one of those, each case once, as `scored_cases` (the summary's `SCORED`), and
 how many `passed`, `failed` and neither as `unjudged`), `uploaded_run_id` and
 `uploaded_run_url` (null unless it was uploaded, and the link null too when
-TraceRoot gave none), `upload_results` (null unless it was uploaded: how many
+TraceRoot gave none), `upload_results` (null unless it was uploaded, or its
+registration went unanswered: how many
 results the SDK couldn't confirm it delivered as `failed` and how many were
-`unconfirmed`, 0 when the SDK doesn't record it), the baseline, a `verdict`
+`unconfirmed`, 0 when the SDK doesn't record it, and `close_confirmed`, false
+when TraceRoot didn't confirm closing the run and true when the SDK doesn't
+record it), the baseline, a `verdict`
 with `newly_failing` (each with its `reason`), `newly_errored`, `changed`,
 `not_comparable_reason` and `payloads`, and `failure`. `failure` is null unless
 the runner failed after some evaluations finished; then it holds the failure's
@@ -424,6 +437,12 @@ the evaluations that finished regressed. When `outcome` is `interrupted`, the
 document also has `signal`: `SIGINT`, `SIGTERM` or `SIGHUP`, or null when only
 the runner saw the interrupt. Case ids, scorer names and the runner's messages
 print with control characters escaped, as the evaluation reads' text does.
+
+Where the `verdict` gives a score's `value` (a newly failing pair, or a changed
+pair's `baseline` and `current`), a value that is an integer past 2^53, which a
+JavaScript number can't hold exactly, comes with `exact_value` beside it: its
+digits as a string. `value` is then the nearest number. The summary prints the
+exact digits.
 
 ### Exit codes
 

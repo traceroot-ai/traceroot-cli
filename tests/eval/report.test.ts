@@ -74,7 +74,7 @@ function evaluation(name: string, id: string, cases: CaseLine[]): SavedEvaluatio
         scorers: [],
         artifact: { payloads: "complete" },
         dashboard_url: null,
-        upload_results: { failed: 0, unconfirmed: 0 },
+        upload_results: { failed: 0, unconfirmed: 0, close_confirmed: true },
       },
       cases,
     },
@@ -207,6 +207,66 @@ describe("renderSummary", () => {
     expect(text).not.toContain("--baseline");
   });
 
+  it("offers no command for a run that couldn't catch a regression: every case errored and no pair passed", () => {
+    const raised = (id: string, changes: Partial<CaseLine> = {}) =>
+      item(id, { status: "errored", task_error: "RateLimitError", ...changes });
+    const offered = (cases: CaseLine[]) =>
+      summary(report([evaluation("agent", "run_a", cases)])).includes("--baseline run_a\n");
+
+    const allRaised = summary(report([evaluation("agent", "run_a", [raised("a"), raised("b")])]));
+    expect(allRaised).toContain("No baseline given, so regressions weren't checked.\n");
+    expect(allRaised).not.toContain("--baseline");
+    // No pair passed in these, but a clean case can newly error, which is a regression.
+    const noThreshold = [item("a", { scores: [score("length", 12, null)] })];
+    const allFailing = [item("a", { scores: [score("exact", false, false)] })];
+    expect(offered(noThreshold)).toBe(true);
+    expect(offered(allFailing)).toBe(true);
+    // Every case errored, but a pair passed on one whose other scorer raised, so it can newly fail.
+    const scorerRaised = raised("b", {
+      task_error: null,
+      scorer_errors: [{ scorer_name: "judge", scorer_version: null, message: "KeyError" }],
+      scores: [score("exact", true, true)],
+    });
+    expect(offered([raised("a"), scorerRaised])).toBe(true);
+  });
+
+  it("offers no run of an evaluation whose name another one in the file shares, and names the runs that can be a baseline", () => {
+    const run = (name: string, id: string) => evaluation(name, id, [item("a")]);
+    const hint = (runs: SavedEvaluation[]) =>
+      summary(report(runs)).split("No baseline given, so regressions weren't checked.\n")[1];
+
+    expect(hint([run("dup", "run_a"), run("dup", "run_b")])).toBe("");
+    expect(hint([run("dup", "run_a"), run("dup", "run_b"), run("solo", "run_c")])).toBe(
+      [
+        "Only run_c of these can be a baseline. To compare the next run with it:",
+        "  traceroot evals run evals/x_eval.py --baseline run_c",
+        "",
+      ].join("\n"),
+    );
+    expect(
+      hint([run("dup", "run_a"), run("one", "run_b"), run("dup", "run_c"), run("two", "run_d")]),
+    ).toBe(
+      [
+        "Only run_b and run_d of these can be a baseline. To compare the next run with one of them, give its run id:",
+        "  traceroot evals run evals/x_eval.py --baseline <run id>",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("offers no command after the runner failed partway, since the evaluations it didn't reach are unknown", () => {
+    const failed: Report = {
+      ...report([evaluation("first", "run_a", [item("a")])]),
+      outcome: "failed",
+      failure: { kind: "harness_error", message: "the eval runner failed with harness_error: x" },
+    };
+
+    const text = summary(failed);
+
+    expect(text).toContain("No baseline given, so regressions weren't checked.\n");
+    expect(text).not.toContain("--baseline");
+  });
+
   it("asks for a run id when the file ran several evaluations, since a baseline is one evaluation's run", () => {
     const text = summary(
       report([
@@ -226,11 +286,14 @@ describe("renderSummary", () => {
 });
 
 describe("renderSummary for an uploaded run", () => {
-  function uploaded(failed: number, unconfirmed: number): Report {
+  function uploaded(failed: number, unconfirmed: number, closeConfirmed = true): Report {
     const run = evaluation("agent", "run_a", [item("a"), item("b"), item("c"), item("d")]);
     run.event = { ...run.event, run_id: "evr_1", status: "incomplete" };
     if (run.run !== null) {
-      run.run.file = { ...run.run.file, upload_results: { failed, unconfirmed } };
+      run.run.file = {
+        ...run.run.file,
+        upload_results: { failed, unconfirmed, close_confirmed: closeConfirmed },
+      };
     }
     return {
       ...report([run]),
@@ -262,8 +325,52 @@ describe("renderSummary for an uploaded run", () => {
     expect(
       (toDocument(uploaded(1, 2)) as { runs: { upload_results: unknown }[] }).runs[0],
     ).toMatchObject({
-      upload_results: { failed: 1, unconfirmed: 2 },
+      upload_results: { failed: 1, unconfirmed: 2, close_confirmed: true },
     });
+  });
+
+  it("says when TraceRoot didn't confirm closing the run, and passes that on in --json", () => {
+    const unclosed = uploaded(0, 1, false);
+
+    expect(summary(unclosed)).toContain(
+      [
+        "  traceroot evals runs get evr_1 --project p_1",
+        "  TraceRoot hadn't confirmed 1 result when the run stopped, so the uploaded run may be missing that case.",
+        "  TraceRoot didn't confirm closing the uploaded run, so it may still show as running there.",
+        "",
+      ].join("\n"),
+    );
+    expect((toDocument(unclosed) as { runs: { upload_results: unknown }[] }).runs[0]).toMatchObject(
+      { upload_results: { failed: 0, unconfirmed: 1, close_confirmed: false } },
+    );
+  });
+
+  it("says when TraceRoot didn't answer a run's registration, which may have left a run there unclosed", () => {
+    const unanswered = uploaded(0, 0, false);
+    unanswered.runs = unanswered.runs.map((saved) => ({
+      ...saved,
+      event: { ...saved.event, run_id: null },
+    }));
+
+    const text = summary(unanswered);
+
+    expect(text).toContain(
+      'TraceRoot didn\'t confirm registering the run of "agent", so a run may exist there that was never closed.\n',
+    );
+    expect(text).not.toContain("Uploaded");
+    expect(
+      (toDocument(unanswered) as { runs: { upload_results: unknown }[] }).runs[0],
+    ).toMatchObject({ upload_results: { failed: 0, unconfirmed: 0, close_confirmed: false } });
+    // A registration TraceRoot refused leaves nothing there: nothing to say, as for a local run.
+    const refused = uploaded(0, 0, true);
+    refused.runs = refused.runs.map((saved) => ({
+      ...saved,
+      event: { ...saved.event, run_id: null },
+    }));
+    expect(summary(refused)).not.toContain("registering");
+    expect(
+      (toDocument(refused) as { runs: { upload_results: unknown }[] }).runs[0]?.upload_results,
+    ).toBeNull();
   });
 
   it("says nothing more when every result reached TraceRoot, and has no counts for a local run", () => {
@@ -271,6 +378,7 @@ describe("renderSummary for an uploaded run", () => {
 
     expect(text).toContain("  traceroot evals runs get evr_1 --project p_1\n");
     expect(text).not.toContain("may be missing");
+    expect(text).not.toContain("closing");
     const local = toDocument(report([evaluation("agent", "run_a", [item("a")])])) as {
       runs: { upload_results: unknown }[];
     };

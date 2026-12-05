@@ -166,7 +166,7 @@ describe("parseRunFile", () => {
       ],
       artifact: { payloads: "complete" },
       dashboard_url: null,
-      upload_results: { failed: 0, unconfirmed: 0 },
+      upload_results: { failed: 0, unconfirmed: 0, close_confirmed: true },
     });
   });
 
@@ -184,12 +184,31 @@ describe("parseRunFile", () => {
     expect(parseRunFile(JSON.stringify(withCounts)).upload_results).toEqual({
       failed: 2,
       unconfirmed: 1,
+      close_confirmed: true,
     });
-    expect(parseRunFile(JSON.stringify(odd)).upload_results).toEqual({ failed: 0, unconfirmed: 0 });
+    expect(parseRunFile(JSON.stringify(odd)).upload_results).toEqual({
+      failed: 0,
+      unconfirmed: 0,
+      close_confirmed: true,
+    });
     expect(parseRunFile(JSON.stringify(withoutUpload)).upload_results).toEqual({
       failed: 0,
       unconfirmed: 0,
+      close_confirmed: true,
     });
+  });
+
+  it("reads close_confirmed as false only when the run file says false, true when it's missing", () => {
+    const closeConfirmed = (upload: Record<string, unknown> | null): boolean => {
+      const { upload: _upload, ...rest } = runFile;
+      const file = upload === null ? rest : { ...rest, upload: { ...runFile.upload, ...upload } };
+      return parseRunFile(JSON.stringify(file)).upload_results.close_confirmed;
+    };
+
+    expect(closeConfirmed({ close_confirmed: false })).toBe(false);
+    expect(closeConfirmed({ close_confirmed: true })).toBe(true);
+    expect(closeConfirmed({})).toBe(true);
+    expect(closeConfirmed(null)).toBe(true);
   });
 
   it("reads the link from the upload block, whose status reads uploaded even for a local run", () => {
