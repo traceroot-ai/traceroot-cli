@@ -65,7 +65,7 @@ export function loadRun(path: string): RunLoad {
   if (runText === null) {
     return { ok: false, reason: "missing", message: `no saved run at ${path}` };
   }
-  const casesPath = `${path.slice(0, -RUN_FILE_SUFFIX.length)}${CASES_FILE_SUFFIX}`;
+  const casesPath = casesPathOf(path);
   let casesText: string | null;
   try {
     casesText = readIfPresent(casesPath);
@@ -89,6 +89,11 @@ export function loadRun(path: string): RunLoad {
     return failure(casesPath, error);
   }
   return { ok: true, run: { file, cases } };
+}
+
+/** Where a run's case lines are saved: beside its run file, as `<run id>.cases.jsonl`. */
+export function casesPathOf(runPath: string): string {
+  return `${runPath.slice(0, -RUN_FILE_SUFFIX.length)}${CASES_FILE_SUFFIX}`;
 }
 
 function invalid(message: string): RunLoad {
@@ -245,10 +250,10 @@ export interface Verdict {
  *
  * Two runs can be compared when all of these hold, checked in this order:
  * - they are runs of the same evaluation;
- * - each ran every case to the end ({@link partialRunReason});
+ * - each could be compared with some run ({@link incomparableRunReason}): it ran every case to the
+ *   end, records a dataset revision, and lists no case id twice, nor a scorer name twice on one
+ *   case, among the case's scores or among its scorer errors;
  * - they record the same dataset revision;
- * - neither lists a case id twice, or a scorer name twice on one case, among the case's scores or
- *   among its scorer errors;
  * - they have the same case ids, and each case id has the same stored input and expected in both.
  *
  * The last check is needed because @traceroot-ai/traceroot records an inline dataset's revision as
@@ -313,6 +318,22 @@ export function partialRunReason(file: RunFile, side: RunSide): string | null {
   return null;
 }
 
+/**
+ * Why a run can't be compared with any run, or null when nothing in the run itself rules a
+ * comparison out: it covers only part of its evaluation ({@link partialRunReason}), records no
+ * dataset revision, lists a case id twice, or lists a scorer name twice on one case
+ * ({@link repeatedNameReason}). The summary of a run without a baseline checks the run with this
+ * before it offers the run as one.
+ */
+export function incomparableRunReason(run: SavedRun, side: RunSide): string | null {
+  return (
+    partialRunReason(run.file, side) ??
+    (run.file.dataset === null ? `the ${side} run records no dataset revision` : null) ??
+    repeatedCaseReason(run.cases, side) ??
+    repeatedNameReason(run.cases, side)
+  );
+}
+
 /** A case of the baseline run and the case with the same id in the new run. */
 interface CasePair {
   baseline: CaseLine;
@@ -325,24 +346,12 @@ interface CasePair {
  * the broadest (another evaluation) to the narrowest (another row).
  */
 function pairCases(baseline: SavedRun, current: SavedRun): CasePair[] | string {
-  const runReason = runFilesReason(baseline.file, current.file);
+  const runReason = runsReason(baseline, current);
   if (runReason !== null) {
     return runReason;
   }
-  const baselineCases = indexCases(baseline.cases, "baseline");
-  if (typeof baselineCases === "string") {
-    return baselineCases;
-  }
-  const currentCases = indexCases(current.cases, "new");
-  if (typeof currentCases === "string") {
-    return currentCases;
-  }
-  const repeated =
-    repeatedNameReason(baseline.cases, "baseline") ?? repeatedNameReason(current.cases, "new");
-  if (repeated !== null) {
-    return repeated;
-  }
-
+  const baselineCases = byCaseId(baseline.cases);
+  const currentCases = byCaseId(current.cases);
   const onlyBaseline = [...baselineCases.keys()].filter((id) => !currentCases.has(id));
   const onlyNew = [...currentCases.keys()].filter((id) => !baselineCases.has(id));
   if (onlyBaseline.length > 0 || onlyNew.length > 0) {
@@ -357,39 +366,47 @@ function pairCases(baseline: SavedRun, current: SavedRun): CasePair[] | string {
   return differentRowsReason(pairs, baseline.file, current.file) ?? pairs;
 }
 
-/** Why the run files alone rule out a comparison, or null when they don't. */
-function runFilesReason(baseline: RunFile, current: RunFile): string | null {
-  if (baseline.evaluation_name !== current.evaluation_name) {
-    return `the runs are of different evaluations: ${quote(baseline.evaluation_name)} in the baseline run and ${quote(current.evaluation_name)} in the new run`;
+/**
+ * Why the runs rule out a comparison before their cases are paired, or null when they don't: they
+ * are of different evaluations, either can't be compared with any run
+ * ({@link incomparableRunReason}), or they used different datasets.
+ */
+function runsReason(baseline: SavedRun, current: SavedRun): string | null {
+  if (baseline.file.evaluation_name !== current.file.evaluation_name) {
+    return `the runs are of different evaluations: ${quote(baseline.file.evaluation_name)} in the baseline run and ${quote(current.file.evaluation_name)} in the new run`;
   }
-  const partial = partialRunReason(baseline, "baseline") ?? partialRunReason(current, "new");
-  if (partial !== null) {
-    return partial;
+  const alone =
+    incomparableRunReason(baseline, "baseline") ?? incomparableRunReason(current, "new");
+  if (alone !== null) {
+    return alone;
   }
-  const before = baseline.dataset?.revision ?? null;
-  const after = current.dataset?.revision ?? null;
-  if (before === null) {
-    return "the baseline run records no dataset revision";
-  }
-  if (after === null) {
-    return "the new run records no dataset revision";
-  }
-  if (before !== after) {
-    return `the runs used different datasets: revision ${quote(before)} in the baseline run and ${quote(after)} in the new run`;
+  // Both record a revision by now: a run that records none can't be compared with any run.
+  const before = baseline.file.dataset;
+  const after = current.file.dataset;
+  if (before !== null && after !== null && before.revision !== after.revision) {
+    return `the runs used different datasets: revision ${quote(before.revision)} in the baseline run and ${quote(after.revision)} in the new run`;
   }
   return null;
 }
 
-/** A run's cases by id, or why its cases can't be paired by id. */
-function indexCases(cases: CaseLine[], side: RunSide): Map<string, CaseLine> | string {
-  const index = new Map<string, CaseLine>();
-  for (const item of cases) {
-    if (index.has(item.case_id)) {
-      return `the ${side} run has more than one case with id ${quote(item.case_id)}, so its cases can't be paired by id`;
+/** Why a run's cases can't be paired by id, or null when they can: it lists a case id twice. */
+function repeatedCaseReason(cases: CaseLine[], side: RunSide): string | null {
+  const seen = new Set<string>();
+  for (const { case_id: id } of cases) {
+    if (seen.has(id)) {
+      return `the ${side} run has more than one case with id ${quote(id)}, so its cases can't be paired by id`;
     }
-    index.set(item.case_id, item);
+    seen.add(id);
   }
-  return index;
+  return null;
+}
+
+/**
+ * A run's cases by id. Runs that list a case id twice are never compared
+ * ({@link repeatedCaseReason}), so each id is listed once.
+ */
+function byCaseId(cases: CaseLine[]): Map<string, CaseLine> {
+  return new Map(cases.map((item) => [item.case_id, item]));
 }
 
 /**
