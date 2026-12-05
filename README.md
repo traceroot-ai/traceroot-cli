@@ -346,6 +346,12 @@ saw the interrupt. Case ids, scorer names and the runner's
 messages print with control characters escaped, as the evaluation reads' text
 does.
 
+Where the `verdict` gives a score's `value` (a newly failing pair, or a changed
+pair's `baseline` and `current`), a value that is an integer past 2^53, which a
+JavaScript number can't hold exactly, comes with `exact_value` beside it: its
+digits as a string. `value` is then the nearest number. The summary prints the
+exact digits.
+
 ### Exit codes
 
 Every command exits with a class-specific code so scripts can branch on the kind
