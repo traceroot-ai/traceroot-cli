@@ -59,7 +59,7 @@ import {
 import { clean } from "../registry/enhancers/eval-reads.js";
 import { onceOption } from "../registry/flags.js";
 import { cliCommand } from "../setup/invocation.js";
-import { makeSecret } from "../setup/secret.js";
+import { type Secret, makeSecret, redact } from "../setup/secret.js";
 import type { StackLanguage } from "../setup/types.js";
 import { DEFAULT_HOST } from "./constants.js";
 import { apiKeyFromCommand, contextFromCommand } from "./shared.js";
@@ -232,6 +232,42 @@ function shellWord(text: string): string {
  * runner couldn't be found or failed.
  */
 export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
+  try {
+    return await runAndReport(options);
+  } catch (error) {
+    throw withoutKeyInError(error, options.upload);
+  }
+}
+
+/**
+ * An error the command failed with, its message scrubbed of the upload key, as the report is
+ * ({@link withoutUploadKey}). A message can quote what the run saved, as the error for a malformed
+ * field in a run file quotes the field's value, and a scorer can put the key in one.
+ */
+function withoutKeyInError(error: unknown, upload: UploadAccess | null): unknown {
+  const key = upload?.apiKey;
+  if (key !== undefined && error instanceof Error) {
+    error.message = withoutClippedKey(redact(error.message, [makeSecret(key)]), key);
+  }
+  return error;
+}
+
+/**
+ * `text` with a start of `key` that runs into a `...` clip marker scrubbed too. The run-file error
+ * cuts a quoted value short, with `...`, before this sees it, so the key there can be whole but for
+ * its last characters, which a scrub of the whole key misses. A start shorter than 8 characters is
+ * left, as {@link redact} leaves a key that short.
+ */
+function withoutClippedKey(text: string, key: string): string {
+  let out = text;
+  for (let length = key.length - 1; length >= 8; length -= 1) {
+    out = out.split(`${key.slice(0, length)}...`).join("<redacted>...");
+  }
+  return out;
+}
+
+/** What {@link runEvalsRun} does, before its error is scrubbed of the upload key. */
+async function runAndReport(options: EvalsRunOptions): Promise<number> {
   const { cwd, env, writers } = options;
   const file = resolve(cwd, options.file);
   requireFile(file, options.file);
@@ -301,7 +337,7 @@ export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
       break;
   }
 
-  print(report, options);
+  print(withoutUploadKey(report), options);
   if (failed !== null && !options.json) {
     reportError(failed, {}, writers);
   }
@@ -637,6 +673,48 @@ function print(report: Report, options: EvalsRunOptions): void {
   } else {
     renderSummary(report, options.writers, options.env);
   }
+}
+
+/**
+ * The report as it is printed, with every string the run gave it scrubbed of the upload key: in
+ * its runs, the baseline, the verdict and the failure. A task or scorer that calls a service with
+ * the key can raise an error that quotes it, as one quoting a request's Authorization header does,
+ * and the summary and the `--json` document print errors, case ids, names and reasons from the
+ * run. The runner's own output is scrubbed as it is written ({@link runEvalRunner}); this does the
+ * same for what the run saved. It runs before anything is formatted, so a value the summary clips
+ * can't keep part of the key either. The verdict was made from the run as saved.
+ */
+function withoutUploadKey(report: Report): Report {
+  if (report.upload === null) {
+    return report;
+  }
+  const secrets = [report.upload.target.apiKey];
+  return {
+    ...report,
+    runs: scrubbed(report.runs, secrets),
+    baseline: scrubbed(report.baseline, secrets),
+    verdict: scrubbed(report.verdict, secrets),
+    failure: scrubbed(report.failure, secrets),
+  };
+}
+
+/**
+ * A copy of plain data, as read from JSON, with each string scrubbed of `secrets`, an object's
+ * property names included: a score's value can be an object keyed by any string.
+ */
+function scrubbed<T>(value: T, secrets: readonly Secret[]): T {
+  if (typeof value === "string") {
+    return redact(value, secrets) as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item: unknown) => scrubbed(item, secrets)) as T;
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [redact(key, secrets), scrubbed(item, secrets)]),
+    ) as T;
+  }
+  return value;
 }
 
 /**

@@ -1152,6 +1152,109 @@ describe("evals run --upload", () => {
     expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(STUB_API_KEY);
   });
 
+  it("keeps the key out of the summary and the --json document when a case's error quotes it", async () => {
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    // Long enough that the summary clips the error partway through the key.
+    const quoted = `cannot convert 'beta' (${"x".repeat(25)}), sent Authorization: Bearer ${STUB_API_KEY}`;
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/task-error`,
+      run_id: "run_second",
+      replace: [...uploadedAs("evr_stub_1"), ["cannot convert 'beta'", quoted]],
+    });
+
+    const human = await evalsRunWith(
+      uploadEnv(),
+      "x_eval.py",
+      "--upload",
+      "--baseline",
+      "run_first",
+    );
+    const machine = await evalsRunWith(
+      uploadEnv(),
+      "x_eval.py",
+      "--upload",
+      "--baseline",
+      "run_first",
+      "--json",
+    );
+
+    expect(human.status).toBe(18);
+    expect(human.stdout).toContain(`  ${BETA}  task: ValueError: cannot convert 'beta' (xxxxx`);
+    expect(machine.status).toBe(18);
+    const document = json(machine.stdout) as {
+      verdict: { newly_errored: { task_error: string }[] };
+    };
+    expect(document.verdict.newly_errored[0]?.task_error).toBe(
+      `ValueError: cannot convert 'beta' (${"x".repeat(25)}), sent Authorization: Bearer <redacted>`,
+    );
+    for (const run of [human, machine]) {
+      expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(STUB_API_KEY.slice(0, 8));
+    }
+  });
+
+  it("keeps the key out of an object score's property names, and out of an error that quotes the run file", async () => {
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    // Beta's exact_match is the one score that fails in the recording.
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/one-fails`,
+      run_id: "run_second",
+      replace: [
+        ...uploadedAs("evr_stub_1"),
+        ['"value": false, "passed": false', `"value": {"${STUB_API_KEY}": 1}, "passed": false`],
+      ],
+    });
+    const args = ["x_eval.py", "--upload", "--baseline", "run_first"];
+
+    const human = await evalsRunWith(uploadEnv(), ...args);
+    const machine = await evalsRunWith(uploadEnv(), ...args, "--json");
+
+    expect(human.status).toBe(18);
+    expect(human.stdout).toContain(`  ${BETA}  exact_match  failed: {"<redacted>":1}`);
+    expect(machine.status).toBe(18);
+    expect(json(machine.stdout)).toMatchObject({
+      verdict: { newly_failing: [{ value: { "<redacted>": 1 } }] },
+    });
+
+    // A scorer version the CLI can't read fails the run, with an error that quotes it.
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/one-fails`,
+      run_id: "run_third",
+      replace: [
+        ...uploadedAs("evr_stub_2"),
+        ['"scorer_version": "2"', `"scorer_version": ["${STUB_API_KEY}"]`],
+      ],
+    });
+
+    const failed = await evalsRunWith(uploadEnv(), ...args);
+    const failedJson = await evalsRunWith(uploadEnv(), ...args, "--json");
+
+    expect(failed.status).toBe(17);
+    expect(failed.stderr).toContain('found ["<redacted>"]');
+    expect(failedJson.status).toBe(17);
+    expect(envelope(failedJson.stderr).message).toContain('found ["<redacted>"]');
+
+    // The error cuts the quoted value short at 57 characters, here 10 characters into the key.
+    const padding = "x".repeat(45);
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/one-fails`,
+      run_id: "run_fourth",
+      replace: [
+        ...uploadedAs("evr_stub_3"),
+        ['"scorer_version": "2"', `"scorer_version": ["${padding}${STUB_API_KEY}"]`],
+      ],
+    });
+
+    const clipped = await evalsRunWith(uploadEnv(), ...args);
+
+    expect(clipped.status).toBe(17);
+    expect(clipped.stderr).toContain(`found ["${padding}<redacted>...`);
+    for (const run of [human, machine, failed, failedJson, clipped]) {
+      expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(STUB_API_KEY.slice(0, 8));
+    }
+  });
+
   it("adds each run's TraceRoot run id and link to the --json document", async () => {
     nodeProject();
     evalFile("x_eval.ts", {
