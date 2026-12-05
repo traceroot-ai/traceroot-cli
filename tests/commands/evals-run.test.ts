@@ -485,6 +485,45 @@ describe("evals run with a baseline", () => {
     );
   });
 
+  it("prints the exact digits of a failing integer score past 2^53, as --json gives them", () => {
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    // Beta's exact_match is the one score that fails in the recording.
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/one-fails`,
+      run_id: "run_second",
+      replace: [['"value": false, "passed": false', '"value": 9007199254740995, "passed": false']],
+    });
+
+    const run = evalsRun("x_eval.py", "--baseline", "run_first");
+
+    expect(run.status).toBe(18);
+    expect(run.stdout).toContain(`  ${BETA}  exact_match  failed: 9007199254740995\n`);
+
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/one-fails`,
+      run_id: "run_third",
+      replace: [
+        ['"value": false, "passed": false', '"value": -9007199254740997, "passed": false'],
+        [
+          '"scorer_name": "exact_match", "scorer_version": null',
+          '"scorer_name": "exact_match", "scorer_version": "2"',
+        ],
+      ],
+    });
+
+    const rescored = evalsRun("x_eval.py", "--baseline", "run_first");
+
+    expect(rescored.status).toBe(0);
+    expect(rescored.stdout).toContain(
+      [
+        "1 case and scorer pair that passed there doesn't pass under a new scorer version, which isn't a regression:",
+        "  CASE                     SCORER       RESULT",
+        `  ${BETA}  exact_match  failed: -9007199254740997`,
+      ].join("\n"),
+    );
+  });
+
   it("reads a baseline from the path of its run file", () => {
     pythonProject();
     saveRun(`${PYTHON}/all-pass`, "run_first");
