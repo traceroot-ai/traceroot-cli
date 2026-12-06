@@ -5,7 +5,12 @@ import { REGISTRY } from "@traceroot-ai/tools";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../../src/cli.js";
 import { CliError, ExitCode, reportError } from "../../src/output.js";
-import { assertEnums, assertRequiredArgs, readBodyFile } from "../../src/registry/factory.js";
+import {
+  assertEnums,
+  assertRequiredArgs,
+  fieldType,
+  readBodyFile,
+} from "../../src/registry/factory.js";
 import type { Placement } from "../../src/registry/naming.js";
 import { createFakeFetch, errorResponse, jsonResponse } from "../helpers/fakeFetch.js";
 import { StringSink } from "../helpers/stringSink.js";
@@ -466,5 +471,91 @@ describe("boolean flags (detectors update/create)", () => {
       "false",
     );
     expect(h.body()).toMatchObject({ enabled: false, enable_rca: false });
+  });
+});
+
+// The registry writes a nullable field's type as a list (`["integer", "null"]`).
+// Coercion must read through the list, or the value goes out as the flag's raw
+// string and the server rejects the write.
+describe("nullable fields (projects update, widgets update, dashboards update)", () => {
+  function harness() {
+    const fake = createFakeFetch(() => jsonResponse({ id: "x-1" }));
+    const program = buildProgram({
+      registry: {
+        fetchImpl: fake.fetchImpl,
+        writers: { out: new StringSink(), err: new StringSink() },
+      },
+    });
+    const run = (...argv: string[]) =>
+      program.parseAsync(["--api-key", "k", "--host", "https://api.test", ...argv], {
+        from: "user",
+      });
+    const body = () => JSON.parse(String(fake.calls[0]?.init.body)) as Record<string, unknown>;
+    return { fake, run, body };
+  }
+  const project = ["projects", "update", "p-1"];
+  const widget = ["widgets", "update", "w-1", "--project-id", "p-1"];
+
+  it("sends a nullable integer as a number", async () => {
+    const h = harness();
+    await h.run(...project, "--trace-ttl-days", "30");
+    expect(h.body().trace_ttl_days).toBe(30);
+  });
+
+  it("sends a nullable JSON field as the parsed object", async () => {
+    const h = harness();
+    await h.run(...widget, "--display-config", '{"color":"red"}');
+    expect(h.body().display_config).toEqual({ color: "red" });
+  });
+
+  it.each([
+    [[...project, "--trace-ttl-days", "null"], "trace_ttl_days"],
+    [[...widget, "--display-config", "null"], "display_config"],
+  ])("%j sends null, the field's documented reset", async (argv, field) => {
+    const h = harness();
+    await h.run(...argv);
+    expect(h.body()[field]).toBeNull();
+  });
+
+  it("keeps null as text for a nullable string field", async () => {
+    const h = harness();
+    await h.run("dashboards", "update", "d-1", "--project-id", "p-1", "--description", "null");
+    expect(h.body().description).toBe("null");
+  });
+
+  it.each([
+    [[...project, "--trace-ttl-days", "abc"], "--trace-ttl-days must be an integer"],
+    [[...project, "--trace-ttl-days", "3.5"], "--trace-ttl-days must be an integer"],
+    [[...widget, "--display-config", "{bad"], "--display-config must be valid JSON"],
+  ])("%j is a usage error and never dispatches", async (argv, message) => {
+    const h = harness();
+    const err = await h.run(...argv).catch((e) => e);
+    expect(err).toBeInstanceOf(CliError);
+    expect((err as CliError).exitCode).toBe(ExitCode.usage);
+    expect((err as CliError).message).toContain(message);
+    expect(h.fake.calls.length).toBe(0);
+  });
+});
+
+describe("fieldType", () => {
+  it.each([
+    [{ type: "integer" }, { type: "integer", nullable: false }],
+    [{ type: ["integer", "null"] }, { type: "integer", nullable: true }],
+    [{ type: ["null", "object"] }, { type: "object", nullable: true }],
+    [{ type: ["string", "integer"] }, { type: undefined, nullable: false }],
+    [{}, { type: undefined, nullable: false }],
+  ])("%j reads as %j", (schema, expected) => {
+    expect(fieldType(schema)).toEqual(expected);
+  });
+
+  it("finds one type for every nullable field in the registry", () => {
+    // A union this cannot narrow would reach the server as the flag's raw string.
+    const unions = REGISTRY.flatMap((entry) =>
+      Object.entries(entry.inputSchema.properties)
+        .filter(([, schema]) => Array.isArray(schema.type))
+        .map(([prop, schema]) => [`${entry.name}.${prop}`, fieldType(schema).type]),
+    );
+    expect(unions.length).toBeGreaterThan(0);
+    for (const [field, type] of unions) expect(type, field).toBeDefined();
   });
 });
