@@ -40,6 +40,8 @@ vi.mock("../../src/setup/envWrite.js", async (importOriginal) => {
   };
 });
 
+const posix = process.platform !== "win32";
+
 let dir: string;
 
 beforeEach(() => {
@@ -79,14 +81,14 @@ async function run(): Promise<string> {
 }
 
 describe("the line that reports writing the env file", () => {
-  it("says 0600 for a file this run creates", async () => {
+  it.runIf(posix)("says 0600 for a file this run creates", async () => {
     const said = await run();
 
     expect(said).toContain("Created .env with TRACEROOT_API_KEY, TRACEROOT_HOST_URL (0600).");
     expect(statSync(join(dir, ".env")).mode & 0o777).toBe(0o600);
   });
 
-  it("names the mode a project's own file kept, rather than claiming 0600", async () => {
+  it.runIf(posix)("names the mode a project's own file kept, rather than claiming 0600", async () => {
     // It said 0600 whatever the file was, which is a protection a project's own
     // `.env` does not get when the writer leaves its mode alone.
     writeFileSync(join(dir, ".env"), "DATABASE_URL=postgres://x\n");
@@ -97,5 +99,24 @@ describe("the line that reports writing the env file", () => {
     expect(statSync(join(dir, ".env")).mode & 0o777).toBe(0o644);
     expect(said).toContain("Wrote TRACEROOT_API_KEY, TRACEROOT_HOST_URL to .env (0644).");
     expect(said).not.toContain("(0600)");
+  });
+
+  it("names no mode on Windows, where Node reports every writable file as 0666", async () => {
+    // Windows has no POSIX modes: a key file only the user can read still
+    // stats as 0666, and the line called it world-writable.
+    const realPlatform = Object.getOwnPropertyDescriptor(
+      globalThis.process,
+      "platform",
+    ) as PropertyDescriptor;
+    Object.defineProperty(globalThis.process, "platform", { ...realPlatform, value: "win32" });
+    try {
+      const said = await run();
+
+      expect(said).toContain("Created .env with TRACEROOT_API_KEY, TRACEROOT_HOST_URL.");
+      expect(statSync(join(dir, ".env")).isFile()).toBe(true);
+      expect(said).not.toMatch(/\(0\d{3}\)/);
+    } finally {
+      Object.defineProperty(globalThis.process, "platform", realPlatform);
+    }
   });
 });

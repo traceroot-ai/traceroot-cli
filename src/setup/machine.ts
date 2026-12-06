@@ -2901,9 +2901,14 @@ const configureRepository: StageDefinition = {
  * Read back rather than stated. A file this stage creates is 0600, but whether
  * one the project already had is tightened to match is the writer's decision,
  * not this line's — and a constant here would claim a protection the file may
- * not have. Nothing at all when the mode cannot be read.
+ * not have. Nothing at all when the mode cannot be read, or on Windows, where
+ * access is set by ACLs and Node reports every writable file as 0666, so the
+ * note would call a key file world-writable that is not.
  */
 function modeNote(path: string): string {
+  if (process.platform === "win32") {
+    return "";
+  }
   try {
     return ` (${(statSync(path).mode & 0o777).toString(8).padStart(4, "0")})`;
   } catch {
