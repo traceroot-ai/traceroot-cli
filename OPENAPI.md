@@ -5,14 +5,14 @@ OpenAPI schema. `openapi.json` is the ONLY cross-repo artifact; nothing in the
 build graph imports the backend.
 
 - Backend source: `backend/rest/openapi/public.json`
-- Backend commit: `adf4334ef` (branch `main`)
-- sha256(openapi.json): `e7b0c5ef7744565671db34d137483f26832e1a35f094713c5cc4833edeed06a7`
-- Vendored on: 2026-11-20
+- Backend commit: `54539af62` (branch `main`)
+- sha256(openapi.json): `a85df9c1b2e5c3fba229ab1d95393b6e485e63416960f38561d680d09d694ea1`
+- Vendored on: 2026-12-06
 
-A straight copy of backend `main` at the commit `@traceroot-ai/tools@0.6.0` is published from. The
-three signal paths — `/signals`, `/signals/{signal_id}` (with the signal's `recent_hits`) and
-`/signals/{signal_id}/status` — are in it, and the registry this matches is the published 0.6.0 with
-its 53 tools.
+A straight copy of backend `main`. Its tools are still the published 0.6.0's 53; what changed
+since the last copy is in the shapes: a signal now says what raised it (`source`: a detector, a
+Loop, or a deleted Loop), a Loop's signal hits carry no `finding_id`, and SQL results no longer
+carry `statistics`.
 
 ## Refresh
 

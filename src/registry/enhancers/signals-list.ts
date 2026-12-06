@@ -37,6 +37,20 @@ export function scopeLabel(state: SignalsListState): string {
   return `${signals}${detector}${page}`;
 }
 
+type SignalRow = SignalList["data"][number];
+
+/**
+ * Who raised the signal, for the list's column. A Loop raises signals through a
+ * hidden detector of its own, which the detector reads do not return, so a
+ * Loop's signal names the Loop instead.
+ */
+function raisedBy(s: SignalRow): string {
+  if (s.source?.kind === "loop") return `Loop ${orDash(s.source.loop_name)}`;
+  if (s.source?.kind === "deleted_loop") return "deleted Loop";
+  // A deleted detector leaves no name, and its id still finds its findings.
+  return orDash(s.detector_name ?? s.detector_id);
+}
+
 /** Rendering core, network-free. */
 export function renderSignalsList(
   res: SignalList,
@@ -46,15 +60,14 @@ export function renderSignalsList(
 ): void {
   const styler = createStyler(writers.out);
   const table = renderTable(
-    ["SIGNAL ID", "STATUS", "HITS", "LAST SEEN", "DETECTOR", "TITLE"],
+    ["SIGNAL ID", "STATUS", "HITS", "LAST SEEN", "RAISED BY", "TITLE"],
     res.data.map((s) => [
       orDash(s.signal_id),
       orDash(s.status),
       orDash(s.hit_count),
       // The list is newest created first; this column shows which still fire.
       when(s.last_seen_at, timeZone),
-      // A deleted detector leaves no name, and its id still finds its findings.
-      orDash(s.detector_name ?? s.detector_id),
+      raisedBy(s),
       orDash(s.title),
     ]),
     { headerStyle: styler.bold },
@@ -66,8 +79,8 @@ export function renderSignalsList(
 export const signalsList: Enhancer = {
   description:
     "List the project's signals, newest created first: the recurring problems detector findings " +
-    "are grouped into, with their status, hit count and when each was last seen. Merged signals " +
-    "are left out.",
+    "are grouped into, with their status, hit count, when each was last seen and the detector " +
+    "or Loop that raised it. Merged signals are left out.",
   flags(cmd: Command): void {
     addLimitFlag(cmd, "list_signals", "signals")
       .option("--page <n>", "zero-based page of results", onceOption("--page"))
