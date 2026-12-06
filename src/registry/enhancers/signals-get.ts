@@ -143,7 +143,7 @@ export const signalsGet: Enhancer = {
     "Read one signal: its status, the detector or Loop that raised it, hit count, when it was " +
     "first and last seen, the state of its analysis, and the traces it hit most recently, each " +
     "with the finding it produced (a Loop's hits name only their trace). Ends by naming the " +
-    "commands that open the newest trace and its finding.",
+    "command that opens the newest trace and, when the hit has one, its finding.",
   // No flags of its own. Without this the factory derives `--project-id` from the
   // tool's schema, and the project comes from the global --project on every other
   // read.

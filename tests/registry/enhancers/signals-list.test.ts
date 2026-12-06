@@ -85,6 +85,17 @@ describe("signals list rendering", () => {
     expect(out.data).not.toContain("loop-detector");
   });
 
+  it("shows a dash for a Loop with no name rather than a bare prefix", () => {
+    const { w, out } = sinks();
+    renderSignalsList(
+      list([signal({ source: { kind: "loop", loop_id: "lp_42", loop_name: "" } })]),
+      {},
+      w,
+      "UTC",
+    );
+    expect(out.data).toContain("Loop —");
+  });
+
   it("says a deleted Loop raised the signal once the Loop is gone", () => {
     const { w, out } = sinks();
     renderSignalsList(
@@ -95,6 +106,7 @@ describe("signals list rendering", () => {
     );
     expect(out.data).toContain("deleted Loop");
     expect(out.data).not.toContain("det_loop_hidden");
+    expect(out.data).not.toContain("empty-tool-result");
   });
 
   it("treats a signal from a server that sends no source as a detector's", () => {
@@ -114,7 +126,8 @@ describe("signals list rendering", () => {
       w,
       "UTC",
     );
-    expect(out.data).not.toContain("\u001b[31m");
+    expect(out.data).not.toContain("\u001b");
+    expect(out.data).toContain("Loop bad\\u001b[31mname");
   });
 
   it("says when the page is not every signal", () => {

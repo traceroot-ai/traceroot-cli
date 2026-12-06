@@ -45,7 +45,7 @@ type SignalRow = SignalList["data"][number];
  * Loop's signal names the Loop instead.
  */
 function raisedBy(s: SignalRow): string {
-  if (s.source?.kind === "loop") return `Loop ${clean(s.source.loop_name)}`;
+  if (s.source?.kind === "loop") return `Loop ${orDash(s.source.loop_name)}`;
   if (s.source?.kind === "deleted_loop") return "deleted Loop";
   // A deleted detector leaves no name, and its id still finds its findings.
   return orDash(s.detector_name ?? s.detector_id);
