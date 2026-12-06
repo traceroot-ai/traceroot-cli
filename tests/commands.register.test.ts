@@ -102,6 +102,7 @@ describe("buildProgram", () => {
       "sql",
       "datasets",
       "evals",
+      "loops",
       "skills",
       "instrument",
       "doctor",
