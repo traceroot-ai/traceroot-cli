@@ -477,7 +477,7 @@ describe("boolean flags (detectors update/create)", () => {
 // The registry writes a nullable field's type as a list (`["integer", "null"]`).
 // Coercion must read through the list, or the value goes out as the flag's raw
 // string and the server rejects the write.
-describe("nullable fields (projects update, widgets update, dashboards update)", () => {
+describe("nullable fields (projects, widgets, dashboards and detectors update)", () => {
   function harness() {
     const fake = createFakeFetch(() => jsonResponse({ id: "x-1" }));
     const program = buildProgram({
@@ -517,10 +517,36 @@ describe("nullable fields (projects update, widgets update, dashboards update)",
     expect(h.body()[field]).toBeNull();
   });
 
-  it("keeps null as text for a nullable string field", async () => {
+  it.each([
+    [
+      ["dashboards", "update", "d-1", "--project-id", "p-1", "--description", "null"],
+      "description",
+    ],
+    [
+      ["detectors", "update", "det-1", "--project-id", "p-1", "--detection-source", "null"],
+      "detection_source",
+    ],
+  ])("%j sends null for a nullable string too", async (argv, field) => {
     const h = harness();
-    await h.run("dashboards", "update", "d-1", "--project-id", "p-1", "--description", "null");
-    expect(h.body().description).toBe("null");
+    await h.run(...argv);
+    expect(h.body()[field]).toBeNull();
+  });
+
+  it("names null among an enum's choices instead of a blank", async () => {
+    const h = harness();
+    const argv = ["detectors", "update", "det-1", "--project-id", "p-1", "--detection-source", "x"];
+    const err = await h.run(...argv).catch((e) => e);
+    expect((err as CliError).exitCode).toBe(ExitCode.usage);
+    expect((err as CliError).message).toContain(
+      "--detection-source must be one of: system, byok, null",
+    );
+    expect(h.fake.calls.length).toBe(0);
+  });
+
+  it("still sends a nullable string's ordinary text", async () => {
+    const h = harness();
+    await h.run("dashboards", "update", "d-1", "--project-id", "p-1", "--description", "Latency");
+    expect(h.body().description).toBe("Latency");
   });
 
   it.each([

@@ -137,7 +137,7 @@ project-scoped and need none of this.
 | `dashboards list` | List the project's dashboards, default first: each one's dashboard id, name, whether it is the default, widget count and last update. The `DASHBOARD ID` column is what `dashboards get` takes. |
 | `dashboards get <id>` | Show one dashboard and its widgets: each one's widget id, title, display and query. |
 | `dashboards create` | Create a dashboard. `--from-file <path>`, `--name`, `--description` |
-| `dashboards update <id>` | Rename a dashboard or change its description. `--from-file <path>`, `--name`, `--description` |
+| `dashboards update <id>` | Rename a dashboard or change its description. `--from-file <path>`, `--name`, `--description <text\|null>` (`null` clears it) |
 | `dashboards delete <id>` | Permanently delete a dashboard and its widgets. `--reason <text>` |
 | `widgets get <id>` | Show one saved widget: its title, type and the query spec exactly as stored. |
 | `widgets data <id>` | Answer a saved widget for a window, without re-sending its spec. `--range <preset>`, `--start-time`/`--end-time` |

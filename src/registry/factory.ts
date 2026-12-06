@@ -358,10 +358,10 @@ function coerce(prop: string, schema: ParamSchema, raw: unknown): unknown {
   const { type, nullable } = fieldType(schema);
   if (type === "boolean") return raw === true;
   if (typeof raw !== "string") return raw;
-  // A nullable number or JSON field documents null as its reset, and `null` is
-  // no number or object, so the word sends it. A nullable string keeps the
-  // word as text: there it may be the value meant.
-  if (nullable && raw === "null" && type !== "string") return null;
+  // A nullable field documents null as its reset (a dashboard's description
+  // clears, a detector's detection source returns to the default), so the word
+  // sends it. A string that is literally "null" can still go in --from-file.
+  if (nullable && raw === "null") return null;
   if (type === "integer") {
     if (!/^-?\d+$/.test(raw)) throw new CliError(`${flag} must be an integer`, ExitCode.usage);
     return checkRange(flag, Number.parseInt(raw, 10), schema);
@@ -518,7 +518,9 @@ export function assertEnums(entry: RegistryEntry, args: Record<string, unknown>)
     const value = args[prop];
     if (value === undefined) continue;
     if (!allowed.includes(value)) {
-      throw new CliError(`${flagFor(prop)} must be one of: ${allowed.join(", ")}`, ExitCode.usage);
+      // `null` joins as an empty string, so spell it: `system, byok, null`.
+      const choices = allowed.map((v) => (v === null ? "null" : String(v))).join(", ");
+      throw new CliError(`${flagFor(prop)} must be one of: ${choices}`, ExitCode.usage);
     }
   }
 }
