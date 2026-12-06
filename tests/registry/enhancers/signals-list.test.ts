@@ -23,6 +23,7 @@ function signal(over: Partial<Signal> = {}): Signal {
     status: "open",
     detector_id: "det_91c2",
     detector_name: "empty-tool-result",
+    source: { kind: "detector" },
     hit_count: 42,
     reopen_count: 0,
     rca_state: "completed",
@@ -38,7 +39,7 @@ function list(data: Signal[], meta: Partial<SignalList["meta"]> = {}): SignalLis
 }
 
 describe("signals list rendering", () => {
-  it("shows id, status, hits, last seen, detector and title, then how many", () => {
+  it("shows id, status, hits, last seen, what raised it and title, then how many", () => {
     const { w, out, err } = sinks();
     renderSignalsList(list([signal()]), {}, w, "UTC");
     const [header, row] = out.data.split("\n");
@@ -47,7 +48,7 @@ describe("signals list rendering", () => {
       "STATUS",
       "HITS",
       "LAST SEEN",
-      "DETECTOR",
+      "RAISED BY",
       "TITLE",
     ]);
     expect(row).toContain("sig_7f3a");
@@ -63,6 +64,57 @@ describe("signals list rendering", () => {
     const { w, out } = sinks();
     renderSignalsList(list([signal({ detector_name: null })]), {}, w, "UTC");
     expect(out.data).toContain("det_91c2");
+  });
+
+  it("names the Loop, not its hidden detector, for a Loop's signal", () => {
+    const { w, out } = sinks();
+    renderSignalsList(
+      list([
+        signal({
+          detector_id: "det_loop_hidden",
+          detector_name: "loop-detector",
+          source: { kind: "loop", loop_id: "lp_42", loop_name: "nightly-errors" },
+        }),
+      ]),
+      {},
+      w,
+      "UTC",
+    );
+    expect(out.data).toContain("Loop nightly-errors");
+    expect(out.data).not.toContain("det_loop_hidden");
+    expect(out.data).not.toContain("loop-detector");
+  });
+
+  it("says a deleted Loop raised the signal once the Loop is gone", () => {
+    const { w, out } = sinks();
+    renderSignalsList(
+      list([signal({ detector_id: "det_loop_hidden", source: { kind: "deleted_loop" } })]),
+      {},
+      w,
+      "UTC",
+    );
+    expect(out.data).toContain("deleted Loop");
+    expect(out.data).not.toContain("det_loop_hidden");
+  });
+
+  it("treats a signal from a server that sends no source as a detector's", () => {
+    const { w, out } = sinks();
+    const { source: _source, ...older } = signal();
+    renderSignalsList(list([older as Signal]), {}, w, "UTC");
+    expect(out.data).toContain("empty-tool-result");
+  });
+
+  it("escapes control characters in a Loop's name", () => {
+    const { w, out } = sinks();
+    renderSignalsList(
+      list([
+        signal({ source: { kind: "loop", loop_id: "lp_42", loop_name: "bad\u001b[31mname" } }),
+      ]),
+      {},
+      w,
+      "UTC",
+    );
+    expect(out.data).not.toContain("\u001b[31m");
   });
 
   it("says when the page is not every signal", () => {

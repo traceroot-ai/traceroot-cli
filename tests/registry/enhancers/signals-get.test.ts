@@ -21,6 +21,7 @@ function signal(over: Partial<SignalDetail> = {}): SignalDetail {
     status: "open",
     detector_id: "det_91c2",
     detector_name: "empty-tool-result",
+    source: { kind: "detector" },
     hit_count: 42,
     reopen_count: 0,
     rca_state: "completed",
@@ -122,6 +123,65 @@ describe("signals get rendering", () => {
     renderSignal(signal({ detector_name: null, rca_state: null }), w, "UTC");
     expect(out.data).toContain("Detector:     —\nDetector ID:  det_91c2\n");
     expect(out.data).toContain("Analysis:     (none)\n");
+  });
+
+  it("names the Loop, not its hidden detector, and opens a Loop hit by its trace", () => {
+    const { w, out, err } = sinks();
+    renderSignal(
+      signal({
+        detector_id: "det_loop_hidden",
+        detector_name: "loop-detector",
+        source: { kind: "loop", loop_id: "lp_42", loop_name: "nightly-errors" },
+        recent_hits: [
+          { trace_id: "tr_c41d", finding_id: null, trace_start_time: "2026-11-10T09:29:58Z" },
+          { trace_id: "tr_a907", finding_id: null, trace_start_time: "2026-11-09T17:04:12Z" },
+        ],
+      }),
+      w,
+      "UTC",
+    );
+    expect(out.data).toBe(
+      [
+        "Title:       Tool call returns an empty result",
+        "Signal ID:   sig_7f3a",
+        "Status:      open",
+        "Loop:        nightly-errors",
+        "Loop ID:     lp_42",
+        "Hits:        42",
+        "First seen:  2026-11-01 08:00:00 UTC",
+        "Last seen:   2026-11-10 09:30:00 UTC",
+        "Analysis:    completed",
+        "",
+        "2 recent traces, latest trace start first",
+        "TRACE ID  TRACE START",
+        "tr_c41d   2026-11-10 09:29:58 UTC",
+        "tr_a907   2026-11-09 17:04:12 UTC",
+        "",
+      ].join("\n"),
+    );
+    // No finding to read beside a Loop's trace, so only the trace is named.
+    expect(err.data).toBe(
+      ["open the newest trace:", "  traceroot traces get tr_c41d", ""].join("\n"),
+    );
+  });
+
+  it("says a deleted Loop raised the signal, without its hidden detector", () => {
+    const { w, out } = sinks();
+    renderSignal(
+      signal({ detector_id: "det_loop_hidden", source: { kind: "deleted_loop" }, recent_hits: [] }),
+      w,
+      "UTC",
+    );
+    expect(out.data).toContain("Loop:        deleted\n");
+    expect(out.data).not.toContain("det_loop_hidden");
+  });
+
+  it("treats a signal from a server that sends no source as a detector's", () => {
+    const { w, out, err } = sinks();
+    const { source: _source, ...older } = signal();
+    renderSignal(older as SignalDetail, w, "UTC");
+    expect(out.data).toContain("Detector:     empty-tool-result\nDetector ID:  det_91c2\n");
+    expect(err.data).toContain("  traceroot findings get 0b1e6a523f4d4c2a9d8e7a6b5c4d3e2f\n");
   });
 
   it("an empty recent_hits says why no trace is listed, and suggests no trace", () => {

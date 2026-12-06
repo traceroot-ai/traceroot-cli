@@ -22,6 +22,28 @@ function statusText(signal: Signal, timeZone?: string): string {
   return `${orDash(signal.status)}${resolved}${reopened}`;
 }
 
+/**
+ * Who raised the signal, as label/value rows. A Loop raises signals through a
+ * hidden detector of its own, which the detector reads do not return, so a
+ * Loop's signal names the Loop instead of that detector. A server that sends no
+ * `source` predates Loops: its signals are all a detector's.
+ */
+function raisedBy(signal: Signal): [string, string][] {
+  const source = signal.source;
+  if (source?.kind === "loop") {
+    return [
+      ["Loop", orDash(source.loop_name)],
+      ["Loop ID", orDash(source.loop_id)],
+    ];
+  }
+  if (source?.kind === "deleted_loop") return [["Loop", "deleted"]];
+  return [
+    // A deleted detector leaves no name, and its id still finds its findings.
+    ["Detector", orDash(signal.detector_name)],
+    ["Detector ID", orDash(signal.detector_id)],
+  ];
+}
+
 /** A finding id as `findings get` takes it, or a dash when the server sent none. */
 function findingId(value: string | null | undefined): string {
   return typeof value === "string" ? clean(sanitizeFindingId(value)) : "—";
@@ -50,9 +72,7 @@ export function renderSignal(signal: Signal, writers: Writers, timeZone?: string
     fields.push(["Merged into", clean(signal.merged_into_id)]);
   }
   fields.push(
-    // A deleted detector leaves no name, and its id still finds its findings.
-    ["Detector", orDash(signal.detector_name)],
-    ["Detector ID", orDash(signal.detector_id)],
+    ...raisedBy(signal),
     ["Hits", orDash(signal.hit_count)],
     ["First seen", when(signal.first_seen_at, timeZone)],
     ["Last seen", when(signal.last_seen_at, timeZone)],
@@ -85,13 +105,16 @@ export function renderSignal(signal: Signal, writers: Writers, timeZone?: string
   }
 
   const styler = createStyler(writers.out);
+  // A Loop's findings are not detector findings, so its hits name only their
+  // trace: a column of dashes would read as findings that went missing.
+  const withFindings = hits.some((hit) => typeof hit.finding_id === "string");
   const table = renderTable(
-    ["TRACE ID", "FINDING ID", "TRACE START"],
-    hits.map((hit) => [
-      orDash(hit.trace_id),
-      findingId(hit.finding_id),
-      when(hit.trace_start_time, timeZone),
-    ]),
+    withFindings ? ["TRACE ID", "FINDING ID", "TRACE START"] : ["TRACE ID", "TRACE START"],
+    hits.map((hit) =>
+      withFindings
+        ? [orDash(hit.trace_id), findingId(hit.finding_id), when(hit.trace_start_time, timeZone)]
+        : [orDash(hit.trace_id), when(hit.trace_start_time, timeZone)],
+    ),
     { headerStyle: styler.bold },
   );
   // The traces listed, not `hit_count`, which counts every hit the signal ever had.
@@ -99,7 +122,8 @@ export function renderSignal(signal: Signal, writers: Writers, timeZone?: string
   writers.out.write(`\n${styler.bold(heading)}\n${table}\n`);
 
   const newest = hits[0];
-  if (typeof newest?.trace_id === "string" && typeof newest.finding_id === "string") {
+  if (typeof newest?.trace_id !== "string") return;
+  if (typeof newest.finding_id === "string") {
     suggest(
       "open the newest trace and its finding:",
       [
@@ -108,14 +132,18 @@ export function renderSignal(signal: Signal, writers: Writers, timeZone?: string
       ],
       writers,
     );
+  } else {
+    // A Loop's hit: its trace still opens, with no finding to read beside it.
+    suggest("open the newest trace:", [`traceroot traces get ${clean(newest.trace_id)}`], writers);
   }
 }
 
 export const signalsGet: Enhancer = {
   description:
-    "Read one signal: its status, detector, hit count, when it was first and last seen, the " +
-    "state of its analysis, and the traces it hit most recently, each with the finding it " +
-    "produced. Ends by naming the commands that open the newest trace and its finding.",
+    "Read one signal: its status, the detector or Loop that raised it, hit count, when it was " +
+    "first and last seen, the state of its analysis, and the traces it hit most recently, each " +
+    "with the finding it produced (a Loop's hits name only their trace). Ends by naming the " +
+    "commands that open the newest trace and its finding.",
   // No flags of its own. Without this the factory derives `--project-id` from the
   // tool's schema, and the project comes from the global --project on every other
   // read.
