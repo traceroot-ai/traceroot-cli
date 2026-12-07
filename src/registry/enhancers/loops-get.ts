@@ -2,7 +2,7 @@ import { type Writers, writeJson } from "../../output.js";
 import { renderFields } from "../../render/fields.js";
 import { formatTimestamp } from "../../util/index.js";
 import { clean, orDash } from "./eval-reads.js";
-import { renderTextBlock, runStatusText } from "./loop-runs-list.js";
+import { renderTextBlock, runStatusText, runTime } from "./loop-runs-list.js";
 import { type LoopSchedule, nextRunText, scheduleText } from "./loops-list.js";
 import type { Enhancer, RenderContext } from "./types.js";
 
@@ -21,7 +21,7 @@ interface LoopDetail {
   failure_streak: number;
   create_time: string;
   update_time: string;
-  last_run: { seq: number; status: string; started_at: string | null } | null;
+  last_run: { seq: number; status: string; started_at: string | null; create_time: string } | null;
   run_count: number;
   avg_cost_usd: number | null;
   signal_count: number;
@@ -35,8 +35,7 @@ export interface RenderLoopDetailOptions {
 
 function lastRunText(run: LoopDetail["last_run"], timeZone?: string): string {
   if (run === null) return "never";
-  const at = run.started_at === null ? "" : ` at ${formatTimestamp(run.started_at, timeZone)}`;
-  return `#${run.seq} ${runStatusText(run.status)}${at}`;
+  return `#${run.seq} ${runStatusText(run.status)} at ${runTime(run, timeZone)}`;
 }
 
 function detailFields(loop: LoopDetail, timeZone?: string): [string, string][] {

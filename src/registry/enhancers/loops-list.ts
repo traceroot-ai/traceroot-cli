@@ -3,10 +3,11 @@ import { type Writers, logProgress, writeJson } from "../../output.js";
 import { createStyler } from "../../render/style.js";
 import { renderTable } from "../../render/table.js";
 import { parseLimit } from "../../time/range.js";
-import { formatTimestamp, plural } from "../../util/index.js";
+import { plural } from "../../util/index.js";
 import { onceOption, rejectExtras } from "../flags.js";
 import { parsePage } from "./alerts-list.js";
 import { clean, when } from "./eval-reads.js";
+import { runTime } from "./loop-runs-list.js";
 import type { Enhancer, RenderContext, ResolveInput, Resolved } from "./types.js";
 
 export interface LoopSchedule {
@@ -22,7 +23,7 @@ interface LoopSummary {
   name: string;
   status: string;
   schedule: LoopSchedule;
-  last_run_at: string | null;
+  last_run: { started_at: string | null; create_time: string } | null;
   next_run_at: string | null;
 }
 
@@ -68,7 +69,7 @@ export function renderLoopsList(res: LoopListResponse, opts: RenderLoopsListOpti
     clean(l.name),
     l.status,
     scheduleText(l.schedule),
-    l.last_run_at === null ? "never" : formatTimestamp(l.last_run_at, timeZone),
+    l.last_run === null ? "never" : runTime(l.last_run, timeZone),
     nextRunText(l, timeZone),
     l.id,
   ]);

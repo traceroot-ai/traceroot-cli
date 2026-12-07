@@ -36,6 +36,14 @@ export function runStatusText(status: string): string {
   return status === "quiet" ? "quiet — nothing new" : status;
 }
 
+/** When a run started, or was created if it was queued or skipped before it could start. */
+export function runTime(
+  run: { started_at: string | null; create_time: string },
+  timeZone?: string,
+): string {
+  return when(run.started_at ?? run.create_time, timeZone);
+}
+
 /** A multi-line value under its own bold header, each line sanitised: agent-written text from traces. */
 export function renderTextBlock(label: string, text: string | null, writers: Writers): void {
   const body = text === null ? "—" : text.split("\n").map(clean).join("\n");
