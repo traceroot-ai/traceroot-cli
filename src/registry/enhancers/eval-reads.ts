@@ -227,17 +227,12 @@ export function warnIfCapped(
   const full =
     nextCursor === undefined && pageSize !== undefined && received > 0 && received >= pageSize;
   if (!full) return;
-  // A full page and no cursor to continue from: all that is left is to widen the
-  // page. At the maximum there is nothing left to raise, so the advice changes
-  // rather than telling someone to do what they already did.
-  const advice =
-    pageSize >= max
-      ? `, and ${max} is the most a page holds.`
-      : `: raise --limit up to ${max} to widen it.`;
-  logWarn(
-    `${shown} and there are more. The page came back full with no cursor to continue from${advice}`,
-    writers,
-  );
+  // A full page and no cursor to continue from: there may be more, or this may be
+  // exactly all of it, and all that is left is to widen the page. At the maximum
+  // there is nothing left to raise, so the advice changes rather than telling
+  // someone to do what they already did.
+  const advice = pageSize >= max ? `, but ${max} is the most a page holds` : `; try --limit ${max}`;
+  logWarn(`${shown} and there may be more${advice}`, writers);
 }
 
 /** State a paged read threads from `resolveArgs` to `render`. */

@@ -42,9 +42,8 @@ describe("loops memory rendering", () => {
 
   it("keeps a note on one line and cuts a long one", () => {
     expect(row({ content: "one\n\ttwo" }).CONTENT).toBe("one two");
-    const { CONTENT = "" } = row({ content: "x".repeat(61) });
-    expect(CONTENT).toHaveLength(60);
-    expect(CONTENT).toContain("…");
+    expect(row({ content: "x".repeat(60) }).CONTENT).toBe("x".repeat(60));
+    expect(row({ content: "x".repeat(61) }).CONTENT).toBe(`${"x".repeat(59)}…`);
   });
 
   it.each([
@@ -61,6 +60,15 @@ describe("loops memory command", () => {
     const h = harness(jsonResponse(notes(1)));
     await h.run("loops", "memory");
     expect(h.out.data).toMatch(/^KEY +LOOP +CONTENT +EXPIRES +UPDATED\nknown-flaky-tests /);
+  });
+
+  it.each([
+    [60, "1 note\n"],
+    [61, "1 note\nlong notes are cut short here; --json prints them in full\n"],
+  ])("says where the rest of a %i-character note is only if it was cut", async (length, footer) => {
+    const h = harness(jsonResponse({ data: [loopNote({ content: "x".repeat(length) })] }));
+    await h.run("loops", "memory");
+    expect(h.err.data).toBe(footer);
   });
 
   it("sends no filter by default", async () => {
@@ -86,24 +94,26 @@ describe("loops memory command", () => {
     expect(h.err.data).toBe(footer);
   });
 
-  it("says there are more notes when the list is full, and to raise --limit", async () => {
+  it("says there may be more notes when the list is full, and to raise --limit", async () => {
     const h = harness(jsonResponse(notes(50)));
     await h.run("loops", "memory");
-    expect(h.err.data).toContain("showing 50 notes and there are more");
-    expect(h.err.data).toContain("raise --limit up to 200");
+    expect(h.err.data).toBe(
+      "50 notes\nwarning: showing 50 notes and there may be more; try --limit 200\n",
+    );
   });
 
   it("doesn't say to raise --limit past its maximum", async () => {
     const h = harness(jsonResponse(notes(200)));
     await h.run("loops", "memory", "--limit", "200");
-    expect(h.err.data).toContain("showing 200 notes (--limit 200) and there are more");
-    expect(h.err.data).not.toContain("raise --limit");
+    expect(h.err.data).toContain(
+      "showing 200 notes (--limit 200) and there may be more, but 200 is the most a page holds\n",
+    );
   });
 
   it("says so under --json too, leaving stdout as JSON", async () => {
     const h = harness(jsonResponse(notes(50)));
     await h.run("loops", "memory", "--json");
     expect(JSON.parse(h.out.data)).toEqual({ ...notes(50), count: 50 });
-    expect(h.err.data).toContain("showing 50 notes and there are more");
+    expect(h.err.data).toContain("showing 50 notes and there may be more");
   });
 });

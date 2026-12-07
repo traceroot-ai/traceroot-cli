@@ -2,10 +2,12 @@ import type { LoopMemory } from "../../api/client.js";
 import { type Writers, logProgress, writeJson } from "../../output.js";
 import { createStyler } from "../../render/style.js";
 import { renderTable } from "../../render/table.js";
-import { truncate } from "../../render/tree.js";
 import { formatTimestamp, plural } from "../../util/index.js";
-import { clean, orDash, warnIfCapped } from "./eval-reads.js";
+import { clean, compact, orDash, warnIfCapped } from "./eval-reads.js";
 import type { Enhancer, RenderContext } from "./types.js";
+
+/** How much of a note fits its table cell. */
+const CONTENT_WIDTH = 60;
 
 export interface RenderLoopMemoryOptions {
   json: boolean;
@@ -25,7 +27,7 @@ export function renderLoopMemory(res: LoopMemory, opts: RenderLoopMemoryOptions)
   const rows = res.data.map((n) => [
     clean(n.key),
     orDash(n.loop_name),
-    truncate(clean(n.content.replace(/\s+/g, " ")), 60),
+    compact(n.content, CONTENT_WIDTH),
     n.expires_at === null
       ? "never"
       : `${formatTimestamp(n.expires_at, timeZone)}${n.expired ? " (expired)" : ""}`,
@@ -35,6 +37,9 @@ export function renderLoopMemory(res: LoopMemory, opts: RenderLoopMemoryOptions)
   const styler = createStyler(writers.out);
   writers.out.write(`${renderTable(headers, rows, { headerStyle: styler.bold })}\n`);
   logProgress(`${res.data.length} ${plural(res.data.length, "note")}`, writers);
+  if (res.data.some((n) => compact(n.content, Number.POSITIVE_INFINITY).length > CONTENT_WIDTH)) {
+    logProgress("long notes are cut short here; --json prints them in full", writers);
+  }
 }
 
 export const loopMemory: Enhancer = {
