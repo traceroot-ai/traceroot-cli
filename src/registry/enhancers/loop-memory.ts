@@ -1,3 +1,4 @@
+import type { LoopMemory } from "../../api/client.js";
 import { type Writers, logProgress, writeJson } from "../../output.js";
 import { createStyler } from "../../render/style.js";
 import { renderTable } from "../../render/table.js";
@@ -6,19 +7,6 @@ import { formatTimestamp, plural } from "../../util/index.js";
 import { clean, orDash, warnIfCapped } from "./eval-reads.js";
 import type { Enhancer, RenderContext } from "./types.js";
 
-interface LoopMemoryNote {
-  key: string;
-  content: string;
-  loop_name: string | null;
-  expires_at: string | null;
-  expired: boolean;
-  update_time: string;
-}
-
-interface LoopMemoryResponse {
-  data: LoopMemoryNote[];
-}
-
 export interface RenderLoopMemoryOptions {
   json: boolean;
   writers: Writers;
@@ -26,7 +14,7 @@ export interface RenderLoopMemoryOptions {
 }
 
 /** Curated rendering for `loops memory`; content is cut to one table cell, `--json` keeps it whole. */
-export function renderLoopMemory(res: LoopMemoryResponse, opts: RenderLoopMemoryOptions): void {
+export function renderLoopMemory(res: LoopMemory, opts: RenderLoopMemoryOptions): void {
   const { json, writers, timeZone } = opts;
   if (json) {
     writeJson({ ...res, count: res.data.length }, writers);
@@ -52,7 +40,7 @@ export function renderLoopMemory(res: LoopMemoryResponse, opts: RenderLoopMemory
 export const loopMemory: Enhancer = {
   description: "List the memory notes the project's Loops share, newest first",
   render(payload: unknown, ctx: RenderContext): void {
-    const res = payload as LoopMemoryResponse;
+    const res = payload as LoopMemory;
     renderLoopMemory(res, { json: ctx.json, writers: ctx.writers });
     // The response carries no total, so a full page is the only sign of more notes.
     const limit = ctx.args.limit as number | undefined;

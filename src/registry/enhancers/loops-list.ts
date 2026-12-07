@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import type { LoopList } from "../../api/client.js";
 import { type Writers, logProgress, writeJson } from "../../output.js";
 import { createStyler } from "../../render/style.js";
 import { renderTable } from "../../render/table.js";
@@ -10,28 +11,7 @@ import { clean, when } from "./eval-reads.js";
 import { runTime } from "./loop-runs-list.js";
 import type { Enhancer, RenderContext, ResolveInput, Resolved } from "./types.js";
 
-export interface LoopSchedule {
-  kind: string;
-  interval_hours?: number | null;
-  hour?: number | null;
-  weekday?: number | null;
-  timezone?: string | null;
-}
-
-interface LoopSummary {
-  id: string;
-  name: string;
-  status: string;
-  dry_run: boolean;
-  schedule: LoopSchedule;
-  last_run: { started_at: string | null; create_time: string } | null;
-  next_run_at: string | null;
-}
-
-interface LoopListResponse {
-  data: LoopSummary[];
-  meta?: { capacity?: { used?: number; max?: number } };
-}
+type Loop = LoopList["data"][number];
 
 export interface RenderLoopsListOptions {
   json: boolean;
@@ -42,7 +22,7 @@ export interface RenderLoopsListOptions {
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /** `every 6h`, `daily 09:00 UTC`, `weekly Mon 09:00 UTC`. */
-export function scheduleText(s: LoopSchedule): string {
+export function scheduleText(s: Loop["schedule"]): string {
   if (s.kind === "interval") return `every ${s.interval_hours}h`;
   const at = `${String(s.hour).padStart(2, "0")}:00 ${s.timezone}`;
   if (s.kind === "weekly") return `weekly ${WEEKDAYS[(s.weekday ?? 1) - 1]} ${at}`;
@@ -50,20 +30,17 @@ export function scheduleText(s: LoopSchedule): string {
 }
 
 /** A dry run works like any other Loop but records no findings, so its status says so. */
-export function loopStatusText(loop: { status: string; dry_run: boolean }): string {
+export function loopStatusText(loop: Loop): string {
   return loop.dry_run ? `${loop.status} (dry run)` : loop.status;
 }
 
 /** A paused Loop keeps its old `next_run_at`, but only an active one runs. */
-export function nextRunText(
-  loop: { status: string; next_run_at: string | null },
-  timeZone?: string,
-): string {
+export function nextRunText(loop: Loop, timeZone?: string): string {
   return loop.status === "active" ? when(loop.next_run_at, timeZone) : "—";
 }
 
 /** Curated rendering for `loops list`, with LOOP ID last as the value to copy into `loops get`. */
-export function renderLoopsList(res: LoopListResponse, opts: RenderLoopsListOptions): void {
+export function renderLoopsList(res: LoopList, opts: RenderLoopsListOptions): void {
   const { json, writers, timeZone } = opts;
   if (json) {
     writeJson({ ...res, count: res.data.length }, writers);
@@ -111,6 +88,6 @@ export const loopsList: Enhancer = {
     return { args };
   },
   render(payload: unknown, ctx: RenderContext): void {
-    renderLoopsList(payload as LoopListResponse, { json: ctx.json, writers: ctx.writers });
+    renderLoopsList(payload as LoopList, { json: ctx.json, writers: ctx.writers });
   },
 };

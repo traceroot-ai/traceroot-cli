@@ -1,3 +1,4 @@
+import type { LoopRun, LoopRunList } from "../../api/client.js";
 import { type Writers, writeJson } from "../../output.js";
 import { renderFields } from "../../render/fields.js";
 import { createStyler } from "../../render/style.js";
@@ -7,42 +8,13 @@ import { clean, orDash, when } from "./eval-reads.js";
 import { logListFooter } from "./list-shared.js";
 import type { Enhancer, RenderContext } from "./types.js";
 
-interface LoopRun {
-  id: string;
-  seq: number;
-  trigger: string;
-  status: string;
-  started_at: string | null;
-  traces_read: number;
-}
-
-interface LoopRunDetail extends LoopRun {
-  loop_id: string;
-  finished_at: string | null;
-  summary: string | null;
-  finding_keys: string[];
-  tool_calls: number | null;
-  model_used: { model: string | null; provider: string | null } | null;
-  cost_usd: number | null;
-  error: string | null;
-  create_time: string;
-}
-
-interface LoopRunListResponse {
-  data: LoopRun[];
-  meta: { limit: number; total: number };
-}
-
 /** The API's run status; `quiet` is a run that found nothing new, which the word alone doesn't say. */
-export function runStatusText(status: string): string {
+export function runStatusText(status: LoopRun["status"]): string {
   return status === "quiet" ? "quiet — nothing new" : status;
 }
 
 /** When a run started, or was created if it was queued or skipped before it could start. */
-export function runTime(
-  run: { started_at: string | null; create_time: string },
-  timeZone?: string,
-): string {
+export function runTime(run: LoopRun, timeZone?: string): string {
   return when(run.started_at ?? run.create_time, timeZone);
 }
 
@@ -69,7 +41,7 @@ export function runsScope(args: Record<string, unknown>): string {
 
 /** Curated rendering for `loops runs list`, with RUN ID last as the value to copy into `loops runs get`. */
 export function renderLoopRunsList(
-  res: LoopRunListResponse,
+  res: LoopRunList,
   opts: RenderLoopRunsListOptions,
   scope = "all runs",
 ): void {
@@ -99,7 +71,7 @@ export const loopRunsList: Enhancer = {
   description: "List a Loop's runs, newest first",
   render(payload: unknown, ctx: RenderContext): void {
     renderLoopRunsList(
-      payload as LoopRunListResponse,
+      payload as LoopRunList,
       { json: ctx.json, writers: ctx.writers },
       runsScope(ctx.args),
     );
@@ -107,7 +79,7 @@ export const loopRunsList: Enhancer = {
 };
 
 /** Curated rendering for `loops runs get`. */
-export function renderLoopRun(run: LoopRunDetail, opts: RenderLoopRunsListOptions): void {
+export function renderLoopRun(run: LoopRun, opts: RenderLoopRunsListOptions): void {
   if (opts.json) {
     writeJson(run, opts.writers);
     return;
@@ -141,6 +113,6 @@ export function renderLoopRun(run: LoopRunDetail, opts: RenderLoopRunsListOption
 export const loopRunGet: Enhancer = {
   description: "Show one run of a Loop: status, summary, finding keys, traces read, model and cost",
   render(payload: unknown, ctx: RenderContext): void {
-    renderLoopRun(payload as LoopRunDetail, { json: ctx.json, writers: ctx.writers });
+    renderLoopRun(payload as LoopRun, { json: ctx.json, writers: ctx.writers });
   },
 };

@@ -1,9 +1,8 @@
-import type { components } from "../../src/api/generated/schema.js";
+import type { LoopDetail, LoopMemory, LoopRun } from "../../src/api/client.js";
 
-type Schemas = components["schemas"];
-export type Loop = Schemas["LoopDetail"];
-export type LoopRun = Schemas["LoopRun"];
-export type LoopNote = Schemas["LoopMemoryNote"];
+export type { LoopRun };
+export type Loop = LoopDetail;
+export type LoopNote = LoopMemory["data"][number];
 
 /** Escape codes a model could write, and how a terminal may show them. */
 export const HOSTILE = "\u001b[2J\u001b]0;pwned\u0007x";
