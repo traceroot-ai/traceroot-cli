@@ -705,7 +705,11 @@ export interface paths {
          */
         get: operations["list_loops"];
         put?: never;
-        post?: never;
+        /**
+         * Create a Loop
+         * @description Create a Loop in a project the authenticated user can write to (MEMBER or higher).
+         */
+        post: operations["create_loop"];
         delete?: never;
         options?: never;
         head?: never;
@@ -726,10 +730,18 @@ export interface paths {
         get: operations["get_loop"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a Loop
+         * @description Delete a Loop and its runs; its hidden detector and signals stay.
+         */
+        delete: operations["delete_loop"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Edit a Loop
+         * @description Edit a Loop; fields left out are untouched.
+         */
+        patch: operations["update_loop"];
         trace?: never;
     };
     "/api/v1/public/loops/{loop_id}/runs": {
@@ -745,7 +757,11 @@ export interface paths {
          */
         get: operations["list_loop_runs"];
         put?: never;
-        post?: never;
+        /**
+         * Run a Loop now
+         * @description Queue a run of a Loop now.
+         */
+        post: operations["run_loop"];
         delete?: never;
         options?: never;
         head?: never;
@@ -770,6 +786,26 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/loops/{loop_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Pause or resume a Loop
+         * @description Pause or resume a Loop; setting the status it already has changes nothing.
+         */
+        patch: operations["set_loop_status"];
         trace?: never;
     };
     "/api/v1/public/projects": {
@@ -1978,6 +2014,47 @@ export interface components {
             sample_rate: number;
         };
         /**
+         * CreateLoopRequest
+         * @description Body for creating a Loop in a project.
+         */
+        CreateLoopRequest: {
+            /**
+             * Dry Run
+             * @description Run and record a summary, but write no findings
+             */
+            dry_run?: boolean | null;
+            /**
+             * Instructions
+             * @description The whole prompt each run works from
+             */
+            instructions: string;
+            /**
+             * Lookback Hours
+             * @description How far back each run reads traces, in hours (1-720)
+             */
+            lookback_hours?: number | null;
+            /** Model */
+            model?: string | null;
+            /** Name */
+            name: string;
+            /** Project Id */
+            project_id: string;
+            /** Provider */
+            provider?: string | null;
+            schedule: components["schemas"]["LoopScheduleRequest"];
+            /** Source */
+            source?: ("system" | "byok") | null;
+        };
+        /**
+         * CreateLoopResponse
+         * @description The created Loop.
+         */
+        CreateLoopResponse: {
+            /** Created */
+            created: boolean;
+            loop: components["schemas"]["LoopDetail"];
+        };
+        /**
          * CreateProjectRequest
          * @description Body for creating a project inside a workspace.
          */
@@ -2427,6 +2504,17 @@ export interface components {
             /** Deleted */
             deleted: boolean;
             detector: components["schemas"]["DeletedResource"];
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * DeleteLoopResponse
+         * @description A deleted Loop (its runs go with it; its hidden detector and signals stay).
+         */
+        DeleteLoopResponse: {
+            /** Deleted */
+            deleted: boolean;
+            loop: components["schemas"]["DeletedResource"];
             /** Reason */
             reason: string;
         };
@@ -3014,6 +3102,50 @@ export interface components {
             weekday?: number | null;
         };
         /**
+         * LoopScheduleRequest
+         * @description When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.
+         */
+        LoopScheduleRequest: {
+            /**
+             * Hour
+             * @description Hour of the day (0-23); required when kind is daily or weekly
+             */
+            hour?: number;
+            /**
+             * Interval Hours
+             * @description Hours between runs (1-24); required when kind is interval
+             */
+            interval_hours?: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "interval" | "daily" | "weekly";
+            /**
+             * Timezone
+             * @description IANA timezone name; required when kind is daily or weekly
+             */
+            timezone?: string;
+            /**
+             * Weekday
+             * @description 1 (Monday) to 7 (Sunday); required when kind is weekly
+             */
+            weekday?: number;
+        };
+        /**
+         * LoopStatusRequest
+         * @description Body for pausing or resuming a Loop. paused_by_system is the scheduler's verdict.
+         */
+        LoopStatusRequest: {
+            /** Project Id */
+            project_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "paused";
+        };
+        /**
          * LoopSummary
          * @description A Loop with its roll-ups: last run, run count, mean run cost and signal count.
          *
@@ -3594,6 +3726,23 @@ export interface components {
             run_path: string;
             /** Run Url */
             run_url: string;
+        };
+        /**
+         * RunLoopRequest
+         * @description Body for starting a Loop run now.
+         */
+        RunLoopRequest: {
+            /** Project Id */
+            project_id: string;
+        };
+        /**
+         * RunLoopResponse
+         * @description The queued run.
+         */
+        RunLoopResponse: {
+            /** Created */
+            created: boolean;
+            run: components["schemas"]["LoopRun"];
         };
         /**
          * RunMetricItem
@@ -4430,6 +4579,41 @@ export interface components {
             /** Changed */
             changed: string[];
             detector: components["schemas"]["DetectorRow"];
+            /** Updated */
+            updated: boolean;
+        };
+        /**
+         * UpdateLoopRequest
+         * @description Body for editing a Loop. Status has its own route.
+         */
+        UpdateLoopRequest: {
+            /** Dry Run */
+            dry_run?: boolean;
+            /** Instructions */
+            instructions?: string;
+            /** Lookback Hours */
+            lookback_hours?: number;
+            /** Model */
+            model?: string | null;
+            /** Name */
+            name?: string;
+            /** Project Id */
+            project_id: string;
+            /** Provider */
+            provider?: string | null;
+            /** Schedule */
+            schedule?: components["schemas"]["LoopScheduleRequest"];
+            /** Source */
+            source?: ("system" | "byok") | null;
+        };
+        /**
+         * UpdateLoopResponse
+         * @description The Loop after the write.
+         */
+        UpdateLoopResponse: {
+            /** Changed */
+            changed: string[];
+            loop: components["schemas"]["LoopDetail"];
             /** Updated */
             updated: boolean;
         };
@@ -7585,6 +7769,93 @@ export interface operations {
             };
         };
     };
+    create_loop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateLoopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateLoopResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Insufficient role or wrong credential kind */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Name already in use, or the project has reached its Loop limit */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Write service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_loop: {
         parameters: {
             query?: {
@@ -7636,6 +7907,176 @@ export interface operations {
                 };
             };
             /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_loop: {
+        parameters: {
+            query: {
+                /** @description The project the resource belongs to */
+                project_id: string;
+                /** @description Why the resource is being deleted; recorded on the audit row */
+                reason: string;
+            };
+            header?: never;
+            path: {
+                loop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteLoopResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Insufficient role or wrong credential kind */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Write service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_loop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                loop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLoopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateLoopResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Insufficient role or wrong credential kind */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Name already in use */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Write service unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -7715,6 +8156,95 @@ export interface operations {
             };
         };
     };
+    run_loop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                loop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunLoopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunLoopResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Insufficient role or wrong credential kind */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description A run is already in progress, the Loop is paused, or the Free plan's Loop runs are used up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Write service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_loop_run: {
         parameters: {
             query?: {
@@ -7767,6 +8297,86 @@ export interface operations {
                 };
             };
             /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_loop_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                loop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoopStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateLoopResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Insufficient role or wrong credential kind */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Write service unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
