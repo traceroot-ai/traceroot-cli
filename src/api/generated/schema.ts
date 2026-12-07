@@ -649,6 +649,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply a production label
+         * @description Apply a project label to a production trace or one of its spans.
+         *
+         *     Use a project API key and the same idempotency key on retry. Retrying the
+         *     same trace, span, author and value returns the original assignment ID.
+         */
+        post: operations["write_label"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/projects": {
         parameters: {
             query?: never;
@@ -874,7 +897,10 @@ export interface paths {
          * @description Get one signal of the caller's project.
          *
          *     Lists up to 20 of the signal's recent traces inside the plan's retention
-         *     window, latest trace start first. A merged signal names the signal it moved to.
+         *     window, latest trace start first. A hit of a detector's signal names its
+         *     finding; a Loop's findings are not detector findings, so their hits carry a
+         *     null ``finding_id`` and open with their trace. A merged signal names the
+         *     signal it moved to.
          */
         get: operations["get_signal"];
         put?: never;
@@ -3462,6 +3488,8 @@ export interface components {
             resolved_at: string | null;
             /** Signal Id */
             signal_id: string;
+            /** Source */
+            source: components["schemas"]["SignalSourceDetector"] | components["schemas"]["SignalSourceLoop"] | components["schemas"]["SignalSourceDeletedLoop"];
             /**
              * Status
              * @enum {string}
@@ -3472,7 +3500,13 @@ export interface components {
         };
         /**
          * SignalHit
-         * @description One trace a signal hit, with the finding its detector produced on it.
+         * @description One trace a signal hit.
+         *
+         *     On a detector's signal, ``finding_id`` is the finding the detector produced
+         *     on the trace, read with ``GET /api/v1/public/detectors/findings/{finding_id}``.
+         *     On a Loop's or a deleted Loop's signal it is null: a Loop's findings are not
+         *     detector findings, so the hit opens with its trace,
+         *     ``GET /api/v1/public/traces/{trace_id}``.
          *
          *     ``trace_start_time`` is when the trace started: the time the hits are sorted
          *     and bounded on, and the one ``GET /api/v1/public/traces/{trace_id}`` checks
@@ -3480,7 +3514,7 @@ export interface components {
          */
         SignalHit: {
             /** Finding Id */
-            finding_id: string;
+            finding_id: string | null;
             /** Trace Id */
             trace_id: string;
             /**
@@ -3488,6 +3522,44 @@ export interface components {
              * Format: date-time
              */
             trace_start_time: string;
+        };
+        /**
+         * SignalSourceDeletedLoop
+         * @description A signal raised by a Loop that has since been deleted.
+         */
+        SignalSourceDeletedLoop: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "deleted_loop";
+        };
+        /**
+         * SignalSourceDetector
+         * @description A signal raised by a detector, the one ``detector_id`` names.
+         */
+        SignalSourceDetector: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "detector";
+        };
+        /**
+         * SignalSourceLoop
+         * @description A signal raised by a Loop. ``detector_id`` is then the Loop's own detector,
+         *     not one the detector reads return; the Loop's findings open with their trace.
+         */
+        SignalSourceLoop: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "loop";
+            /** Loop Id */
+            loop_id: string;
+            /** Loop Name */
+            loop_name: string;
         };
         /**
          * SignalStatusRequest
@@ -3563,11 +3635,13 @@ export interface components {
         };
         /**
          * SignalSummary
-         * @description A signal: a recurring problem that one detector's findings are grouped into.
+         * @description A signal: a recurring problem that one detector's or Loop's findings are grouped into.
          *
-         *     ``reopen_count`` counts the automatic reopens (a new finding after the
-         *     signal was resolved). ``rca_state`` is the state of the root cause analysis
-         *     of the current opening, null when none ran for it.
+         *     ``source`` names what raised the signal: a detector, a Loop, or a deleted
+         *     Loop. ``detector_name`` names detectors only and is null for a Loop's
+         *     signal. ``reopen_count`` counts the automatic reopens (a new finding after
+         *     the signal was resolved). ``rca_state`` is the state of the root cause
+         *     analysis of the current opening, null when none ran for it.
          */
         SignalSummary: {
             /**
@@ -3597,6 +3671,8 @@ export interface components {
             reopen_count: number;
             /** Signal Id */
             signal_id: string;
+            /** Source */
+            source: components["schemas"]["SignalSourceDetector"] | components["schemas"]["SignalSourceLoop"] | components["schemas"]["SignalSourceDeletedLoop"];
             /**
              * Status
              * @enum {string}
@@ -3743,10 +3819,6 @@ export interface components {
             row_count: number;
             /** Rows */
             rows: unknown[][];
-            /** Statistics */
-            statistics?: {
-                [key: string]: unknown;
-            };
             /**
              * Truncated
              * @description True when more rows matched than were returned
@@ -4526,6 +4598,33 @@ export interface components {
             name: string;
             /** Role */
             role: string;
+        };
+        /**
+         * WriteLabelRequest
+         * @description Apply an existing project label to a user trace or span.
+         */
+        WriteLabelRequest: {
+            /**
+             * Author Id
+             * @description Project-scoped ID of the end user who applied the label.
+             */
+            author_id: string;
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Span Id */
+            span_id?: string | null;
+            /** Trace Id */
+            trace_id: string;
+            /** Value */
+            value: string;
+        };
+        /**
+         * WriteLabelResponse
+         * @description The saved assignment ID, also returned on retries.
+         */
+        WriteLabelResponse: {
+            /** Id */
+            id: string;
         };
     };
     responses: never;
@@ -6873,6 +6972,113 @@ export interface operations {
             };
             /** @description Rate limit exceeded */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    write_label: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriteLabelRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteLabelResponse"];
+                };
+            };
+            /** @description Invalid label request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Label target outside retention */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project label or eligible target not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Idempotency key used for a different assignment */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Failed to verify label target */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
