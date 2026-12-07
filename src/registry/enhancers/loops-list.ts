@@ -6,7 +6,7 @@ import { parseLimit } from "../../time/range.js";
 import { formatTimestamp, plural } from "../../util/index.js";
 import { onceOption, rejectExtras } from "../flags.js";
 import { parsePage } from "./alerts-list.js";
-import { clean } from "./eval-reads.js";
+import { clean, when } from "./eval-reads.js";
 import type { Enhancer, RenderContext, ResolveInput, Resolved } from "./types.js";
 
 export interface LoopSchedule {
@@ -47,6 +47,14 @@ export function scheduleText(s: LoopSchedule): string {
   return `${s.kind} ${at}`;
 }
 
+/** A paused Loop keeps its old `next_run_at`, but only an active one runs. */
+export function nextRunText(
+  loop: { status: string; next_run_at: string | null },
+  timeZone?: string,
+): string {
+  return loop.status === "active" ? when(loop.next_run_at, timeZone) : "—";
+}
+
 /** Curated rendering for `loops list`, with LOOP ID last as the value to copy into `loops get`. */
 export function renderLoopsList(res: LoopListResponse, opts: RenderLoopsListOptions): void {
   const { json, writers, timeZone } = opts;
@@ -61,7 +69,7 @@ export function renderLoopsList(res: LoopListResponse, opts: RenderLoopsListOpti
     l.status,
     scheduleText(l.schedule),
     l.last_run_at === null ? "never" : formatTimestamp(l.last_run_at, timeZone),
-    l.next_run_at === null ? "—" : formatTimestamp(l.next_run_at, timeZone),
+    nextRunText(l, timeZone),
     l.id,
   ]);
 
