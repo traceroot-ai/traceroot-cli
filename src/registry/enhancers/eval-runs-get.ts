@@ -6,23 +6,11 @@ import { createStyler } from "../../render/style.js";
 import { renderTable } from "../../render/table.js";
 import { plural } from "../../util/index.js";
 import { rejectExtras } from "../flags.js";
-import { type Wire, clean, orDash } from "./eval-reads.js";
+import { type Wire, clean, formatMean, orDash } from "./eval-reads.js";
 import type { Enhancer, RenderContext, ResolveInput, Resolved } from "./types.js";
 
 type Run = Wire<EvaluationRun>;
 type Metric = NonNullable<Run["scores"]>[number];
-
-function num(value: number | null | undefined): string {
-  if (value === null || value === undefined) return "—";
-  // Also catches -0, which would otherwise print as "-0".
-  if (value === 0) return "0";
-  const magnitude = Math.abs(value);
-  // Below 1, keep significant digits rather than decimal places. A small mean,
-  // such as a per-case cost of $0.00004, must never round to a "0" that reads
-  // as a measured zero.
-  if (magnitude < 1) return value.toLocaleString("en-US", { maximumSignificantDigits: 3 });
-  return value.toLocaleString("en-US", { maximumFractionDigits: magnitude >= 1000 ? 0 : 2 });
-}
 
 /**
  * `<n> <noun>`, or `— <noun>` when the count is absent. Never `0` for "not
@@ -40,11 +28,16 @@ function count(n: number | null | undefined, noun: string, countable = false): s
  * current ones report per-score results instead, and a pair of zeros would claim a
  * verdict nobody gave.
  *
- * The last four come from two different places, which is why they are all here.
- * The task and scorer error counts are what the SDK tallied and reported, so they
- * are absent until the run completes; `errored` and `not scored` are counted from
- * the stored results' own statuses. Leaving `errored` out would show a run whose
- * cases blew up as a run that merely scored nothing.
+ * The last three are counted in two different ways, which is why they are all here.
+ * The task and scorer error counts are written on the run when it finishes, counted
+ * from the results TraceRoot stored for it, so they are absent until then; `errored`
+ * is counted from the stored results' own statuses. Leaving `errored` out would show
+ * a run whose cases blew up as a run that merely scored nothing.
+ *
+ * The count of results whose status is `not_scored` isn't printed. The SDKs give
+ * every case that didn't error that status, its scores included, so beside
+ * `scored` it read as a contradiction: "6 scored · 6 not scored" for six cases
+ * that all scored. `--json` still carries it as `not_scored_count`.
  */
 export function resultsLine(run: Run): string {
   const parts = [count(run.result_count, "reported"), count(run.scored_count, "scored")];
@@ -55,7 +48,6 @@ export function resultsLine(run: Run): string {
     count(run.task_error_count, "task error", true),
     count(run.scorer_error_count, "scorer error", true),
     count(run.errored_count, "errored"),
-    count(run.not_scored_count, "not scored"),
   );
   return parts.join(" · ");
 }
@@ -134,7 +126,7 @@ function renderMetrics(run: Run, writers: Writers): void {
  * printing `—` there would claim no case carried it, when every one did.
  */
 export function metricValue(m: Metric): string {
-  if (m.value !== null && m.value !== undefined) return num(m.value);
+  if (m.value !== null && m.value !== undefined) return formatMean(m.value);
   // Nothing observed comes first: on a run that has scored nothing yet, a scorer
   // declared categorical must read as absent, like every other score, rather than
   // as though a label had come back.
