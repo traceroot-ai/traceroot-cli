@@ -55,13 +55,13 @@ export function renderLoopRunsList(
     return;
   }
 
-  const headers = ["#", "STATUS", "TRIGGER", "TIME", "TRACES", "RUN ID"];
+  const headers = ["#", "STATUS", "TRIGGER", "TIME", "READS", "RUN ID"];
   const rows = res.data.map((r) => [
     String(r.seq),
     r.status,
     r.trigger,
     runTime(r, timeZone),
-    String(r.traces_read),
+    String(r.trace_reads),
     r.id,
   ]);
 
@@ -118,7 +118,7 @@ export function renderLoopRun(run: LoopRun, opts: RenderLoopRunsListOptions): vo
       ["Loop ID", run.loop_id],
       ["Started", when(run.started_at, timeZone)],
       ["Finished", when(run.finished_at, timeZone)],
-      ["Traces read", String(run.traces_read)],
+      ["Trace reads", String(run.trace_reads)],
       ["Tool calls", run.tool_calls === null ? "—" : String(run.tool_calls)],
       [
         "Model",
@@ -137,7 +137,7 @@ export function renderLoopRun(run: LoopRun, opts: RenderLoopRunsListOptions): vo
 }
 
 export const loopRunGet: Enhancer = {
-  description: "Show one run of a Loop: status, summary, finding keys, traces read, model and cost",
+  description: "Show one run of a Loop: status, summary, finding keys, trace reads, model and cost",
   // No flags of its own: without this the factory would derive `--project-id`.
   flags(_cmd: Command): void {},
   render(payload: unknown, ctx: RenderContext): void {

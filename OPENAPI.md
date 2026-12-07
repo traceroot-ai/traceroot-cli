@@ -5,8 +5,8 @@ OpenAPI schema. `openapi.json` is the ONLY cross-repo artifact; nothing in the
 build graph imports the backend.
 
 - Backend source: `backend/rest/openapi/public.json`
-- Backend commit: `df3ab7053` (branch `feat/loops-read-api`, traceroot#3643)
-- sha256(openapi.json): `e5deb4a5b92a9c1627e2312a2eb4c59e3840d0dcf16307d38fdb36baf3968b41`
+- Backend commit: `8068a95cc` (branch `feat/loops-read-api`, traceroot#3643)
+- sha256(openapi.json): `f0df387e00d4b11a6912c6c6c6529dab874d020138579c4882a8c1c3366db361`
 - Vendored on: 2026-12-06
 
 A copy of backend `feat/loops-read-api`, which adds the five Loop read paths under `/loops` and

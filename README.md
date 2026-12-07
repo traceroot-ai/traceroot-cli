@@ -131,7 +131,7 @@ project-scoped and need none of this.
 | `loops list` | List the project's Loops with their status, schedule, last and next run. `--limit <n>`, `--page <n>`, `--search <q>` |
 | `loops get <id>` | Show one Loop: instructions, schedule, status, model settings and run roll-ups. Its `detector_id` is what `signals list --detector-id` takes to read the Loop's signals. Ends by naming the commands for its runs and signals. |
 | `loops runs list <loop-id>` | List a Loop's runs, newest first. Ends by naming `loops runs get` for the first. `--status <status>`, `--signal-id <id>`, `--limit <n>`, `--page <n>` |
-| `loops runs get <loop-id> <run-id>` | Show one run: status, summary, finding keys, traces read, model and cost, or its error. |
+| `loops runs get <loop-id> <run-id>` | Show one run: status, summary, finding keys, trace reads, model and cost, or its error. |
 | `loops memory` | List the memory notes the project's Loops share, newest first. `--include-expired`, `--limit <n>` |
 | `alerts list` | List the project's threshold alerts with their status, severity and rule. `--limit <n>`, `--page <n>`, `--search <q>` |
 | `alerts get <id>` | Show one alert's full rule, filters, renotify and evaluation state. |

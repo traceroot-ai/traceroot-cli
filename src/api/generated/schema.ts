@@ -2936,12 +2936,12 @@ export interface components {
         /**
          * LoopRun
          * @description One run of a Loop.
+         *
+         *     A ``quiet`` run finished without recording any findings. ``slot_at`` is the
+         *     scheduled time the run was for, null for a manual run. ``trace_reads`` counts
+         *     each time the run read a trace or a session, repeats and failed reads included.
          */
         LoopRun: {
-            /** Agent Status */
-            agent_status: string | null;
-            /** Attempts */
-            attempts: number;
             /** Cost Usd */
             cost_usd: number | null;
             /**
@@ -2975,8 +2975,8 @@ export interface components {
             summary: string | null;
             /** Tool Calls */
             tool_calls: number | null;
-            /** Traces Read */
-            traces_read: number;
+            /** Trace Reads */
+            trace_reads: number;
             /** Trigger */
             trigger: string;
         };
@@ -2996,7 +2996,7 @@ export interface components {
          * LoopSchedule
          * @description When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.
          *
-         *     A field the kind does not use is null.
+         *     A field the kind does not use is null. ``weekday`` is 1 for Monday to 7 for Sunday.
          */
         LoopSchedule: {
             /** Hour */
@@ -7686,7 +7686,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Loop or run not found, or Loops are not enabled */
+            /** @description Loop not found, or Loops are not enabled */
             404: {
                 headers: {
                     [name: string]: unknown;

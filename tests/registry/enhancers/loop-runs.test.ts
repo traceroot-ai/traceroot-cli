@@ -50,7 +50,7 @@ const STATUSES: LoopRun["status"][] = [
 ];
 
 describe("loops runs list rendering", () => {
-  it("shows number, status, trigger, start, traces read, and the id to copy", () => {
+  it("shows number, status, trigger, time, trace reads, and the id to copy", () => {
     expect(rows(loopRun())).toEqual([
       ["6", "succeeded", "schedule", "2026-12-06 08:00:02 UTC", "19", "run_9d2e"],
     ]);
@@ -75,7 +75,7 @@ describe("loops runs get rendering", () => {
         "Loop ID:       loop_4c1b",
         "Started:       2026-12-06 08:00:02 UTC",
         "Finished:      2026-12-06 08:07:02 UTC",
-        "Traces read:   19",
+        "Trace reads:   19",
         "Tool calls:    31",
         "Model:         claude-sonnet-5-5 (anthropic)",
         "Cost:          $0.4120",
@@ -103,7 +103,7 @@ describe("loops runs get rendering", () => {
       finished_at: null,
       summary: null,
       finding_keys: [],
-      traces_read: 0,
+      trace_reads: 0,
       tool_calls: null,
       model_used: null,
       cost_usd: null,
@@ -116,7 +116,7 @@ describe("loops runs get rendering", () => {
         "Loop ID:       loop_4c1b",
         "Started:       —",
         "Finished:      —",
-        "Traces read:   0",
+        "Trace reads:   0",
         "Tool calls:    —",
         "Model:         —",
         "Cost:          —",
@@ -154,13 +154,13 @@ describe("loops runs list command", () => {
   it("prints a Loop's runs", async () => {
     const h = harness(jsonResponse(list()));
     await h.run("loops", "runs", "list", "loop_4c1b");
-    expect(h.out.data).toMatch(/^# +STATUS +TRIGGER +TIME +TRACES +RUN ID\n6 +succeeded /);
+    expect(h.out.data).toMatch(/^# +STATUS +TRIGGER +TIME +READS +RUN ID\n6 +succeeded /);
   });
 
   it("prints the header alone for a Loop with no runs", async () => {
     const h = harness(jsonResponse(list([])));
     await h.run("loops", "runs", "list", "loop_4c1b");
-    expect(h.out.data).toBe("#  STATUS  TRIGGER  TIME  TRACES  RUN ID\n");
+    expect(h.out.data).toBe("#  STATUS  TRIGGER  TIME  READS  RUN ID\n");
     expect(h.err.data).toBe("0 runs | limit 50 | all runs\n");
   });
 
