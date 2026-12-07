@@ -1,0 +1,57 @@
+import { type Writers, logProgress, writeJson } from "../../output.js";
+import { createStyler } from "../../render/style.js";
+import { renderTable } from "../../render/table.js";
+import { truncate } from "../../render/tree.js";
+import { formatTimestamp, plural } from "../../util/index.js";
+import { clean, orDash } from "./eval-reads.js";
+import type { Enhancer, RenderContext } from "./types.js";
+
+interface LoopMemoryNote {
+  key: string;
+  content: string;
+  loop_name: string | null;
+  expires_at: string | null;
+  expired: boolean;
+  update_time: string;
+}
+
+interface LoopMemoryResponse {
+  data: LoopMemoryNote[];
+}
+
+export interface RenderLoopMemoryOptions {
+  json: boolean;
+  writers: Writers;
+  timeZone?: string;
+}
+
+/** Curated rendering for `loops memory`; content is cut to one table cell, `--json` keeps it whole. */
+export function renderLoopMemory(res: LoopMemoryResponse, opts: RenderLoopMemoryOptions): void {
+  const { json, writers, timeZone } = opts;
+  if (json) {
+    writeJson({ ...res, count: res.data.length }, writers);
+    return;
+  }
+
+  const headers = ["KEY", "LOOP", "CONTENT", "EXPIRES", "UPDATED"];
+  const rows = res.data.map((n) => [
+    clean(n.key),
+    orDash(n.loop_name),
+    truncate(clean(n.content.replace(/\s+/g, " ")), 60),
+    n.expires_at === null
+      ? "never"
+      : `${formatTimestamp(n.expires_at, timeZone)}${n.expired ? " (expired)" : ""}`,
+    formatTimestamp(n.update_time, timeZone),
+  ]);
+
+  const styler = createStyler(writers.out);
+  writers.out.write(`${renderTable(headers, rows, { headerStyle: styler.bold })}\n`);
+  logProgress(`${res.data.length} ${plural(res.data.length, "note")}`, writers);
+}
+
+export const loopMemory: Enhancer = {
+  description: "List the memory notes the project's Loops share, newest first",
+  render(payload: unknown, ctx: RenderContext): void {
+    renderLoopMemory(payload as LoopMemoryResponse, { json: ctx.json, writers: ctx.writers });
+  },
+};
