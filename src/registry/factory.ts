@@ -205,6 +205,7 @@ function registerOne(
       json: ctx.json,
       writers,
       args,
+      projectId: transport.projectId,
       state: resolved.state,
       dispatchTool: (companionName, companionArgs) => {
         const companion = requireCompanion(entry.name, companionName);

@@ -13,7 +13,7 @@ import { evalsList } from "./evals-list.js";
 import { findingsGet } from "./findings-get.js";
 import { findingsList } from "./findings-list.js";
 import { loopMemory } from "./loop-memory.js";
-import { loopRunGet, loopRunsList } from "./loop-runs-list.js";
+import { loopRun, loopRunGet, loopRunsList } from "./loop-runs-list.js";
 import { loopCreate, loopStatus, loopUpdate, loopsGet } from "./loops-get.js";
 import { loopsList } from "./loops-list.js";
 import { projectsList } from "./projects-list.js";
@@ -43,6 +43,7 @@ export const ENHANCERS: Partial<Record<string, Enhancer>> = {
   create_loop: loopCreate,
   update_loop: loopUpdate,
   set_loop_status: loopStatus,
+  run_loop: loopRun,
   list_loop_runs: loopRunsList,
   get_loop_run: loopRunGet,
   list_loop_memory: loopMemory,

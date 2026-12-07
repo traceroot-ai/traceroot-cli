@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import type { LoopRun, LoopRunList } from "../../api/client.js";
+import type { LoopRun, LoopRunList, LoopRunQueued } from "../../api/client.js";
 import { type Writers, writeJson } from "../../output.js";
 import { renderFields } from "../../render/fields.js";
 import { createStyler } from "../../render/style.js";
@@ -147,5 +147,45 @@ export const loopRunGet: Enhancer = {
   flags(_cmd: Command): void {},
   render(payload: unknown, ctx: RenderContext): void {
     renderLoopRun(payload as LoopRun, { json: ctx.json, writers: ctx.writers });
+  },
+};
+
+/** `loops run`: the queued run, and the command that reads its outcome. */
+export function renderLoopRunQueued(
+  res: LoopRunQueued,
+  opts: RenderLoopRunsListOptions & { projectId?: string },
+): void {
+  const { json, writers, timeZone } = opts;
+  if (json) {
+    writeJson(res, writers);
+    return;
+  }
+  const { run } = res;
+  renderFields(
+    [
+      ["Run", `${runLabel(run)} (${run.trigger})`],
+      ["Run ID", run.id],
+      ["Loop ID", run.loop_id],
+      ["Created", formatTimestamp(run.create_time, timeZone)],
+    ],
+    writers,
+  );
+  const project = opts.projectId === undefined ? "" : ` --project ${clean(opts.projectId)}`;
+  suggest(
+    "it starts on the scheduler's next tick, within a few minutes; read the outcome with:",
+    [`traceroot loops runs get ${clean(run.loop_id)} ${clean(run.id)}${project}`],
+    writers,
+  );
+}
+
+export const loopRun: Enhancer = {
+  description:
+    "Queue a run now, outside the schedule. Spends model budget; refused while the Loop is paused or a run is in progress",
+  render(payload: unknown, ctx: RenderContext): void {
+    renderLoopRunQueued(payload as LoopRunQueued, {
+      json: ctx.json,
+      writers: ctx.writers,
+      projectId: ctx.projectId,
+    });
   },
 };

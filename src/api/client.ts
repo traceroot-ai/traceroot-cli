@@ -36,6 +36,7 @@ export type LoopRun = Ok200<paths["/api/v1/public/loops/{loop_id}/runs/{run_id}"
 export type LoopMemory = Ok200<paths["/api/v1/public/loop-memory"]["get"]>;
 export type LoopCreated = Ok200<paths["/api/v1/public/loops"]["post"]>;
 export type LoopUpdated = Ok200<paths["/api/v1/public/loops/{loop_id}"]["patch"]>;
+export type LoopRunQueued = Ok200<paths["/api/v1/public/loops/{loop_id}/runs"]["post"]>;
 export type DashboardList = Ok200<paths["/api/v1/public/dashboards"]["get"]>;
 export type DashboardDetail = Ok200<paths["/api/v1/public/dashboards/{dashboard_id}"]["get"]>;
 export type DetectorList = Ok200<paths["/api/v1/public/detectors"]["get"]>;
