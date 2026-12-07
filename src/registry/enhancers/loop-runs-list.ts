@@ -1,0 +1,122 @@
+import { type Writers, logProgress, writeJson } from "../../output.js";
+import { renderFields } from "../../render/fields.js";
+import { createStyler } from "../../render/style.js";
+import { renderTable } from "../../render/table.js";
+import { formatTimestamp, plural } from "../../util/index.js";
+import { clean, orDash, when } from "./eval-reads.js";
+import type { Enhancer, RenderContext } from "./types.js";
+
+interface LoopRun {
+  id: string;
+  seq: number;
+  trigger: string;
+  status: string;
+  started_at: string | null;
+  traces_read: number;
+}
+
+interface LoopRunDetail extends LoopRun {
+  loop_id: string;
+  finished_at: string | null;
+  summary: string | null;
+  finding_keys: string[];
+  tool_calls: number | null;
+  model_used: { model: string | null; provider: string | null } | null;
+  cost_usd: number | null;
+  error: string | null;
+  create_time: string;
+}
+
+interface LoopRunListResponse {
+  data: LoopRun[];
+}
+
+/** The API's run status; `quiet` is a run that found nothing new, which the word alone doesn't say. */
+export function runStatusText(status: string): string {
+  return status === "quiet" ? "quiet — nothing new" : status;
+}
+
+/** A multi-line value under its own bold header, each line sanitised: agent-written text from traces. */
+export function renderTextBlock(label: string, text: string | null, writers: Writers): void {
+  const body = text === null ? "—" : text.split("\n").map(clean).join("\n");
+  writers.out.write(`\n${createStyler(writers.out).bold(`${label}:`)}\n${body}\n`);
+}
+
+export interface RenderLoopRunsListOptions {
+  json: boolean;
+  writers: Writers;
+  timeZone?: string;
+}
+
+/** Curated rendering for `loops runs list`, with RUN ID last as the value to copy into `loops runs get`. */
+export function renderLoopRunsList(
+  res: LoopRunListResponse,
+  opts: RenderLoopRunsListOptions,
+): void {
+  const { json, writers, timeZone } = opts;
+  if (json) {
+    writeJson({ ...res, count: res.data.length }, writers);
+    return;
+  }
+
+  const headers = ["#", "STATUS", "TRIGGER", "STARTED", "TRACES", "RUN ID"];
+  const rows = res.data.map((r) => [
+    String(r.seq),
+    runStatusText(r.status),
+    r.trigger,
+    when(r.started_at, timeZone),
+    String(r.traces_read),
+    r.id,
+  ]);
+
+  const styler = createStyler(writers.out);
+  writers.out.write(`${renderTable(headers, rows, { headerStyle: styler.bold })}\n`);
+  logProgress(`${res.data.length} ${plural(res.data.length, "run")}`, writers);
+}
+
+// Only the table: the flags and the loop-id argument stay generated from the schema.
+export const loopRunsList: Enhancer = {
+  description: "List a Loop's runs, newest first",
+  render(payload: unknown, ctx: RenderContext): void {
+    renderLoopRunsList(payload as LoopRunListResponse, { json: ctx.json, writers: ctx.writers });
+  },
+};
+
+/** Curated rendering for `loops runs get`. */
+export function renderLoopRun(run: LoopRunDetail, opts: RenderLoopRunsListOptions): void {
+  if (opts.json) {
+    writeJson(run, opts.writers);
+    return;
+  }
+  const { timeZone } = opts;
+  renderFields(
+    [
+      ["Run", `#${run.seq} ${runStatusText(run.status)} (${run.trigger})`],
+      ["Run ID", run.id],
+      ["Loop ID", run.loop_id],
+      ["Started", when(run.started_at, timeZone)],
+      ["Finished", when(run.finished_at, timeZone)],
+      ["Traces read", String(run.traces_read)],
+      ["Tool calls", run.tool_calls === null ? "—" : String(run.tool_calls)],
+      [
+        "Model",
+        run.model_used?.model
+          ? `${clean(run.model_used.model)} (${orDash(run.model_used.provider)})`
+          : "—",
+      ],
+      ["Cost", run.cost_usd === null ? "—" : `$${Number(run.cost_usd).toFixed(4)}`],
+      ["Finding keys", run.finding_keys.length ? clean(run.finding_keys.join(", ")) : "(none)"],
+      ["Error", orDash(run.error)],
+      ["Created", formatTimestamp(run.create_time, timeZone)],
+    ],
+    opts.writers,
+  );
+  renderTextBlock("Summary", run.summary, opts.writers);
+}
+
+export const loopRunGet: Enhancer = {
+  description: "Show one run of a Loop: status, summary, finding keys, traces read, model and cost",
+  render(payload: unknown, ctx: RenderContext): void {
+    renderLoopRun(payload as LoopRunDetail, { json: ctx.json, writers: ctx.writers });
+  },
+};

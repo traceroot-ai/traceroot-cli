@@ -12,6 +12,7 @@ import { evalRunsList } from "./eval-runs-list.js";
 import { evalsList } from "./evals-list.js";
 import { findingsGet } from "./findings-get.js";
 import { findingsList } from "./findings-list.js";
+import { loopRunGet, loopRunsList } from "./loop-runs-list.js";
 import { projectsList } from "./projects-list.js";
 import { signalsGet } from "./signals-get.js";
 import { signalsList } from "./signals-list.js";
@@ -34,6 +35,8 @@ export const ENHANCERS: Partial<Record<string, Enhancer>> = {
   list_findings: findingsList,
   list_signals: signalsList,
   get_signal: signalsGet,
+  list_loop_runs: loopRunsList,
+  get_loop_run: loopRunGet,
   list_alerts: alertsList,
   get_alert: alertsGet,
   list_dashboards: dashboardsList,
