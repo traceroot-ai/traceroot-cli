@@ -14,7 +14,7 @@ import { findingsGet } from "./findings-get.js";
 import { findingsList } from "./findings-list.js";
 import { loopMemory } from "./loop-memory.js";
 import { loopRun, loopRunGet, loopRunsList } from "./loop-runs-list.js";
-import { loopCreate, loopStatus, loopUpdate, loopsGet } from "./loops-get.js";
+import { loopCreate, loopDelete, loopStatus, loopUpdate, loopsGet } from "./loops-get.js";
 import { loopsList } from "./loops-list.js";
 import { projectsList } from "./projects-list.js";
 import { signalsGet } from "./signals-get.js";
@@ -43,6 +43,7 @@ export const ENHANCERS: Partial<Record<string, Enhancer>> = {
   create_loop: loopCreate,
   update_loop: loopUpdate,
   set_loop_status: loopStatus,
+  delete_loop: loopDelete,
   run_loop: loopRun,
   list_loop_runs: loopRunsList,
   get_loop_run: loopRunGet,

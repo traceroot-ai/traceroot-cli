@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import type { LoopCreated, LoopDetail, LoopUpdated } from "../../api/client.js";
+import type { LoopCreated, LoopDeleted, LoopDetail, LoopUpdated } from "../../api/client.js";
 import { type Writers, logInfo, writeJson } from "../../output.js";
 import { renderFields } from "../../render/fields.js";
 import { formatTimestamp } from "../../util/index.js";
@@ -90,6 +90,22 @@ export function renderLoopWrite(
   renderTextBlock("Instructions", res.loop.instructions, opts.writers);
 }
 
+/** `loops delete`: what went, and the reason recorded for it. */
+export function renderLoopDelete(res: LoopDeleted, opts: RenderLoopDetailOptions): void {
+  if (opts.json) {
+    writeJson(res, opts.writers);
+    return;
+  }
+  renderFields(
+    [
+      ["Deleted", clean(res.loop.name)],
+      ["Loop ID", clean(res.loop.id)],
+      ["Reason", clean(res.reason)],
+    ],
+    opts.writers,
+  );
+}
+
 function loopWrite(description: string): Enhancer {
   return {
     description,
@@ -111,3 +127,11 @@ export const loopUpdate = loopWrite(
 export const loopStatus = loopWrite(
   "Pause or resume a Loop without touching its settings: --status paused|active",
 );
+
+export const loopDelete: Enhancer = {
+  description:
+    "Permanently delete a Loop and its runs; its signals stay. --reason is recorded on the audit row",
+  render(payload: unknown, ctx: RenderContext): void {
+    renderLoopDelete(payload as LoopDeleted, { json: ctx.json, writers: ctx.writers });
+  },
+};

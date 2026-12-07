@@ -1,6 +1,10 @@
 import type { Command } from "commander";
 import { describe, expect, it } from "vitest";
-import { renderLoopDetail, renderLoopWrite } from "../../../src/registry/enhancers/loops-get.js";
+import {
+  renderLoopDelete,
+  renderLoopDetail,
+  renderLoopWrite,
+} from "../../../src/registry/enhancers/loops-get.js";
 import { jsonResponse } from "../../helpers/fakeFetch.js";
 import { HOSTILE, HOSTILE_SHOWN, type Loop, loop, loopRun } from "../../helpers/loops.js";
 import { withoutForcedColor } from "../../helpers/plainColor.js";
@@ -284,5 +288,56 @@ describe("loops create|update|status commands", () => {
     const loops = program.commands.find((c) => c.name() === "loops");
     const cmd = loops?.commands.find((c) => c.name() === name);
     expect(cmd?.description()).toContain(text);
+  });
+});
+
+describe("loops delete", () => {
+  it("shows what went and the reason recorded for it", () => {
+    const out = new StringSink();
+    const writers = { out, err: new StringSink() };
+    renderLoopDelete(
+      {
+        deleted: true,
+        reason: "replaced by a weekly Loop",
+        loop: { id: "loop_4c1b", name: "Coding agents" },
+      },
+      { json: false, writers },
+    );
+    expect(out.data).toBe(
+      [
+        "Deleted:  Coding agents",
+        "Loop ID:  loop_4c1b",
+        "Reason:   replaced by a weekly Loop",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("escapes control characters in the name and the reason", () => {
+    const out = new StringSink();
+    const writers = { out, err: new StringSink() };
+    renderLoopDelete(
+      { deleted: true, reason: HOSTILE, loop: { id: "loop_4c1b", name: HOSTILE } },
+      { json: false, writers },
+    );
+    expect(out.data).not.toContain("\u001b");
+    expect(out.data).toContain(HOSTILE_SHOWN);
+  });
+
+  it("sends the project and the reason in the query, with no body", async () => {
+    const h = harness(
+      jsonResponse({
+        deleted: true,
+        reason: "gone",
+        loop: { id: "loop_4c1b", name: "Coding agents" },
+      }),
+    );
+    await h.run("loops", "delete", "loop_4c1b", "--project-id", "proj_1", "--reason", "gone");
+    expect(h.fake.calls[0]?.init.method).toBe("DELETE");
+    const url = new URL(h.fake.calls[0]?.url ?? "");
+    expect(url.pathname).toBe("/api/v1/public/loops/loop_4c1b");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ project_id: "proj_1", reason: "gone" });
+    expect(h.fake.calls[0]?.init.body).toBeUndefined();
+    expect(h.out.data).toMatch(/^Deleted: +Coding agents$/m);
   });
 });
