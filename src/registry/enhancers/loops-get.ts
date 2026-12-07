@@ -54,7 +54,7 @@ function detailFields(loop: LoopDetail, timeZone?: string): [string, string][] {
       "Runs",
       `${loop.run_count}${loop.avg_cost_usd === null ? "" : `, avg $${loop.avg_cost_usd.toFixed(4)}`}`,
     ],
-    ["Failures", String(loop.failure_streak)],
+    ["Failure streak", String(loop.failure_streak)],
     ["Signals", String(loop.signal_count)],
     ["Detector ID", loop.detector_id],
     ["Created", formatTimestamp(loop.create_time, timeZone)],

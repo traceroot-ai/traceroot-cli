@@ -29,20 +29,20 @@ describe("loops get rendering", () => {
     });
     expect(text).toBe(
       [
-        "Loop:         Coding agents",
-        "Loop ID:      loop_4c1b",
-        "Status:       active",
-        "Schedule:     daily 09:00 Europe/Berlin",
-        "Lookback:     720h",
-        "Model:        claude-sonnet-5-5 (anthropic)",
-        "Next run:     2026-12-07 08:00:00 UTC",
-        "Last run:     #6 succeeded at 2026-12-06 08:00:02 UTC",
-        "Runs:         4, avg $0.3930",
-        "Failures:     0",
-        "Signals:      3",
-        "Detector ID:  det_hidden",
-        "Created:      2026-11-19 23:04:11 UTC",
-        "Updated:      2026-12-05 09:04:11 UTC",
+        "Loop:            Coding agents",
+        "Loop ID:         loop_4c1b",
+        "Status:          active",
+        "Schedule:        daily 09:00 Europe/Berlin",
+        "Lookback:        720h",
+        "Model:           claude-sonnet-5-5 (anthropic)",
+        "Next run:        2026-12-07 08:00:00 UTC",
+        "Last run:        #6 succeeded at 2026-12-06 08:00:02 UTC",
+        "Runs:            4, avg $0.3930",
+        "Failure streak:  0",
+        "Signals:         3",
+        "Detector ID:     det_hidden",
+        "Created:         2026-11-19 23:04:11 UTC",
+        "Updated:         2026-12-05 09:04:11 UTC",
         "",
         "Instructions:",
         "Find recurring problems.",
@@ -64,7 +64,7 @@ describe("loops get rendering", () => {
   });
 
   it("shows how many scheduled runs failed in a row", () => {
-    expect(render({ failure_streak: 5 })).toMatch(/^Failures: +5$/m);
+    expect(render({ failure_streak: 5 })).toMatch(/^Failure streak: +5$/m);
   });
 
   it.each(["name", "instructions"] as const)(
