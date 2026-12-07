@@ -162,6 +162,7 @@ project-scoped and need none of this.
 | `evals list` | List the project's evaluations, newest first: how many runs each has and how its latest one ended. The `EVALUATION ID` column is what `evals runs list --evaluation-id` takes. `--limit <n>`, `--cursor <cursor>`, `--name <substring>` |
 | `evals runs list` | List evaluation runs, newest first, with the id each is read by. The row is identity and outcome only — counts and scores come from `evals runs get`. `--limit <n>`, `--cursor <cursor>`, `--evaluation-id <id>`, `--status <status>` |
 | `evals runs get <run-id>` | Show one run: the dataset version it pinned, how its cases came out, its per-scorer means and per-case cost and duration, and a link to open it. |
+| `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--upload`, also send the run and its traces to TraceRoot. `--baseline <run id or path>`, `--upload` |
 | `skills list` | List first-party traceroot skills and install status across supported agents. |
 | `skills install [skill]` | Copy a bundled skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
 | `instrument` | Generate an agent-ready prompt to add traceroot tracing to this repo. Prompts for missing agent/output path in an interactive terminal. `--agent <agent>`, `--print`, `--output <path>`, `--force` |
@@ -298,6 +299,151 @@ Dataset names, case inputs and run URLs are whatever an SDK or a captured trace
 stored, so they print with control characters escaped: nothing read back out of
 your own data can move the cursor or repaint the terminal.
 
+### Running an evaluation locally
+
+`traceroot evals run` runs one evaluation file on this machine, through the eval
+runner of the SDK the project already has, and saves each evaluation's run under
+`.traceroot/eval/runs/<run id>.json`. Unless you pass `--upload`, the runner gets
+no API key and runs with tracing off, so the run stays on the machine. Run it once,
+change the code, and run it again against the first run:
+
+```sh
+traceroot evals run evals/triage_eval.py                       # prints the run id and the command to compare with it
+traceroot evals run evals/triage_eval.py --baseline <run-id>   # exits 18 if a case regressed
+traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdict.newly_failing'
+```
+
+- **`.py` files** run under the project's virtual environment (`.venv`, `venv` or
+  `env` beside the file or at the repository root), then `$VIRTUAL_ENV`, then
+  `python3`, with traceroot 0.3.0 or later installed.
+- **`.ts`, `.js` and `.mjs` files** run through the project's tsx (4.10.4 or
+  later) on Node 20.6 or later, with @traceroot-ai/traceroot 0.8.0 or later.
+- **A regression** is a case and scorer pair that passed in the baseline run and
+  doesn't pass now, or a case that ran cleanly there and errors now. The summary
+  names each one. A score from a new version of its scorer is never a regression:
+  it's listed under `changed`, and the summary names each one that passed in the
+  baseline run and doesn't now.
+- **Two runs are compared only when the comparison means something:** the same
+  evaluation over the same dataset, every case run in both, each case id naming
+  the same input and expected in both, and no case repeating a score name.
+  Otherwise the command exits `2` and says why. A sampled or interrupted baseline
+  is refused before the runner starts, so a wrong `--baseline` doesn't cost a run.
+- **`--baseline`** takes a run id, read from `.traceroot/eval/runs` under the
+  current directory, or the path of a run file.
+- **The summary** gives each evaluation's run id, its case and error counts, the
+  mean time a case took (its task and its scorers), each score's mean, and the
+  run file and case file it saved. Without `--baseline` it says that regressions
+  weren't checked, so an exit `0` there isn't a claim that every case passed, and
+  prints the command that compares the next run with this one, unless the run
+  can't be a baseline: one that is sampled or interrupted, records no dataset
+  revision, or repeats a case id, or a score name on a case. Nor does it offer a
+  run that couldn't catch a regression: one in which every case raised and no
+  case and scorer pair passed. Nor a run of an evaluation whose name another
+  evaluation in the file shares, since the next run would have two of that name.
+  When only some of a file's runs can be a baseline, it names those. After a
+  runner that failed partway it prints no command: the evaluations it didn't
+  reach are unknown, and one of them could share a name.
+- **Each score's mean says what it is a mean of.** `SCORED` counts the cases that
+  gave the score a number or true/false, out of the run's cases: a case whose task
+  or scorer raised has none, and any other value is left out of the mean rather
+  than read as 0, with a note naming it. A true/false score's mean is the share of
+  cases that were true. `PASSED` and `FAILED` come from each value's own verdict,
+  and read `—` for a score nothing passes or fails, such as a number from a
+  scorer with no threshold: its mean is a measurement in the scorer's units.
+- **The cases that raised are listed** with what their task or scorer raised,
+  with or without a baseline: the first ten, then a count of the rest, whose
+  errors are in the case file. A case the verdict lists as newly errored isn't
+  listed twice.
+
+`--upload` also sends the run and each case's trace to TraceRoot, where the rest
+of the team can see it. The run is still saved under `.traceroot/eval/runs`, and
+`--baseline` still compares the runs saved there:
+
+```sh
+traceroot evals run evals/triage_eval.py --upload   # prints the run's link and the command that opens it
+```
+
+- **It takes a project API key:** from `--api-key`, `--env-file`,
+  `TRACEROOT_API_KEY`, the config file `traceroot login --api-key` writes, or
+  `./.env`, the first that has one. A browser login can't upload, so `--upload`
+  uses the key even when you're also signed in through the browser, and exits `3`
+  when there's no key.
+- **The key is checked before the runner starts.** A key TraceRoot rejects exits
+  `3`, and a host it can't reach exits `5`, before any case runs. A check that
+  fails another way exits with the shared code for its HTTP status, such as `4`
+  for a 404 or `1` for a server error, and nothing runs either way.
+- **The cases have to be a `Dataset`.** TraceRoot records an uploaded run against
+  a dataset, and the runner publishes a `Dataset` TraceRoot doesn't have yet
+  before the run. An evaluation whose cases are a plain list exits `17` before
+  any of its cases run.
+- **An evaluation whose upload fails saves no run here either**, even when it
+  fails after its cases ran, as when TraceRoot can't complete the run. The
+  command exits `17` with the runner's message; rerun without `--upload` to check
+  the evaluation locally.
+- **The evaluations that finished before a failure keep their runs.** In a file
+  with several evaluations, a later one failing doesn't undo an earlier one: its
+  run stays saved here, and uploaded unless it finished without a TraceRoot run
+  id (see the next point). The summary prints each as for a completed run, with
+  the command that opens it when it was uploaded, and the `--json` document
+  carries its `uploaded_run_id`. The error names it too when what failed was the
+  later evaluation's upload, but not after a crash or any other failure.
+- **An evaluation that finishes without a TraceRoot run id**, such as one defined
+  with `local=True` (`local: true` in TypeScript), is named and exits `17`, unless
+  a case regressed, which exits `18`.
+- **The summary says when TraceRoot may be missing some of a run's results**,
+  under the uploaded run's command: results whose delivery the SDK couldn't
+  confirm, as when their upload failed or timed out, and, for an interrupted
+  run, results it kept although TraceRoot hadn't confirmed them when it stopped.
+  Either way the uploaded run can show fewer cases than the one saved here. It
+  also says when TraceRoot didn't confirm closing the run, as can happen when
+  the run is interrupted, so the run may still show as running there. When
+  TraceRoot never answered the run's registration, the run has no TraceRoot run
+  id, and the summary says a run may exist there that was never closed.
+- **The summary ends with each uploaded run's link and the command that opens
+  it.** The link is the one TraceRoot gave the run; a host that gives none gets
+  the command alone. The command is
+  `traceroot evals runs get <id> --project <project id>`. It names the key's
+  project, so it works under a browser login too. It repeats `--host` and
+  `--env-file` when the host or the key came from them, and when the key came
+  from `--api-key` it adds `--api-key <key>`, never the key itself. Like the hint
+  for a missing key, it's spelled the way the CLI was started: under npx, as
+  `npx -y traceroot-cli@<version> …`. Cost and token use come from the run's
+  traces, which TraceRoot processes after the upload, so they show there rather
+  than in the summary.
+
+The summary goes to stdout and the runner's own output to stderr. Under `--json`,
+stdout holds one document whenever the evaluation ran: `schema_version`,
+`outcome` (`ok`, `regressed`, `not_comparable`, `not_uploaded`, `interrupted` or
+`failed`), the file, the SDK, `project_id` (the key's project under `--upload`,
+otherwise null), each run with its `path` and `cases_path` (its run file and
+case file), its counts, `duration_ms` (the mean time a case took, and how many
+cases were timed), its `scores` (each with its `mean`, how many values it got as
+`count`, how many of them the mean is over as `mean_count`, how many cases gave
+it one of those, each case once, as `scored_cases` (the summary's `SCORED`), and
+how many `passed`, `failed` and neither as `unjudged`), `uploaded_run_id` and
+`uploaded_run_url` (null unless it was uploaded, and the link null too when
+TraceRoot gave none), `upload_results` (null unless it was uploaded, or its
+registration went unanswered: how many
+results the SDK couldn't confirm it delivered as `failed` and how many were
+`unconfirmed`, 0 when the SDK doesn't record it, and `close_confirmed`, false
+when TraceRoot didn't confirm closing the run and true when the SDK doesn't
+record it), the baseline, a `verdict`
+with `newly_failing` (each with its `reason`), `newly_errored`, `changed`,
+`not_comparable_reason` and `payloads`, and `failure`. `failure` is null unless
+the runner failed after some evaluations finished; then it holds the failure's
+`kind` (the runner's own, or `crashed`) and `message`, the text of the `error:`
+line human mode prints, and `outcome` is `failed`, or `regressed` when one of
+the evaluations that finished regressed. When `outcome` is `interrupted`, the
+document also has `signal`: `SIGINT`, `SIGTERM` or `SIGHUP`, or null when only
+the runner saw the interrupt. Case ids, scorer names and the runner's messages
+print with control characters escaped, as the evaluation reads' text does.
+
+Where the `verdict` gives a score's `value` (a newly failing pair, or a changed
+pair's `baseline` and `current`), a value that is an integer past 2^53, which a
+JavaScript number can't hold exactly, comes with `exact_value` beside it: its
+digits as a string. `value` is then the nearest number. The summary prints the
+exact digits.
+
 ### Exit codes
 
 Every command exits with a class-specific code so scripts can branch on the kind
@@ -317,7 +463,12 @@ resource — without parsing prose.
 On failure the human-readable message goes to stderr as `error: <message>`. Under
 `--json` the failure is written to stderr instead as exactly one line —
 `{"error":{"code":"<class>","message":"<text>"}}` — while stdout stays empty, so a
-`jq` pipeline over stdout is never corrupted by an error.
+`jq` pipeline over stdout is never corrupted by an error. `evals run` is the one
+exception: once its runner has run, its document goes to stdout even when it
+exits `2`, `17` or `18`, or `130`, `143` or `129` after an interrupt, because the
+caller needs the new run's id either way.
+When it stops before the runner starts, or the runner fails before any evaluation
+finishes, it uses the envelope like any other command.
 
 The six classes above belong to the whole CLI and mean the same thing whichever
 command handed them back, which is why every number below `10` stays reserved for
@@ -342,6 +493,22 @@ numbers `setup` does take from the shared table it takes unchanged: an
 unexpected failure is `1`, and a run with no usable credentials is the same `3`
 every other command reports, so a caller re-authenticating in response is right
 whichever one it came from.
+
+`evals run` numbers its own two outcomes from `17`, after setup's, so a number of
+`10` or more means one outcome across the whole CLI. Everything else it returns
+is a shared code with its shared meaning, and `17` reads `harness` in the `--json`
+envelope:
+
+| Code | Meaning |
+| ---- | ------- |
+| `0` | Nothing newly fails or newly errors, or no baseline was given. |
+| `2` | Invalid arguments, or a baseline the new run can't be compared with: sampled, interrupted, of another evaluation or dataset, or with a case that repeats a score name. The reason is printed. |
+| `3` | `--upload` found no project API key, or TraceRoot rejected it. Nothing ran. |
+| `4` | The baseline run doesn't exist. |
+| `5` | `--upload` couldn't reach TraceRoot. Nothing ran. |
+| `17` | The evaluation couldn't run: no interpreter or tsx, an SDK too old to run it, a failure the runner reported, no evaluation in the file, a runner that crashed, or a reader that closed the CLI's output while the runner ran. The message carries the fix, or the runner's own kind and message. With `--upload`, also cases that aren't a `Dataset`, an upload that failed, or an evaluation that finished without a TraceRoot run id. The evaluations that finished before the failure are still compared and reported, and a regression among them exits `18`. |
+| `18` | A case and scorer pair newly fails, or a case newly errors. |
+| `130` | Ctrl+C. A `SIGTERM` exits `143` and a `SIGHUP` `129`, the shell's status for each. The summary names any run the runner saved before it stopped, with that run's own status. |
 
 ## Skills & agents
 
