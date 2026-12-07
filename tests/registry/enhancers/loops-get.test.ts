@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { renderLoopDetail } from "../../../src/registry/enhancers/loops-get.js";
-import { type Loop, loop, loopRun } from "../../helpers/loops.js";
+import { jsonResponse } from "../../helpers/fakeFetch.js";
+import { HOSTILE, HOSTILE_SHOWN, type Loop, loop, loopRun } from "../../helpers/loops.js";
 import { withoutForcedColor } from "../../helpers/plainColor.js";
+import { harness } from "../../helpers/sqlHarness.js";
 import { StringSink } from "../../helpers/stringSink.js";
 
 withoutForcedColor();
@@ -15,6 +17,71 @@ function render(over: Partial<Loop> = {}): string {
 }
 
 describe("loops get rendering", () => {
+  it("shows the Loop, then its instructions", () => {
+    const text = render({
+      instructions: "Find recurring problems.\n\n- Read whole sessions.",
+      model: "claude-sonnet-5-5",
+      provider: "anthropic",
+      last_run: loopRun(),
+      run_count: 4,
+      avg_cost_usd: 0.393,
+      signal_count: 3,
+    });
+    expect(text).toBe(
+      [
+        "Loop:         Coding agents",
+        "Loop ID:      loop_4c1b",
+        "Status:       active",
+        "Schedule:     daily 09:00 Europe/Berlin",
+        "Lookback:     720h",
+        "Model:        claude-sonnet-5-5 (anthropic)",
+        "Next run:     2026-12-07 08:00:00 UTC",
+        "Last run:     #6 succeeded at 2026-12-06 08:00:02 UTC",
+        "Runs:         4, avg $0.3930",
+        "Failures:     0",
+        "Signals:      3",
+        "Detector ID:  det_hidden",
+        "Created:      2026-11-19 23:04:11 UTC",
+        "Updated:      2026-12-05 09:04:11 UTC",
+        "",
+        "Instructions:",
+        "Find recurring problems.",
+        "",
+        "- Read whole sessions.",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("shows a Loop with no model of its own, no runs and no cost yet", () => {
+    const text = render();
+    expect(text).toMatch(/^Model: +project default$/m);
+    expect(text).toMatch(/^Runs: +0$/m);
+  });
+
+  it("marks a dry run", () => {
+    expect(render({ dry_run: true })).toMatch(/^Status: +active \(dry run\)$/m);
+  });
+
+  it("shows how many scheduled runs failed in a row", () => {
+    expect(render({ failure_streak: 5 })).toMatch(/^Failures: +5$/m);
+  });
+
+  it.each(["name", "instructions"] as const)(
+    "escapes control characters in the %s instead of sending them to the terminal",
+    (field) => {
+      const text = render({ [field]: HOSTILE });
+      expect(text).not.toContain("\u001b");
+      expect(text).toContain(HOSTILE_SHOWN);
+    },
+  );
+
+  it("escapes control characters in the model and its provider", () => {
+    const text = render({ model: HOSTILE, provider: HOSTILE });
+    expect(text).not.toContain("\u001b");
+    expect(text).toContain(`${HOSTILE_SHOWN} (${HOSTILE_SHOWN})`);
+  });
+
   it("shows an active Loop's next run", () => {
     expect(render()).toMatch(/^Next run: +2026-12-07 08:00:00 UTC$/m);
   });
@@ -36,5 +103,28 @@ describe("loops get rendering", () => {
 
   it("says never for a Loop with no runs", () => {
     expect(render()).toMatch(/^Last run: +never$/m);
+  });
+});
+
+describe("loops get command", () => {
+  it("reads one Loop by its id and shows it", async () => {
+    const h = harness(jsonResponse(loop()));
+    await h.run("loops", "get", "loop_4c1b");
+    expect(h.fake.calls[0]?.url).toBe("https://api.test/api/v1/public/loops/loop_4c1b");
+    expect(h.out.data).toMatch(/^Loop: +Coding agents\nLoop ID: +loop_4c1b\n/);
+    expect(h.err.data).toBe("");
+  });
+
+  it("--json is the response", async () => {
+    const payload = loop({ instructions: HOSTILE, last_run: loopRun() });
+    const h = harness(jsonResponse(payload));
+    await h.run("loops", "get", "loop_4c1b", "--json");
+    expect(JSON.parse(h.out.data)).toEqual(payload);
+  });
+
+  it("rejects a blank id before any request", async () => {
+    const h = harness(jsonResponse(loop()));
+    await expect(h.run("loops", "get", " ")).rejects.toThrow("missing required argument 'loop-id'");
+    expect(h.fake.calls).toHaveLength(0);
   });
 });

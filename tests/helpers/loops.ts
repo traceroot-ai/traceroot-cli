@@ -5,6 +5,10 @@ export type Loop = Schemas["LoopDetail"];
 export type LoopRun = Schemas["LoopRun"];
 export type LoopNote = Schemas["LoopMemoryNote"];
 
+/** Escape codes a model could write, and how a terminal may show them. */
+export const HOSTILE = "\u001b[2J\u001b]0;pwned\u0007x";
+export const HOSTILE_SHOWN = "\\u001b[2J\\u001b]0;pwned\\u0007x";
+
 /** One run of a Loop as the API returns it. */
 export function loopRun(over: Partial<LoopRun> = {}): LoopRun {
   return {
