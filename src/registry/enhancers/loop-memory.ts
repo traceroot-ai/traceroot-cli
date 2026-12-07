@@ -3,7 +3,7 @@ import { createStyler } from "../../render/style.js";
 import { renderTable } from "../../render/table.js";
 import { truncate } from "../../render/tree.js";
 import { formatTimestamp, plural } from "../../util/index.js";
-import { clean, orDash } from "./eval-reads.js";
+import { clean, orDash, warnIfCapped } from "./eval-reads.js";
 import type { Enhancer, RenderContext } from "./types.js";
 
 interface LoopMemoryNote {
@@ -52,6 +52,10 @@ export function renderLoopMemory(res: LoopMemoryResponse, opts: RenderLoopMemory
 export const loopMemory: Enhancer = {
   description: "List the memory notes the project's Loops share, newest first",
   render(payload: unknown, ctx: RenderContext): void {
-    renderLoopMemory(payload as LoopMemoryResponse, { json: ctx.json, writers: ctx.writers });
+    const res = payload as LoopMemoryResponse;
+    renderLoopMemory(res, { json: ctx.json, writers: ctx.writers });
+    // The response carries no total, so a full page is the only sign of more notes.
+    const limit = ctx.args.limit as number | undefined;
+    warnIfCapped(res.data.length, limit, "list_loop_memory", undefined, "note", ctx.writers);
   },
 };

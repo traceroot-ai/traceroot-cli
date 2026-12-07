@@ -3,6 +3,7 @@ import type { components } from "../../src/api/generated/schema.js";
 type Schemas = components["schemas"];
 export type Loop = Schemas["LoopDetail"];
 export type LoopRun = Schemas["LoopRun"];
+export type LoopNote = Schemas["LoopMemoryNote"];
 
 /** One run of a Loop as the API returns it. */
 export function loopRun(over: Partial<LoopRun> = {}): LoopRun {
@@ -53,6 +54,22 @@ export function loop(over: Partial<Loop> = {}): Loop {
     run_count: 0,
     avg_cost_usd: null,
     signal_count: 0,
+    ...over,
+  };
+}
+
+/** One memory note as the API returns it. */
+export function loopNote(over: Partial<LoopNote> = {}): LoopNote {
+  return {
+    id: "note_1a7f",
+    key: "known-flaky-tests",
+    content: "The checkout test flakes on retry.",
+    loop_id: "loop_4c1b",
+    loop_name: "Coding agents",
+    updated_by_run_id: "run_9d2e",
+    expires_at: null,
+    expired: false,
+    update_time: "2026-12-06T08:04:11Z",
     ...over,
   };
 }
