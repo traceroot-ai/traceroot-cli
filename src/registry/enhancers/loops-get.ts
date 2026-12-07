@@ -3,7 +3,7 @@ import { renderFields } from "../../render/fields.js";
 import { formatTimestamp } from "../../util/index.js";
 import { clean, orDash } from "./eval-reads.js";
 import { renderTextBlock, runStatusText, runTime } from "./loop-runs-list.js";
-import { type LoopSchedule, nextRunText, scheduleText } from "./loops-list.js";
+import { type LoopSchedule, loopStatusText, nextRunText, scheduleText } from "./loops-list.js";
 import type { Enhancer, RenderContext } from "./types.js";
 
 interface LoopDetail {
@@ -44,7 +44,7 @@ function detailFields(loop: LoopDetail, timeZone?: string): [string, string][] {
   return [
     ["Loop", clean(loop.name)],
     ["Loop ID", loop.id],
-    ["Status", loop.dry_run ? `${loop.status} (dry run)` : loop.status],
+    ["Status", loopStatusText(loop)],
     ["Schedule", scheduleText(loop.schedule)],
     ["Lookback", `${loop.lookback_hours}h`],
     ["Model", model],

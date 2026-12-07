@@ -33,6 +33,11 @@ describe("loops list rendering", () => {
     });
   });
 
+  it("marks a dry run, whatever its status", () => {
+    expect(row({ dry_run: true }).STATUS).toBe("active (dry run)");
+    expect(row({ dry_run: true, status: "paused" }).STATUS).toBe("paused (dry run)");
+  });
+
   it("escapes control characters in a name instead of sending them to the terminal", () => {
     expect(row({ name: HOSTILE }).NAME).toBe(HOSTILE_SHOWN);
   });

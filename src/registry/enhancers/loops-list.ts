@@ -22,6 +22,7 @@ interface LoopSummary {
   id: string;
   name: string;
   status: string;
+  dry_run: boolean;
   schedule: LoopSchedule;
   last_run: { started_at: string | null; create_time: string } | null;
   next_run_at: string | null;
@@ -48,6 +49,11 @@ export function scheduleText(s: LoopSchedule): string {
   return `${s.kind} ${at}`;
 }
 
+/** A dry run works like any other Loop but records no findings, so its status says so. */
+export function loopStatusText(loop: { status: string; dry_run: boolean }): string {
+  return loop.dry_run ? `${loop.status} (dry run)` : loop.status;
+}
+
 /** A paused Loop keeps its old `next_run_at`, but only an active one runs. */
 export function nextRunText(
   loop: { status: string; next_run_at: string | null },
@@ -67,7 +73,7 @@ export function renderLoopsList(res: LoopListResponse, opts: RenderLoopsListOpti
   const headers = ["NAME", "STATUS", "SCHEDULE", "LAST RUN", "NEXT RUN", "LOOP ID"];
   const rows = res.data.map((l) => [
     clean(l.name),
-    l.status,
+    loopStatusText(l),
     scheduleText(l.schedule),
     l.last_run === null ? "never" : runTime(l.last_run, timeZone),
     nextRunText(l, timeZone),
