@@ -1,11 +1,14 @@
+import type { Command } from "commander";
 import type { LoopRun, LoopRunList } from "../../api/client.js";
 import { type Writers, writeJson } from "../../output.js";
 import { renderFields } from "../../render/fields.js";
 import { createStyler } from "../../render/style.js";
 import { renderTable } from "../../render/table.js";
 import { formatTimestamp } from "../../util/index.js";
-import { clean, orDash, when } from "./eval-reads.js";
+import { onceOption } from "../flags.js";
+import { addLimitFlag, clean, orDash, when } from "./eval-reads.js";
 import { logListFooter } from "./list-shared.js";
+import { statuses } from "./signals-list.js";
 import type { Enhancer, RenderContext } from "./types.js";
 
 /** The API's run status; `quiet` is a run that found nothing new, which the word alone doesn't say. */
@@ -66,9 +69,28 @@ export function renderLoopRunsList(
   logListFooter(res, {}, "run", writers, timeZone, scope);
 }
 
-// Only the table: the flags and the loop-id argument stay generated from the schema.
+// The flags are the generated ones, described better; the factory still reads and checks them.
 export const loopRunsList: Enhancer = {
   description: "List a Loop's runs, newest first",
+  flags(cmd: Command): void {
+    addLimitFlag(cmd, "list_loop_runs", "runs")
+      .option("--page <n>", "zero-based page of results", onceOption("--page"))
+      .option(
+        "--status <status>",
+        `only runs with this status: ${statuses("list_loop_runs")}`,
+        onceOption("--status"),
+      )
+      .option(
+        "--signal-id <id>",
+        "only runs that recorded this signal, by its id from 'signals list'",
+        onceOption("--signal-id"),
+      )
+      .option(
+        "--project-id <id>",
+        "the project to read, in place of --project",
+        onceOption("--project-id"),
+      );
+  },
   render(payload: unknown, ctx: RenderContext): void {
     renderLoopRunsList(
       payload as LoopRunList,

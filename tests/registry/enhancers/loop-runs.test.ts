@@ -1,3 +1,4 @@
+import type { Command } from "commander";
 import { describe, expect, it } from "vitest";
 import {
   renderLoopRun,
@@ -198,6 +199,17 @@ describe("loops runs list command", () => {
     const h = harness(jsonResponse(list([])));
     await expect(h.run("loops", "runs", "list", "loop_4c1b", ...argv)).rejects.toThrow(message);
     expect(h.fake.calls).toHaveLength(0);
+  });
+
+  it("its help names the statuses --status takes", () => {
+    const { program } = harness(jsonResponse({}));
+    const find = (cmd: Command | undefined, name: string) =>
+      cmd?.commands.find((c) => c.name() === name);
+    const command = find(find(find(program, "loops"), "runs"), "list");
+    // Commander wraps help at the terminal width; one line reads the same anywhere.
+    expect(command?.helpInformation().replace(/\s+/g, " ")).toContain(
+      `only runs with this status: ${STATUSES.map(([status]) => status).join(", ")}`,
+    );
   });
 
   it("--json is the response plus count", async () => {
