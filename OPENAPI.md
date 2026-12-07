@@ -5,14 +5,14 @@ OpenAPI schema. `openapi.json` is the ONLY cross-repo artifact; nothing in the
 build graph imports the backend.
 
 - Backend source: `backend/rest/openapi/public.json`
-- Backend commit: `adf4334ef` (branch `main`)
-- sha256(openapi.json): `e7b0c5ef7744565671db34d137483f26832e1a35f094713c5cc4833edeed06a7`
-- Vendored on: 2026-11-20
+- Backend commit: `04f90d6b4` (traceroot-ai/traceroot#3616, the `@traceroot-ai/tools@0.7.0` release branch)
+- sha256(openapi.json): `6c130d1cb88f73a7d8de6bfd0ec5737104fc2d2fe0ad33d5482d50a3fddb7688`
+- Vendored on: 2026-12-06
 
-A straight copy of backend `main` at the commit `@traceroot-ai/tools@0.6.0` is published from. The
-three signal paths — `/signals`, `/signals/{signal_id}` (with the signal's `recent_hits`) and
-`/signals/{signal_id}/status` — are in it, and the registry this matches is the published 0.6.0 with
-its 53 tools.
+A straight copy of backend `public.json` at the commit `@traceroot-ai/tools@0.7.0` is cut from. On
+top of 0.6.0's 53 tools it adds the ten Loop tools — `list_loops`, `get_loop`, `create_loop`,
+`update_loop`, `set_loop_status`, `delete_loop`, `run_loop`, `list_loop_runs`, `get_loop_run` and
+`list_loop_memory` — for 63 in all. Re-vendor from `main` once that release merges.
 
 ## Refresh
 

@@ -101,6 +101,16 @@ export const PLACEMENTS: Record<string, Placement> = {
   list_evaluations: { kind: "command", path: ["evals", "list"] },
   list_evaluation_runs: { kind: "command", path: ["evals", "runs", "list"] },
   get_evaluation_run: { kind: "command", path: ["evals", "runs", "get"] },
+  list_loops: { kind: "command", path: ["loops", "list"] },
+  get_loop: { kind: "command", path: ["loops", "get"] },
+  create_loop: { kind: "command", path: ["loops", "create"] },
+  update_loop: { kind: "command", path: ["loops", "update"] },
+  set_loop_status: { kind: "command", path: ["loops", "status"] },
+  delete_loop: { kind: "command", path: ["loops", "delete"] },
+  run_loop: { kind: "command", path: ["loops", "run"] },
+  list_loop_runs: { kind: "command", path: ["loops", "runs", "list"] },
+  get_loop_run: { kind: "command", path: ["loops", "runs", "get"] },
+  list_loop_memory: { kind: "command", path: ["loops", "memory"] },
   list_signals: { kind: "command", path: ["signals", "list"] },
   get_signal: { kind: "command", path: ["signals", "get"] },
   set_signal_status: {
@@ -140,4 +150,6 @@ export const GROUPS: Record<string, string> = {
   "datasets versions": "Work with a dataset's published versions",
   evals: "Work with evaluations",
   "evals runs": "Read recorded evaluation runs",
+  loops: "Work with Loops: scheduled agents that read recent traces with your instructions",
+  "loops runs": "Read a Loop's recorded runs",
 };

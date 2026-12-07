@@ -35,7 +35,6 @@ function makeResult(over: Partial<SqlResult> = {}): SqlResult {
     row_count: 2,
     truncated: false,
     elapsed_ms: 7,
-    statistics: {},
     ...over,
   };
 }

@@ -162,6 +162,16 @@ project-scoped and need none of this.
 | `evals list` | List the project's evaluations, newest first: how many runs each has and how its latest one ended. The `EVALUATION ID` column is what `evals runs list --evaluation-id` takes. `--limit <n>`, `--cursor <cursor>`, `--name <substring>` |
 | `evals runs list` | List evaluation runs, newest first, with the id each is read by. The row is identity and outcome only — counts and scores come from `evals runs get`. `--limit <n>`, `--cursor <cursor>`, `--evaluation-id <id>`, `--status <status>` |
 | `evals runs get <run-id>` | Show one run: the dataset version it pinned, how its cases came out, its per-scorer means and per-case cost and duration, and a link to open it. |
+| `loops list` | List the project's Loops (scheduled agents that read recent traces with your instructions and raise signals), oldest first: schedule, status, model, last run, run count, mean run cost and signal count. `--limit <n>`, `--page <n>`, `--search-query <q>` |
+| `loops get <loop-id>` | Show one Loop: its instructions, schedule, status and roll-ups. Its `detector_id` is what `signals list --detector-id` takes to read the Loop's signals. |
+| `loops create` | Create a Loop. `--from-file <path>`, `--name`, `--instructions`, `--schedule`, `--lookback-hours`, `--dry-run`, `--model`, `--provider`, `--source` |
+| `loops update <loop-id>` | Edit a Loop's name, instructions, schedule, dry run, lookback or model settings. Fields left out are untouched; a sent schedule replaces the whole schedule. `--from-file <path>`, plus a flag per field |
+| `loops status <loop-id>` | Pause or resume a Loop without touching its settings. `--status <active\|paused>` |
+| `loops delete <loop-id>` | Permanently delete a Loop and its runs; its detector and signals stay readable. `--reason <text>` (3–500 characters, recorded on the audit row) |
+| `loops run <loop-id>` | Queue a run of a Loop now, outside its schedule. The run spends model budget, and is refused while another run is in progress or the Loop is paused. |
+| `loops runs list <loop-id>` | List a Loop's runs, newest first, with each one's status, summary, model and cost. `--limit <n>`, `--page <n>`, `--status <status>`, `--signal-id <id>` |
+| `loops runs get <loop-id> <run-id>` | Show one run: status, summary, finding keys, traces read, tool calls, model and cost. |
+| `loops memory` | List the memory notes the project's Loops share, newest first, with the Loop that last wrote each. Expired notes are left out. `--include-expired`, `--limit <n>` |
 | `skills list` | List first-party traceroot skills and install status across supported agents. |
 | `skills install [skill]` | Copy a bundled skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
 | `instrument` | Generate an agent-ready prompt to add traceroot tracing to this repo. Prompts for missing agent/output path in an interactive terminal. `--agent <agent>`, `--print`, `--output <path>`, `--force` |
