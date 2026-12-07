@@ -1,9 +1,10 @@
-import { type Writers, logProgress, writeJson } from "../../output.js";
+import { type Writers, writeJson } from "../../output.js";
 import { renderFields } from "../../render/fields.js";
 import { createStyler } from "../../render/style.js";
 import { renderTable } from "../../render/table.js";
-import { formatTimestamp, plural } from "../../util/index.js";
+import { formatTimestamp } from "../../util/index.js";
 import { clean, orDash, when } from "./eval-reads.js";
+import { logListFooter } from "./list-shared.js";
 import type { Enhancer, RenderContext } from "./types.js";
 
 interface LoopRun {
@@ -29,6 +30,7 @@ interface LoopRunDetail extends LoopRun {
 
 interface LoopRunListResponse {
   data: LoopRun[];
+  meta: { limit: number; total: number };
 }
 
 /** The API's run status; `quiet` is a run that found nothing new, which the word alone doesn't say. */
@@ -56,10 +58,20 @@ export interface RenderLoopRunsListOptions {
   timeZone?: string;
 }
 
+/** What the footer says the page was drawn from: "failed runs that recorded signal s1, page 2". */
+export function runsScope(args: Record<string, unknown>): string {
+  const runs = args.status === undefined ? "all runs" : `${clean(args.status)} runs`;
+  const signal =
+    args.signal_id === undefined ? "" : ` that recorded signal ${clean(args.signal_id)}`;
+  const page = args.page === undefined ? "" : `, page ${args.page}`;
+  return `${runs}${signal}${page}`;
+}
+
 /** Curated rendering for `loops runs list`, with RUN ID last as the value to copy into `loops runs get`. */
 export function renderLoopRunsList(
   res: LoopRunListResponse,
   opts: RenderLoopRunsListOptions,
+  scope = "all runs",
 ): void {
   const { json, writers, timeZone } = opts;
   if (json) {
@@ -79,14 +91,18 @@ export function renderLoopRunsList(
 
   const styler = createStyler(writers.out);
   writers.out.write(`${renderTable(headers, rows, { headerStyle: styler.bold })}\n`);
-  logProgress(`${res.data.length} ${plural(res.data.length, "run")}`, writers);
+  logListFooter(res, {}, "run", writers, timeZone, scope);
 }
 
 // Only the table: the flags and the loop-id argument stay generated from the schema.
 export const loopRunsList: Enhancer = {
   description: "List a Loop's runs, newest first",
   render(payload: unknown, ctx: RenderContext): void {
-    renderLoopRunsList(payload as LoopRunListResponse, { json: ctx.json, writers: ctx.writers });
+    renderLoopRunsList(
+      payload as LoopRunListResponse,
+      { json: ctx.json, writers: ctx.writers },
+      runsScope(ctx.args),
+    );
   },
 };
 
