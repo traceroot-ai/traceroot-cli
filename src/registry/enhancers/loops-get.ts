@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import type { LoopDetail } from "../../api/client.js";
+import type { LoopCreated, LoopDetail, LoopUpdated } from "../../api/client.js";
 import { type Writers, logInfo, writeJson } from "../../output.js";
 import { renderFields } from "../../render/fields.js";
 import { formatTimestamp } from "../../util/index.js";
@@ -72,3 +72,42 @@ export const loopsGet: Enhancer = {
     renderLoopDetail(payload as LoopDetail, { json: ctx.json, writers: ctx.writers });
   },
 };
+
+/** `loops create|update|status`: what the write did, then the Loop as `loops get` shows it. */
+export function renderLoopWrite(
+  res: LoopCreated | LoopUpdated,
+  opts: RenderLoopDetailOptions,
+): void {
+  if (opts.json) {
+    writeJson(res, opts.writers);
+    return;
+  }
+  const outcome: [string, string] =
+    "changed" in res
+      ? ["Changed", res.changed.length ? clean(res.changed.join(", ")) : "(nothing)"]
+      : ["Result", "created"];
+  renderFields([outcome, ...detailFields(res.loop, opts.timeZone)], opts.writers);
+  renderTextBlock("Instructions", res.loop.instructions, opts.writers);
+}
+
+function loopWrite(description: string): Enhancer {
+  return {
+    description,
+    render(payload: unknown, ctx: RenderContext): void {
+      renderLoopWrite(payload as LoopCreated | LoopUpdated, {
+        json: ctx.json,
+        writers: ctx.writers,
+      });
+    },
+  };
+}
+
+export const loopCreate = loopWrite(
+  `Create a Loop. --schedule takes JSON, e.g. '{"kind":"daily","hour":9,"timezone":"UTC"}' or '{"kind":"interval","interval_hours":6}'`,
+);
+export const loopUpdate = loopWrite(
+  "Edit a Loop. Fields left out are untouched; a sent --schedule replaces the whole schedule. Use `loops status` to pause or resume",
+);
+export const loopStatus = loopWrite(
+  "Pause or resume a Loop without touching its settings: --status paused|active",
+);
