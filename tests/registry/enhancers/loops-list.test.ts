@@ -27,7 +27,7 @@ describe("loops list rendering", () => {
       NAME: "Coding agents",
       STATUS: "active",
       SCHEDULE: "daily 09:00 Europe/Berlin",
-      "LAST RUN": "2026-12-06 08:00:02 UTC",
+      "LAST RUN": "#6 succeeded",
       "NEXT RUN": "2026-12-07 08:00:00 UTC",
       "LOOP ID": "loop_4c1b",
     });
@@ -54,18 +54,18 @@ describe("loops list rendering", () => {
     expect(row({ next_run_at: null })["NEXT RUN"]).toBe("—");
   });
 
-  it("shows when the latest run started", () => {
-    expect(row({ last_run: loopRun() })["LAST RUN"]).toBe("2026-12-06 08:00:02 UTC");
+  it("shows how the latest run went", () => {
+    expect(row({ last_run: loopRun({ status: "failed" }) })["LAST RUN"]).toBe("#6 failed");
   });
 
   it("shows a run still in progress, though no run has finished", () => {
     const last_run = loopRun({ status: "running", finished_at: null });
-    expect(row({ last_run, last_run_at: null })["LAST RUN"]).toBe("2026-12-06 08:00:02 UTC");
+    expect(row({ last_run, last_run_at: null })["LAST RUN"]).toBe("#6 running");
   });
 
-  it("shows when the latest run was created if it never started", () => {
+  it("shows a run that never started", () => {
     const last_run = loopRun({ status: "skipped_blocked", started_at: null });
-    expect(row({ last_run })["LAST RUN"]).toBe("2026-12-06 07:59:59 UTC");
+    expect(row({ last_run })["LAST RUN"]).toBe("#6 skipped_blocked");
   });
 
   it("says never only for a Loop with no runs", () => {

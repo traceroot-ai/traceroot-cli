@@ -8,12 +8,13 @@ import { formatTimestamp } from "../../util/index.js";
 import { onceOption } from "../flags.js";
 import { addLimitFlag, clean, orDash, when } from "./eval-reads.js";
 import { logListFooter } from "./list-shared.js";
+import { suggest } from "./signals-get.js";
 import { statuses } from "./signals-list.js";
 import type { Enhancer, RenderContext } from "./types.js";
 
-/** The API's run status; `quiet` is a run that found nothing new, which the word alone doesn't say. */
-export function runStatusText(status: LoopRun["status"]): string {
-  return status === "quiet" ? "quiet — nothing new" : status;
+/** A run by its number and status, `#6 succeeded`, as `evals list` shows a latest run. */
+export function runLabel(run: LoopRun): string {
+  return `#${run.seq} ${run.status}`;
 }
 
 /** When a run started, or was created if it was queued or skipped before it could start. */
@@ -54,12 +55,12 @@ export function renderLoopRunsList(
     return;
   }
 
-  const headers = ["#", "STATUS", "TRIGGER", "STARTED", "TRACES", "RUN ID"];
+  const headers = ["#", "STATUS", "TRIGGER", "TIME", "TRACES", "RUN ID"];
   const rows = res.data.map((r) => [
     String(r.seq),
-    runStatusText(r.status),
+    r.status,
     r.trigger,
-    when(r.started_at, timeZone),
+    runTime(r, timeZone),
     String(r.traces_read),
     r.id,
   ]);
@@ -67,6 +68,13 @@ export function renderLoopRunsList(
   const styler = createStyler(writers.out);
   writers.out.write(`${renderTable(headers, rows, { headerStyle: styler.bold })}\n`);
   logListFooter(res, {}, "run", writers, timeZone, scope);
+  const [first] = res.data;
+  if (first === undefined) return;
+  suggest(
+    "read one run, with its summary:",
+    [`traceroot loops runs get ${clean(first.loop_id)} ${clean(first.id)}`],
+    writers,
+  );
 }
 
 // The flags are the generated ones, described better; the factory still reads and checks them.
@@ -109,7 +117,7 @@ export function renderLoopRun(run: LoopRun, opts: RenderLoopRunsListOptions): vo
   const { timeZone } = opts;
   renderFields(
     [
-      ["Run", `#${run.seq} ${runStatusText(run.status)} (${run.trigger})`],
+      ["Run", `${runLabel(run)} (${run.trigger})`],
       ["Run ID", run.id],
       ["Loop ID", run.loop_id],
       ["Started", when(run.started_at, timeZone)],

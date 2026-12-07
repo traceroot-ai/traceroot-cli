@@ -112,14 +112,32 @@ describe("loops get command", () => {
     await h.run("loops", "get", "loop_4c1b");
     expect(h.fake.calls[0]?.url).toBe("https://api.test/api/v1/public/loops/loop_4c1b");
     expect(h.out.data).toMatch(/^Loop: +Coding agents\nLoop ID: +loop_4c1b\n/);
-    expect(h.err.data).toBe("");
   });
 
-  it("--json is the response", async () => {
-    const payload = loop({ instructions: HOSTILE, last_run: loopRun() });
+  it("ends by naming the commands for its runs and its signals", async () => {
+    const h = harness(jsonResponse(loop({ last_run: loopRun(), signal_count: 3 })));
+    await h.run("loops", "get", "loop_4c1b");
+    expect(h.err.data).toBe(
+      "\nsee what it found:\n  traceroot loops runs list loop_4c1b\n  traceroot signals list --detector-id det_hidden\n",
+    );
+  });
+
+  it("names only the commands that have something to show", async () => {
+    const ran = harness(jsonResponse(loop({ last_run: loopRun() })));
+    await ran.run("loops", "get", "loop_4c1b");
+    expect(ran.err.data).toBe("\nsee what it found:\n  traceroot loops runs list loop_4c1b\n");
+
+    const neverRan = harness(jsonResponse(loop()));
+    await neverRan.run("loops", "get", "loop_4c1b");
+    expect(neverRan.err.data).toBe("");
+  });
+
+  it("--json is the response alone", async () => {
+    const payload = loop({ instructions: HOSTILE, last_run: loopRun(), signal_count: 3 });
     const h = harness(jsonResponse(payload));
     await h.run("loops", "get", "loop_4c1b", "--json");
     expect(JSON.parse(h.out.data)).toEqual(payload);
+    expect(h.err.data).toBe("");
   });
 
   it("rejects a blank id before any request", async () => {

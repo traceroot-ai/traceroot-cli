@@ -1,10 +1,11 @@
 import type { LoopDetail } from "../../api/client.js";
-import { type Writers, writeJson } from "../../output.js";
+import { type Writers, logInfo, writeJson } from "../../output.js";
 import { renderFields } from "../../render/fields.js";
 import { formatTimestamp } from "../../util/index.js";
 import { clean, orDash } from "./eval-reads.js";
-import { renderTextBlock, runStatusText, runTime } from "./loop-runs-list.js";
+import { renderTextBlock, runLabel, runTime } from "./loop-runs-list.js";
 import { loopStatusText, nextRunText, scheduleText } from "./loops-list.js";
+import { suggest } from "./signals-get.js";
 import type { Enhancer, RenderContext } from "./types.js";
 
 export interface RenderLoopDetailOptions {
@@ -15,7 +16,7 @@ export interface RenderLoopDetailOptions {
 
 function lastRunText(run: LoopDetail["last_run"], timeZone?: string): string {
   if (run === null) return "never";
-  return `#${run.seq} ${runStatusText(run.status)} at ${runTime(run, timeZone)}`;
+  return `${runLabel(run)} at ${runTime(run, timeZone)}`;
 }
 
 function detailFields(loop: LoopDetail, timeZone?: string): [string, string][] {
@@ -50,6 +51,16 @@ export function renderLoopDetail(loop: LoopDetail, opts: RenderLoopDetailOptions
   }
   renderFields(detailFields(loop, opts.timeZone), opts.writers);
   renderTextBlock("Instructions", loop.instructions, opts.writers);
+
+  const commands: string[] = [];
+  if (loop.last_run !== null) commands.push(`traceroot loops runs list ${clean(loop.id)}`);
+  if (loop.signal_count > 0) {
+    commands.push(`traceroot signals list --detector-id ${clean(loop.detector_id)}`);
+  }
+  if (commands.length === 0) return;
+  // The instructions are prose, so a blank line sets the commands apart from them.
+  logInfo("", opts.writers);
+  suggest("see what it found:", commands, opts.writers);
 }
 
 export const loopsGet: Enhancer = {

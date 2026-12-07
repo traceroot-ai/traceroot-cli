@@ -8,7 +8,7 @@ import { plural } from "../../util/index.js";
 import { onceOption, rejectExtras } from "../flags.js";
 import { parsePage } from "./alerts-list.js";
 import { clean, when } from "./eval-reads.js";
-import { runTime } from "./loop-runs-list.js";
+import { runLabel } from "./loop-runs-list.js";
 import type { Enhancer, RenderContext, ResolveInput, Resolved } from "./types.js";
 
 type Loop = LoopList["data"][number];
@@ -52,7 +52,7 @@ export function renderLoopsList(res: LoopList, opts: RenderLoopsListOptions): vo
     clean(l.name),
     loopStatusText(l),
     scheduleText(l.schedule),
-    l.last_run === null ? "never" : runTime(l.last_run, timeZone),
+    l.last_run === null ? "never" : runLabel(l.last_run),
     nextRunText(l, timeZone),
     l.id,
   ]);

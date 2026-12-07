@@ -37,16 +37,16 @@ function detail(over: Partial<LoopRun> = {}): string {
   return out.data;
 }
 
-const STATUSES: [LoopRun["status"], string][] = [
-  ["pending", "pending"],
-  ["running", "running"],
-  ["succeeded", "succeeded"],
-  ["quiet", "quiet — nothing new"],
-  ["failed", "failed"],
-  ["timed_out", "timed_out"],
-  ["skipped_blocked", "skipped_blocked"],
-  ["skipped_paused", "skipped_paused"],
-  ["skipped_no_traces", "skipped_no_traces"],
+const STATUSES: LoopRun["status"][] = [
+  "pending",
+  "running",
+  "succeeded",
+  "quiet",
+  "failed",
+  "timed_out",
+  "skipped_blocked",
+  "skipped_paused",
+  "skipped_no_traces",
 ];
 
 describe("loops runs list rendering", () => {
@@ -56,13 +56,13 @@ describe("loops runs list rendering", () => {
     ]);
   });
 
-  it.each(STATUSES)("shows a %s run", (status, text) => {
-    expect(rows(loopRun({ status }))[0]?.[1]).toBe(text);
+  it.each(STATUSES)("shows a %s run by the status --status takes", (status) => {
+    expect(rows(loopRun({ status }))[0]?.[1]).toBe(status);
   });
 
-  it("shows a dash for a run that hasn't started", () => {
+  it("shows when a run that hasn't started was created", () => {
     const run = loopRun({ status: "pending", trigger: "manual", started_at: null });
-    expect(rows(run)[0]?.slice(1, 4)).toEqual(["pending", "manual", "—"]);
+    expect(rows(run)[0]?.slice(1, 4)).toEqual(["pending", "manual", "2026-12-06 07:59:59 UTC"]);
   });
 });
 
@@ -92,8 +92,8 @@ describe("loops runs get rendering", () => {
     );
   });
 
-  it.each(STATUSES)("shows a %s run", (status, text) => {
-    expect(detail({ status })).toContain(`#6 ${text} (schedule)\n`);
+  it.each(STATUSES)("shows a %s run by the status --status takes", (status) => {
+    expect(detail({ status })).toContain(`#6 ${status} (schedule)\n`);
   });
 
   it("shows a run that failed before it had anything to report", () => {
@@ -154,13 +154,13 @@ describe("loops runs list command", () => {
   it("prints a Loop's runs", async () => {
     const h = harness(jsonResponse(list()));
     await h.run("loops", "runs", "list", "loop_4c1b");
-    expect(h.out.data).toMatch(/^# +STATUS +TRIGGER +STARTED +TRACES +RUN ID\n6 +succeeded /);
+    expect(h.out.data).toMatch(/^# +STATUS +TRIGGER +TIME +TRACES +RUN ID\n6 +succeeded /);
   });
 
   it("prints the header alone for a Loop with no runs", async () => {
     const h = harness(jsonResponse(list([])));
     await h.run("loops", "runs", "list", "loop_4c1b");
-    expect(h.out.data).toBe("#  STATUS  TRIGGER  STARTED  TRACES  RUN ID\n");
+    expect(h.out.data).toBe("#  STATUS  TRIGGER  TIME  TRACES  RUN ID\n");
     expect(h.err.data).toBe("0 runs | limit 50 | all runs\n");
   });
 
@@ -208,7 +208,7 @@ describe("loops runs list command", () => {
     const command = find(find(find(program, "loops"), "runs"), "list");
     // Commander wraps help at the terminal width; one line reads the same anywhere.
     expect(command?.helpInformation().replace(/\s+/g, " ")).toContain(
-      `only runs with this status: ${STATUSES.map(([status]) => status).join(", ")}`,
+      `only runs with this status: ${STATUSES.join(", ")}`,
     );
   });
 
@@ -223,19 +223,27 @@ describe("loops runs list command", () => {
   it("says how many runs it shows", async () => {
     const h = harness(jsonResponse(list()));
     await h.run("loops", "runs", "list", "loop_4c1b");
-    expect(h.err.data).toBe("1 run | limit 50 | all runs\n");
+    expect(h.err.data).toMatch(/^1 run \| limit 50 \| all runs\n/);
   });
 
   it("says when there are more runs than it shows", async () => {
     const h = harness(jsonResponse(list([loopRun()], { total: 120 })));
     await h.run("loops", "runs", "list", "loop_4c1b");
-    expect(h.err.data).toBe("1 of 120 runs | limit 50 | all runs\n");
+    expect(h.err.data).toMatch(/^1 of 120 runs \| limit 50 \| all runs\n/);
   });
 
   it("says which runs it drew from, and which page", async () => {
     const h = harness(jsonResponse(list([loopRun()], { total: 120, page: 2 })));
     await h.run("loops", "runs", "list", "loop_4c1b", "--status", "failed", "--page", "2");
-    expect(h.err.data).toBe("1 of 120 runs | limit 50 | failed runs, page 2\n");
+    expect(h.err.data).toMatch(/^1 of 120 runs \| limit 50 \| failed runs, page 2\n/);
+  });
+
+  it("ends by naming the command that reads the first run listed", async () => {
+    const h = harness(jsonResponse(list([loopRun({ id: "run_2" }), loopRun({ id: "run_1" })])));
+    await h.run("loops", "runs", "list", "loop_4c1b");
+    expect(h.err.data).toMatch(
+      /\nread one run, with its summary:\n {2}traceroot loops runs get loop_4c1b run_2\n$/,
+    );
   });
 });
 
