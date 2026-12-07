@@ -107,6 +107,11 @@ export const PLACEMENTS: Record<string, Placement> = {
     kind: "internal",
     note: "no CLI surface until 'signals status' exists, so a signal is resolved or reopened in the web app; the one write exempt from being a command",
   },
+  list_loops: { kind: "command", path: ["loops", "list"] },
+  get_loop: { kind: "command", path: ["loops", "get"] },
+  list_loop_runs: { kind: "command", path: ["loops", "runs", "list"] },
+  get_loop_run: { kind: "command", path: ["loops", "runs", "get"] },
+  list_loop_memory: { kind: "command", path: ["loops", "memory"] },
 };
 
 /**
@@ -132,6 +137,8 @@ export const GROUPS: Record<string, string> = {
   detectors: "Work with detectors",
   findings: "Work with detector findings",
   signals: "Work with signals: the recurring problems detector findings are grouped into",
+  loops: "Work with Loops: scheduled agents that read your traces and record findings as signals",
+  "loops runs": "Read a Loop's recorded runs",
   alerts: "Work with threshold alerts",
   dashboards: "Work with dashboards",
   widgets: "Work with dashboard widgets",

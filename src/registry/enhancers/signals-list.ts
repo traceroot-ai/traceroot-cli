@@ -20,12 +20,11 @@ export interface SignalsListState {
 }
 
 /**
- * The statuses `--status` takes, read from the registry for the help text. The
- * factory checks the value against the same enum before anything is sent.
+ * The statuses a tool's `--status` takes, read from the registry for the help text.
+ * The factory checks the value against the same enum before anything is sent.
  */
-function statuses(): string {
-  const values = REGISTRY.find((entry) => entry.name === "list_signals")?.inputSchema.properties
-    .status?.enum;
+export function statuses(tool: string): string {
+  const values = REGISTRY.find((entry) => entry.name === tool)?.inputSchema.properties.status?.enum;
   return Array.isArray(values) ? values.join(", ") : "";
 }
 
@@ -73,7 +72,7 @@ export const signalsList: Enhancer = {
       .option("--page <n>", "zero-based page of results", onceOption("--page"))
       .option(
         "--status <status>",
-        `only signals with this status: ${statuses()}`,
+        `only signals with this status: ${statuses("list_signals")}`,
         onceOption("--status"),
       )
       .option(

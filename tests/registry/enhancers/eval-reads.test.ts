@@ -117,8 +117,8 @@ describe("datasets list", () => {
       name: `d${i}`,
     }));
     renderDatasetList({ datasets }, { limit: 200 }, w);
-    expect(err.data).toContain("there are more");
-    expect(err.data).not.toContain("raise --limit");
+    expect(err.data).toContain("there may be more");
+    expect(err.data).not.toContain("try --limit");
     expect(err.data).not.toContain("--cursor");
     expect(err.data).toContain("200 is the most a page holds");
   });
@@ -133,7 +133,7 @@ describe("datasets list", () => {
     }));
     renderDatasetList({ datasets, next_cursor: null }, {}, w);
     expect(err.data).toContain("50 datasets");
-    expect(err.data).not.toContain("there are more");
+    expect(err.data).not.toMatch(/there (are|may be) more/);
   });
 
   it("falls back to page size only when the server sends no cursor field", () => {
@@ -143,7 +143,7 @@ describe("datasets list", () => {
       name: `d${i}`,
     }));
     renderDatasetList({ datasets }, {}, w);
-    expect(err.data).toContain("there are more");
+    expect(err.data).toContain("showing 50 datasets and there may be more; try --limit 200");
   });
 
   it("stays quiet when the server reports no next page", () => {

@@ -5,14 +5,12 @@ OpenAPI schema. `openapi.json` is the ONLY cross-repo artifact; nothing in the
 build graph imports the backend.
 
 - Backend source: `backend/rest/openapi/public.json`
-- Backend commit: `adf4334ef` (branch `main`)
-- sha256(openapi.json): `e7b0c5ef7744565671db34d137483f26832e1a35f094713c5cc4833edeed06a7`
-- Vendored on: 2026-11-20
+- Backend commit: `84a51eb1d` (`main`, the commit that published `@traceroot-ai/tools` 0.7.0)
+- sha256(openapi.json): `d55740b9c1a6cb47642cd0326e4114efa5f8c8295f7d0bbc0a41eef310e3c988`
+- Vendored on: 2026-12-07
 
-A straight copy of backend `main` at the commit `@traceroot-ai/tools@0.6.0` is published from. The
-three signal paths — `/signals`, `/signals/{signal_id}` (with the signal's `recent_hits`) and
-`/signals/{signal_id}/status` — are in it, and the registry this matches is the published 0.6.0 with
-its 53 tools.
+Backend `main` at the commit that published `@traceroot-ai/tools` 0.7.0, which adds the five Loop
+read paths under `/loops` and `/loop-memory`. The registry this matches is that published 0.7.0.
 
 ## Refresh
 
