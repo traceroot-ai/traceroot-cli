@@ -7,7 +7,7 @@ import { parseLimit } from "../../time/range.js";
 import { plural } from "../../util/index.js";
 import { onceOption, rejectExtras } from "../flags.js";
 import { parsePage } from "./alerts-list.js";
-import { clean, when } from "./eval-reads.js";
+import { addLimitFlag, clean, limitBounds, when } from "./eval-reads.js";
 import { runLabel } from "./loop-runs-list.js";
 import type { Enhancer, RenderContext, ResolveInput, Resolved } from "./types.js";
 
@@ -71,15 +71,14 @@ export function renderLoopsList(res: LoopList, opts: RenderLoopsListOptions): vo
 export const loopsList: Enhancer = {
   description: "List the project's Loops",
   flags(cmd: Command): void {
-    cmd
-      .option("--limit <n>", "maximum number of Loops to return", onceOption("--limit"))
+    addLimitFlag(cmd, "list_loops", "Loops")
       .option("--page <n>", "zero-based page of results", onceOption("--page"))
       .option("--search <query>", "match against the Loop name", onceOption("--search"));
   },
   resolveArgs(input: ResolveInput): Resolved {
     rejectExtras(input);
     const args: Record<string, unknown> = {};
-    const limit = parseLimit(input.opts.limit as string | undefined);
+    const limit = parseLimit(input.opts.limit as string | undefined, limitBounds("list_loops").max);
     const page = parsePage(input.opts.page as string | undefined);
     const search = input.opts.search;
     if (limit !== undefined) args.limit = limit;

@@ -1,3 +1,4 @@
+import type { Command } from "commander";
 import { describe, expect, it } from "vitest";
 import { renderLoopDetail } from "../../../src/registry/enhancers/loops-get.js";
 import { jsonResponse } from "../../helpers/fakeFetch.js";
@@ -138,6 +139,21 @@ describe("loops get command", () => {
     await h.run("loops", "get", "loop_4c1b", "--json");
     expect(JSON.parse(h.out.data)).toEqual(payload);
     expect(h.err.data).toBe("");
+  });
+
+  it.each([
+    ["loops", "list"],
+    ["loops", "get"],
+    ["loops", "runs", "list"],
+    ["loops", "runs", "get"],
+    ["loops", "memory"],
+  ])("%s %s takes its project from the global --project alone", (...path) => {
+    const { program } = harness(jsonResponse({}));
+    const find = (cmd: Command | undefined, name: string) =>
+      cmd?.commands.find((c) => c.name() === name);
+    const flags = path.reduce<Command | undefined>(find, program)?.options.map((o) => o.long);
+    expect(flags).toBeDefined();
+    expect(flags).not.toContain("--project-id");
   });
 
   it("rejects a blank id before any request", async () => {

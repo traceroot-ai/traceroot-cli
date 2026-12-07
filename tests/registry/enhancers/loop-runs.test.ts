@@ -170,11 +170,11 @@ describe("loops runs list command", () => {
     expect(h.fake.calls[0]?.url).toBe("https://api.test/api/v1/public/loops/loop_4c1b/runs");
   });
 
-  it("sends --status, --signal-id, --limit, --page and --project-id", async () => {
+  it("sends --status, --signal-id, --limit and --page", async () => {
     const h = harness(jsonResponse(list([])));
     await h.run(
       ...["loops", "runs", "list", "loop_4c1b", "--status", "failed", "--signal-id", "sig_1"],
-      ...["--limit", "10", "--page", "2", "--project-id", "p1"],
+      ...["--limit", "10", "--page", "2"],
     );
     const url = new URL(h.fake.calls[0]?.url ?? "");
     expect(url.pathname).toBe("/api/v1/public/loops/loop_4c1b/runs");
@@ -183,7 +183,6 @@ describe("loops runs list command", () => {
       signal_id: "sig_1",
       limit: "10",
       page: "2",
-      project_id: "p1",
     });
   });
 

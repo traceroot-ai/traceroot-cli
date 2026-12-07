@@ -137,6 +137,7 @@ describe("loops list command", () => {
 
   it.each([
     [["--limit", "0"], "--limit must be a positive integer"],
+    [["--limit", "201"], "--limit must be at most 200"],
     [["--page=-1"], "--page must be a non-negative integer"],
     [["extra"], "unexpected argument"],
   ])("rejects %j before any request", async (argv, message) => {

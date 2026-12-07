@@ -1,9 +1,10 @@
+import type { Command } from "commander";
 import type { LoopMemory } from "../../api/client.js";
 import { type Writers, logProgress, writeJson } from "../../output.js";
 import { createStyler } from "../../render/style.js";
 import { renderTable } from "../../render/table.js";
 import { formatTimestamp, plural } from "../../util/index.js";
-import { clean, compact, orDash, warnIfCapped } from "./eval-reads.js";
+import { addLimitFlag, clean, compact, orDash, warnIfCapped } from "./eval-reads.js";
 import type { Enhancer, RenderContext } from "./types.js";
 
 /** How much of a note fits its table cell. */
@@ -44,6 +45,13 @@ export function renderLoopMemory(res: LoopMemory, opts: RenderLoopMemoryOptions)
 
 export const loopMemory: Enhancer = {
   description: "List the memory notes the project's Loops share, newest first",
+  // The generated flags without `--project-id`: the project comes from the global --project.
+  flags(cmd: Command): void {
+    addLimitFlag(cmd, "list_loop_memory", "notes").option(
+      "--include-expired",
+      "include notes past their expiry",
+    );
+  },
   render(payload: unknown, ctx: RenderContext): void {
     const res = payload as LoopMemory;
     renderLoopMemory(res, { json: ctx.json, writers: ctx.writers });

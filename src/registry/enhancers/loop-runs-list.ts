@@ -77,7 +77,8 @@ export function renderLoopRunsList(
   );
 }
 
-// The flags are the generated ones, described better; the factory still reads and checks them.
+// The generated flags, described better and without `--project-id`: the project comes from
+// the global --project. The factory still reads and checks them.
 export const loopRunsList: Enhancer = {
   description: "List a Loop's runs, newest first",
   flags(cmd: Command): void {
@@ -92,11 +93,6 @@ export const loopRunsList: Enhancer = {
         "--signal-id <id>",
         "only runs that recorded this signal, by its id from 'signals list'",
         onceOption("--signal-id"),
-      )
-      .option(
-        "--project-id <id>",
-        "the project to read, in place of --project",
-        onceOption("--project-id"),
       );
   },
   render(payload: unknown, ctx: RenderContext): void {
@@ -142,6 +138,8 @@ export function renderLoopRun(run: LoopRun, opts: RenderLoopRunsListOptions): vo
 
 export const loopRunGet: Enhancer = {
   description: "Show one run of a Loop: status, summary, finding keys, traces read, model and cost",
+  // No flags of its own: without this the factory would derive `--project-id`.
+  flags(_cmd: Command): void {},
   render(payload: unknown, ctx: RenderContext): void {
     renderLoopRun(payload as LoopRun, { json: ctx.json, writers: ctx.writers });
   },

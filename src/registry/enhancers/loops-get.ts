@@ -1,3 +1,4 @@
+import type { Command } from "commander";
 import type { LoopDetail } from "../../api/client.js";
 import { type Writers, logInfo, writeJson } from "../../output.js";
 import { renderFields } from "../../render/fields.js";
@@ -65,6 +66,8 @@ export function renderLoopDetail(loop: LoopDetail, opts: RenderLoopDetailOptions
 
 export const loopsGet: Enhancer = {
   description: "Show one Loop: instructions, schedule, status, model settings and run roll-ups",
+  // No flags of its own: without this the factory would derive `--project-id`.
+  flags(_cmd: Command): void {},
   render(payload: unknown, ctx: RenderContext): void {
     renderLoopDetail(payload as LoopDetail, { json: ctx.json, writers: ctx.writers });
   },
