@@ -130,7 +130,7 @@ project-scoped and need none of this.
 | `signals get <id>` | Show one signal: its status (with when it was resolved and how often it reopened), detector, hit count, first and last seen, the state of its analysis, and up to 20 recent traces with their finding ids. Ends by naming `traces get` and `findings get` for the newest; a merged signal names the one it moved to. |
 | `loops list` | List the project's Loops with their status, schedule, last and next run. `--limit <n>`, `--page <n>`, `--search <q>` |
 | `loops get <id>` | Show one Loop: instructions, schedule, status, model settings and run roll-ups. Its `detector_id` is what `signals list --detector-id` takes to read the Loop's signals. Ends by naming the commands for its runs and signals. |
-| `loops runs list <loop-id>` | List a Loop's runs, newest first. Ends by naming `loops runs get` for the first. `--status <status>`, `--signal-id <id>`, `--limit <n>`, `--page <n>` |
+| `loops runs list <loop-id>` | List a Loop's runs, newest first. Ends by naming `loops runs get` for the newest one with a summary. `--status <status>`, `--signal-id <id>`, `--limit <n>`, `--page <n>` |
 | `loops runs get <loop-id> <run-id>` | Show one run: status, summary, finding keys, trace reads, model and cost, or its error. |
 | `loops memory` | List the memory notes the project's Loops share, newest first. `--include-expired`, `--limit <n>` |
 | `alerts list` | List the project's threshold alerts with their status, severity and rule. `--limit <n>`, `--page <n>`, `--search <q>` |

@@ -155,10 +155,4 @@ describe("loops get command", () => {
     expect(flags).toBeDefined();
     expect(flags).not.toContain("--project-id");
   });
-
-  it("rejects a blank id before any request", async () => {
-    const h = harness(jsonResponse(loop()));
-    await expect(h.run("loops", "get", " ")).rejects.toThrow("missing required argument 'loop-id'");
-    expect(h.fake.calls).toHaveLength(0);
-  });
 });

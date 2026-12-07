@@ -22,9 +22,13 @@ export function runTime(run: LoopRun, timeZone?: string): string {
   return when(run.started_at ?? run.create_time, timeZone);
 }
 
-/** A multi-line value under its own bold header, each line sanitised: agent-written text from traces. */
+/**
+ * A multi-line value under its own bold header, each line sanitised: agent-written text from
+ * traces. Tabs become spaces first, or `clean` would print each as `\t`.
+ */
 export function renderTextBlock(label: string, text: string | null, writers: Writers): void {
-  const body = text === null ? "—" : text.split("\n").map(clean).join("\n");
+  const lines = text === null ? ["—"] : text.replaceAll("\t", "  ").split(/\r?\n/);
+  const body = lines.map(clean).join("\n");
   writers.out.write(`\n${createStyler(writers.out).bold(`${label}:`)}\n${body}\n`);
 }
 
@@ -35,7 +39,7 @@ export interface RenderLoopRunsListOptions {
 }
 
 /** What the footer says the page was drawn from: "failed runs that recorded signal s1, page 2". */
-export function runsScope(args: Record<string, unknown>): string {
+function runsScope(args: Record<string, unknown>): string {
   const runs = args.status === undefined ? "all runs" : `${clean(args.status)} runs`;
   const signal =
     args.signal_id === undefined ? "" : ` that recorded signal ${clean(args.signal_id)}`;
@@ -68,11 +72,12 @@ export function renderLoopRunsList(
   const styler = createStyler(writers.out);
   writers.out.write(`${renderTable(headers, rows, { headerStyle: styler.bold })}\n`);
   logListFooter(res, {}, "run", writers, timeZone, scope);
-  const [first] = res.data;
-  if (first === undefined) return;
+  // A run that is still going, or was skipped, has no summary to read yet.
+  const run = res.data.find((r) => r.summary !== null);
+  if (run === undefined) return;
   suggest(
     "read one run, with its summary:",
-    [`traceroot loops runs get ${clean(first.loop_id)} ${clean(first.id)}`],
+    [`traceroot loops runs get ${clean(run.loop_id)} ${clean(run.id)}`],
     writers,
   );
 }

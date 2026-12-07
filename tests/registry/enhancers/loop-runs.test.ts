@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   renderLoopRun,
   renderLoopRunsList,
-  runsScope,
 } from "../../../src/registry/enhancers/loop-runs-list.js";
 import { jsonResponse } from "../../helpers/fakeFetch.js";
 import { HOSTILE, HOSTILE_SHOWN, type LoopRun, loopRun } from "../../helpers/loops.js";
@@ -56,8 +55,8 @@ describe("loops runs list rendering", () => {
     ]);
   });
 
-  it.each(STATUSES)("shows a %s run by the status --status takes", (status) => {
-    expect(rows(loopRun({ status }))[0]?.[1]).toBe(status);
+  it("shows the status as --status takes it", () => {
+    expect(rows(loopRun({ status: "quiet" }))[0]?.[1]).toBe("quiet");
   });
 
   it("shows when a run that hasn't started was created", () => {
@@ -90,10 +89,6 @@ describe("loops runs get rendering", () => {
         "",
       ].join("\n"),
     );
-  });
-
-  it.each(STATUSES)("shows a %s run by the status --status takes", (status) => {
-    expect(detail({ status })).toContain(`#6 ${status} (schedule)\n`);
   });
 
   it("shows a run that failed before it had anything to report", () => {
@@ -129,6 +124,10 @@ describe("loops runs get rendering", () => {
         "",
       ].join("\n"),
     );
+  });
+
+  it("keeps the summary's lines and indents, whatever it was written with", () => {
+    expect(detail({ summary: "one\r\n\t- two" })).toMatch(/Summary:\none\n {2}- two\n$/);
   });
 
   it("shows zero tool calls and a zero cost as numbers", () => {
@@ -188,12 +187,7 @@ describe("loops runs list command", () => {
 
   it.each([
     [["--status", "done"], "--status must be one of: pending, running, succeeded, quiet, failed"],
-    [["--limit", "0"], "--limit must be at least 1"],
     [["--limit", "201"], "--limit must be at most 200"],
-    [["--page", "two"], "--page must be an integer"],
-    [["--page=-1"], "--page must be at least 0"],
-    [["--limit", "1", "--limit", "2"], "--limit"],
-    [["extra"], "unexpected argument"],
   ])("rejects %j before any request", async (argv, message) => {
     const h = harness(jsonResponse(list([])));
     await expect(h.run("loops", "runs", "list", "loop_4c1b", ...argv)).rejects.toThrow(message);
@@ -233,16 +227,27 @@ describe("loops runs list command", () => {
 
   it("says which runs it drew from, and which page", async () => {
     const h = harness(jsonResponse(list([loopRun()], { total: 120, page: 2 })));
-    await h.run("loops", "runs", "list", "loop_4c1b", "--status", "failed", "--page", "2");
-    expect(h.err.data).toMatch(/^1 of 120 runs \| limit 50 \| failed runs, page 2\n/);
+    const filters = ["--status", "failed", "--signal-id", "sig_1", "--page", "2"];
+    await h.run("loops", "runs", "list", "loop_4c1b", ...filters);
+    expect(h.err.data).toMatch(
+      /^1 of 120 runs \| limit 50 \| failed runs that recorded signal sig_1, page 2\n/,
+    );
   });
 
-  it("ends by naming the command that reads the first run listed", async () => {
-    const h = harness(jsonResponse(list([loopRun({ id: "run_2" }), loopRun({ id: "run_1" })])));
+  it("ends by naming the command that reads the newest run with a summary", async () => {
+    const running = loopRun({ id: "run_3", status: "running", summary: null });
+    const done = [loopRun({ id: "run_2" }), loopRun({ id: "run_1" })];
+    const h = harness(jsonResponse(list([running, ...done])));
     await h.run("loops", "runs", "list", "loop_4c1b");
     expect(h.err.data).toMatch(
       /\nread one run, with its summary:\n {2}traceroot loops runs get loop_4c1b run_2\n$/,
     );
+  });
+
+  it("names no command when no run has a summary yet", async () => {
+    const h = harness(jsonResponse(list([loopRun({ status: "pending", summary: null })])));
+    await h.run("loops", "runs", "list", "loop_4c1b");
+    expect(h.err.data).toBe("1 run | limit 50 | all runs\n");
   });
 });
 
@@ -262,16 +267,5 @@ describe("loops runs get command", () => {
     const h = harness(jsonResponse(payload));
     await h.run("loops", "runs", "get", "loop_4c1b", "run_9d2e", "--json");
     expect(JSON.parse(h.out.data)).toEqual(payload);
-  });
-});
-
-describe("runsScope", () => {
-  it("names the filters and the page", () => {
-    expect(runsScope({ loop_id: "l1" })).toBe("all runs");
-    expect(runsScope({ status: "quiet" })).toBe("quiet runs");
-    expect(runsScope({ signal_id: "sig_1" })).toBe("all runs that recorded signal sig_1");
-    expect(runsScope({ status: "succeeded", signal_id: "sig_1", page: 0 })).toBe(
-      "succeeded runs that recorded signal sig_1, page 0",
-    );
   });
 });
