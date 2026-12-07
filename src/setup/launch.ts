@@ -190,27 +190,35 @@ export function buildInvocation(input: BuildInvocationInput): AgentInvocation {
     "Edit(**)",
     ...allowed.flatMap((p) => [`Bash(${p}:*)`, `Bash(${TRACEROOT_OFF} ${p}:*)`]),
   ];
+  // `--disallowedTools` is variadic: `--permission-mode` must close it, before the prompt.
+  const denyRules = [
+    "--disallowedTools",
+    "EnterPlanMode",
+    "Task",
+    "Agent",
+    // Real env files only; `.env.example` stays readable.
+    ...[
+      ".env",
+      ".env.local",
+      ".env.*.local",
+      ".env.dev",
+      ".env.development",
+      ".env.prod",
+      ".env.production",
+      ".env.staging",
+      ".env.test",
+      ".envrc",
+    ].map((file) => `Read(**/${file})`),
+    "--permission-mode",
+    "acceptEdits",
+  ];
 
   switch (agentId) {
     case "claude":
-      // ORDER MATTERS. `--disallowedTools` is variadic, so anything following it
-      // is swallowed as another tool name — including a positional prompt, which
-      // gets split on whitespace into hundreds of bogus deny rules and leaves the
-      // agent running with no task at all. Any variadic flag must therefore be
-      // followed by a single-value flag before the prompt, never by the prompt.
       return interactive
         ? {
             program: "claude",
-            args: [
-              ...extraDirs,
-              ...allowRules,
-              "--disallowedTools",
-              "EnterPlanMode",
-              "Task",
-              "Agent",
-              "--permission-mode",
-              "acceptEdits",
-            ],
+            args: [...extraDirs, ...allowRules, ...denyRules],
             promptVia: "argv",
             interactive: true,
             activityFormat: "none",
@@ -227,12 +235,7 @@ export function buildInvocation(input: BuildInvocationInput): AgentInvocation {
               "--output-format",
               "stream-json",
               "--verbose",
-              "--disallowedTools",
-              "EnterPlanMode",
-              "Task",
-              "Agent",
-              "--permission-mode",
-              "acceptEdits",
+              ...denyRules,
             ],
             promptVia: "stdin",
             interactive: false,
