@@ -3,7 +3,12 @@ import { writeJson } from "../../output.js";
 import { renderFields } from "../../render/fields.js";
 import { formatTimestamp } from "../../util/index.js";
 import { clean } from "./eval-reads.js";
-import { type RenderLoopRunsListOptions, renderTextBlock, runLabel } from "./loop-runs-list.js";
+import {
+  type RenderLoopRunsListOptions,
+  projectFlag,
+  renderTextBlock,
+  runLabel,
+} from "./loop-runs-list.js";
 import { type RenderLoopDetailOptions, detailFields } from "./loops-get.js";
 import { suggest } from "./signals-get.js";
 import type { Enhancer, RenderContext } from "./types.js";
@@ -72,10 +77,7 @@ export const loopDelete: Enhancer = {
 };
 
 /** `loops run`: the queued run, and the command that reads its outcome. */
-export function renderLoopRunQueued(
-  res: LoopRunQueued,
-  opts: RenderLoopRunsListOptions & { projectId?: string },
-): void {
+export function renderLoopRunQueued(res: LoopRunQueued, opts: RenderLoopRunsListOptions): void {
   const { json, writers, timeZone } = opts;
   if (json) {
     writeJson(res, writers);
@@ -91,10 +93,11 @@ export function renderLoopRunQueued(
     ],
     writers,
   );
-  const project = opts.projectId === undefined ? "" : ` --project ${clean(opts.projectId)}`;
   suggest(
     "it starts on the scheduler's next tick, within a few minutes; read the outcome with:",
-    [`traceroot loops runs get ${clean(run.loop_id)} ${clean(run.id)}${project}`],
+    [
+      `traceroot loops runs get ${clean(run.loop_id)} ${clean(run.id)}${projectFlag(opts.projectId)}`,
+    ],
     writers,
   );
 }

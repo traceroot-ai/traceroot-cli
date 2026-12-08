@@ -4,7 +4,7 @@ import { type Writers, logInfo, writeJson } from "../../output.js";
 import { renderFields } from "../../render/fields.js";
 import { formatTimestamp } from "../../util/index.js";
 import { clean, orDash } from "./eval-reads.js";
-import { renderTextBlock, runLabel, runTime } from "./loop-runs-list.js";
+import { projectFlag, renderTextBlock, runLabel, runTime } from "./loop-runs-list.js";
 import { loopStatusText, nextRunText, scheduleText } from "./loops-list.js";
 import { suggest } from "./signals-get.js";
 import type { Enhancer, RenderContext } from "./types.js";
@@ -13,6 +13,8 @@ export interface RenderLoopDetailOptions {
   json: boolean;
   writers: Writers;
   timeZone?: string;
+  /** The project a suggested command has to name: see RenderContext. */
+  projectId?: string;
 }
 
 function lastRunText(run: LoopDetail["last_run"], timeZone?: string): string {
@@ -53,10 +55,13 @@ export function renderLoopDetail(loop: LoopDetail, opts: RenderLoopDetailOptions
   renderFields(detailFields(loop, opts.timeZone), opts.writers);
   renderTextBlock("Instructions", loop.instructions, opts.writers);
 
+  const project = projectFlag(opts.projectId);
   const commands: string[] = [];
-  if (loop.last_run !== null) commands.push(`traceroot loops runs list ${clean(loop.id)}`);
+  if (loop.last_run !== null) {
+    commands.push(`traceroot loops runs list ${clean(loop.id)}${project}`);
+  }
   if (loop.signal_count > 0) {
-    commands.push(`traceroot signals list --detector-id ${clean(loop.detector_id)}`);
+    commands.push(`traceroot signals list --detector-id ${clean(loop.detector_id)}${project}`);
   }
   if (commands.length === 0) return;
   // The instructions are prose, so a blank line sets the commands apart from them.
@@ -69,6 +74,10 @@ export const loopsGet: Enhancer = {
   // No flags of its own: without this the factory would derive `--project-id`.
   flags(_cmd: Command): void {},
   render(payload: unknown, ctx: RenderContext): void {
-    renderLoopDetail(payload as LoopDetail, { json: ctx.json, writers: ctx.writers });
+    renderLoopDetail(payload as LoopDetail, {
+      json: ctx.json,
+      writers: ctx.writers,
+      projectId: ctx.projectId,
+    });
   },
 };
