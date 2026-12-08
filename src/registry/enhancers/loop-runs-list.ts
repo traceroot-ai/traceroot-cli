@@ -182,10 +182,12 @@ export const loopRun: Enhancer = {
   description:
     "Queue a run now, outside the schedule. Spends model budget; refused while the Loop is paused or a run is in progress",
   render(payload: unknown, ctx: RenderContext): void {
+    // The project the run was posted to, else the login's default.
+    const posted = ctx.args.project_id;
     renderLoopRunQueued(payload as LoopRunQueued, {
       json: ctx.json,
       writers: ctx.writers,
-      projectId: ctx.projectId,
+      projectId: typeof posted === "string" && posted !== "" ? posted : ctx.projectId,
     });
   },
 };

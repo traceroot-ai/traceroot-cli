@@ -324,6 +324,7 @@ describe("loops run command", () => {
     expect(h.fake.calls[0]?.url).toBe("https://api.test/api/v1/public/loops/loop_4c1b/runs");
     expect(JSON.parse(String(h.fake.calls[0]?.init.body))).toEqual({ project_id: "proj_1" });
     expect(h.out.data).toMatch(/^Run: +#6 pending \(schedule\)$/m);
+    expect(h.err.data).toContain("traceroot loops runs get loop_4c1b run_9d2e --project proj_1");
   });
 
   it("--json is the response alone", async () => {
