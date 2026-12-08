@@ -10,24 +10,39 @@ import {
   runLabel,
 } from "./loop-runs-list.js";
 import { type RenderLoopDetailOptions, detailFields } from "./loops-get.js";
+import { loopStatusText, nextRunText } from "./loops-list.js";
 import { suggest } from "./signals-get.js";
 import type { Enhancer, RenderContext } from "./types.js";
 
-/** `loops create|update|status`: what the write did, then the Loop as `loops get` shows it. */
-export function renderLoopWrite(
-  res: LoopCreated | LoopUpdated,
-  opts: RenderLoopDetailOptions,
-): void {
+/** `loops create`: the new Loop as `loops get` shows it, with the defaults it was given. */
+export function renderLoopCreate(res: LoopCreated, opts: RenderLoopDetailOptions): void {
   if (opts.json) {
     writeJson(res, opts.writers);
     return;
   }
-  const outcome: [string, string] =
-    "changed" in res
-      ? ["Changed", res.changed.length ? clean(res.changed.join(", ")) : "(nothing)"]
-      : ["Result", "created"];
-  renderFields([outcome, ...detailFields(res.loop, opts.timeZone)], opts.writers);
+  renderFields([["Result", "created"], ...detailFields(res.loop, opts.timeZone)], opts.writers);
   renderTextBlock("Instructions", res.loop.instructions, opts.writers);
+}
+
+/** `loops update|status`: only what the write did; `loops get` shows the whole Loop. */
+export function renderLoopUpdate(res: LoopUpdated, opts: RenderLoopDetailOptions): void {
+  if (opts.json) {
+    writeJson(res, opts.writers);
+    return;
+  }
+  const { changed, loop } = res;
+  const name = clean(loop.name);
+  const id: [string, string] = ["Loop ID", clean(loop.id)];
+  if (changed.length === 0) {
+    renderFields([["Unchanged", name], id, ["Status", loopStatusText(loop)]], opts.writers);
+  } else if (!changed.includes("status")) {
+    renderFields([["Updated", name], id, ["Changed", clean(changed.join(", "))]], opts.writers);
+  } else if (loop.status === "active") {
+    const nextRun = nextRunText(loop, opts.timeZone);
+    renderFields([["Resumed", name], id, ["Next run", nextRun]], opts.writers);
+  } else {
+    renderFields([["Paused", name], id], opts.writers);
+  }
 }
 
 /** `loops delete`: what went, and the reason recorded for it. */
@@ -46,25 +61,26 @@ export function renderLoopDelete(res: LoopDeleted, opts: RenderLoopDetailOptions
   );
 }
 
-function loopWrite(description: string): Enhancer {
+export const loopCreate: Enhancer = {
+  description: `Create a Loop. --schedule takes JSON, e.g. '{"kind":"daily","hour":9,"timezone":"UTC"}' or '{"kind":"interval","interval_hours":6}'`,
+  render(payload: unknown, ctx: RenderContext): void {
+    renderLoopCreate(payload as LoopCreated, { json: ctx.json, writers: ctx.writers });
+  },
+};
+
+function loopEdit(description: string): Enhancer {
   return {
     description,
     render(payload: unknown, ctx: RenderContext): void {
-      renderLoopWrite(payload as LoopCreated | LoopUpdated, {
-        json: ctx.json,
-        writers: ctx.writers,
-      });
+      renderLoopUpdate(payload as LoopUpdated, { json: ctx.json, writers: ctx.writers });
     },
   };
 }
 
-export const loopCreate = loopWrite(
-  `Create a Loop. --schedule takes JSON, e.g. '{"kind":"daily","hour":9,"timezone":"UTC"}' or '{"kind":"interval","interval_hours":6}'`,
-);
-export const loopUpdate = loopWrite(
+export const loopUpdate = loopEdit(
   "Edit a Loop. Fields left out are untouched; a sent --schedule replaces the whole schedule. Use `loops status` to pause or resume",
 );
-export const loopStatus = loopWrite(
+export const loopStatus = loopEdit(
   "Pause or resume a Loop without touching its settings: --status paused|active",
 );
 
@@ -94,7 +110,7 @@ export function renderLoopRunQueued(res: LoopRunQueued, opts: RenderLoopRunsList
     writers,
   );
   suggest(
-    "it starts on the scheduler's next tick, within a few minutes; read the outcome with:",
+    "it starts within a few minutes, unless the Loop is paused or the project is over its daily limit; read the outcome with:",
     [
       `traceroot loops runs get ${clean(run.loop_id)} ${clean(run.id)}${projectFlag(opts.projectId)}`,
     ],

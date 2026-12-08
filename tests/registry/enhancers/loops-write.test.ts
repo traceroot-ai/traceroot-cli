@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  renderLoopCreate,
   renderLoopDelete,
   renderLoopRunQueued,
-  renderLoopWrite,
+  renderLoopUpdate,
 } from "../../../src/registry/enhancers/loops-write.js";
 import { jsonResponse } from "../../helpers/fakeFetch.js";
 import { HOSTILE, HOSTILE_SHOWN, loop, loopRun } from "../../helpers/loops.js";
@@ -12,11 +13,22 @@ import { StringSink } from "../../helpers/stringSink.js";
 
 withoutForcedColor();
 
-/** What `loops create|update|status` print. */
-function written(res: Parameters<typeof renderLoopWrite>[0]): string {
+/** What `loops create` prints. */
+function created(over: Parameters<typeof loop>[0] = {}): string {
   const out = new StringSink();
   const writers = { out, err: new StringSink() };
-  renderLoopWrite(res, { json: false, writers, timeZone: "UTC" });
+  renderLoopCreate({ created: true, loop: loop(over) }, { json: false, writers, timeZone: "UTC" });
+  return out.data;
+}
+
+/** What `loops update|status` print. */
+function updated(changed: string[], over: Parameters<typeof loop>[0] = {}): string {
+  const out = new StringSink();
+  const writers = { out, err: new StringSink() };
+  renderLoopUpdate(
+    { updated: true, changed, loop: loop(over) },
+    { json: false, writers, timeZone: "UTC" },
+  );
   return out.data;
 }
 
@@ -27,28 +39,45 @@ function sent(h: ReturnType<typeof harness>): unknown {
 
 describe("loops create|update|status rendering", () => {
   it("says a create created the Loop, then shows it as loops get does", () => {
-    const text = written({ created: true, loop: loop() });
+    const text = created();
     expect(text).toMatch(/^Result: +created\nLoop: +Coding agents\nLoop ID: +loop_4c1b\n/);
     expect(text).toMatch(/\nInstructions:\nFind recurring problems\.\n$/);
   });
 
-  it("names the fields an edit changed", () => {
-    const text = written({ updated: true, changed: ["schedule", "lookback_hours"], loop: loop() });
-    expect(text).toMatch(/^Changed: +schedule, lookback_hours$/m);
+  it("names the fields an edit changed, without the rest of the Loop", () => {
+    expect(updated(["schedule", "lookback_hours"])).toBe(
+      "Updated:  Coding agents\nLoop ID:  loop_4c1b\nChanged:  schedule, lookback_hours\n",
+    );
+  });
+
+  it("says a Loop was paused", () => {
+    expect(updated(["status"], { status: "paused" })).toBe(
+      "Paused:   Coding agents\nLoop ID:  loop_4c1b\n",
+    );
+  });
+
+  it("says when a resumed Loop next runs", () => {
+    expect(updated(["status"])).toBe(
+      "Resumed:   Coding agents\nLoop ID:   loop_4c1b\nNext run:  2026-12-07 08:00:00 UTC\n",
+    );
   });
 
   it("says when a write changed nothing, as setting the status a Loop has does", () => {
-    const text = written({ updated: true, changed: [], loop: loop({ status: "paused" }) });
-    expect(text).toMatch(/^Changed: +\(nothing\)$/m);
-    expect(text).toMatch(/^Status: +paused$/m);
-    expect(text).toMatch(/^Next run: +—$/m);
+    expect(updated([], { status: "paused" })).toBe(
+      "Unchanged:  Coding agents\nLoop ID:    loop_4c1b\nStatus:     paused\n",
+    );
   });
 
-  it("escapes control characters in what changed and in the Loop", () => {
-    const text = written({ updated: true, changed: [HOSTILE], loop: loop({ name: HOSTILE }) });
+  it.each([
+    ["created", () => created({ name: HOSTILE, instructions: HOSTILE })],
+    ["updated", () => updated([HOSTILE], { name: HOSTILE })],
+    ["paused", () => updated(["status"], { name: HOSTILE, status: "paused" })],
+    ["resumed", () => updated(["status"], { name: HOSTILE })],
+    ["unchanged", () => updated([], { name: HOSTILE })],
+  ])("escapes control characters in a Loop that was %s", (_outcome, print) => {
+    const text = print();
     expect(text).not.toContain("\u001b");
-    expect(text).toMatch(/^Changed: +\\u001b/m);
-    expect(text).toMatch(/^Loop: +\\u001b/m);
+    expect(text).toContain(HOSTILE_SHOWN);
   });
 });
 
@@ -236,7 +265,7 @@ describe("loops run rendering", () => {
       ].join("\n"),
     );
     expect(err).toBe(
-      "it starts on the scheduler's next tick, within a few minutes; read the outcome with:\n" +
+      "it starts within a few minutes, unless the Loop is paused or the project is over its daily limit; read the outcome with:\n" +
         "  traceroot loops runs get loop_4c1b run_9d2e\n",
     );
   });
