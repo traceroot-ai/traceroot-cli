@@ -5,8 +5,8 @@ OpenAPI schema. `openapi.json` is the ONLY cross-repo artifact; nothing in the
 build graph imports the backend.
 
 - Backend source: `backend/rest/openapi/public.json`
-- Backend commit: `c71348b22` (branch `feat/loops-public-api`, traceroot#3615)
-- sha256(openapi.json): `62742b46fd27c2f497470a015264734fb0921f56cb1292460e3578ce4faee214`
+- Backend commit: `170aee2ac` (branch `feat/loops-public-api`, traceroot#3615)
+- sha256(openapi.json): `bc377cdbc662f89f1735f35c77945d0ea0b4da89c971a80e75fa13438c9a4c2d`
 - Vendored on: 2026-12-07
 
 A copy of backend `feat/loops-public-api`, which adds the five Loop write paths (create, update,

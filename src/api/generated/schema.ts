@@ -1149,6 +1149,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/trace-deletions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request deletion of a user's traces
+         * @description Request the deletion of one user's trace data in this project. Needs an `admin` API key.
+         *
+         *     The request covers only the user's traces stored when it is made, including any that are
+         *     rewritten later, with their spans, detector runs and findings, signal assignments, RCAs,
+         *     signal hits and labels. It also deletes the agent traces of the detectors and RCAs that
+         *     ran on those traces, and of the follow-up turns in those RCAs' chat sessions. The turns
+         *     themselves stay, with their text blanked.
+         *
+         *     Nothing is deleted until the traces have had nothing written to them for 6 hours and no
+         *     detector or RCA work on them is pending. Usage that was already counted stays counted by
+         *     the hour: a period that starts and ends on the hour, after the last write to these traces,
+         *     reads the same as before, and any other period can read lower afterwards. Two rare cases
+         *     can read higher: data sent for these traces after deletion starts, and a trace id that
+         *     another project in the workspace also stores.
+         *
+         *     The request leaves this data in place:
+         *
+         *     - Raw ingest batches. By default, batches under `events/ingest/` expire after 7 days and
+         *       failed ones under `events/failed/` after 30. Batches that older versions stored under
+         *       `events/otel/` are kept.
+         *     - Attachments.
+         *     - `spans_old`.
+         *     - Signal titles, criteria and anchor text taken from the user's hits.
+         *     - Dataset test cases copied from the user's traces.
+         *     - Chat sessions, Loop runs and memories, and their agent traces.
+         *     - The digest's agent trace.
+         *     - SDK label receipts.
+         *
+         *     If a request for the same user is already open, the response is that request. Traces
+         *     sent after a request is made are not covered by it. Once it is done, make a new request
+         *     for them.
+         *
+         *     Only a hash of the user id is kept, and it is cleared once the request is done.
+         *
+         *     The response is `202 Accepted`. Poll `GET /api/v1/public/trace-deletions/{id}` for progress.
+         */
+        post: operations["request_trace_deletion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/trace-deletions/{deletion_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the progress of a trace deletion
+         * @description Report a deletion request's status and how many traces it covers. Needs an `admin` API key.
+         */
+        get: operations["get_trace_deletion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/traces": {
         parameters: {
             query?: never;
@@ -1623,6 +1697,20 @@ export interface components {
             used: number;
         };
         /**
+         * AlertChannels
+         * @description The notification destinations for a single alert rule.
+         */
+        AlertChannels: {
+            /**
+             * Email
+             * Format: email
+             * @description One recipient address, or null to turn email off
+             */
+            email: string | null;
+            /** Slack */
+            slack: boolean;
+        };
+        /**
          * AlertDetail
          * @description One alert with its full rule: the summary plus filters and gap handling.
          */
@@ -1631,6 +1719,8 @@ export interface components {
             aggregation: string;
             /** Alerted At */
             alerted_at: string | null;
+            /** @description Rule destinations. The email address is null for project API keys and demo viewers. */
+            channels: components["schemas"]["AlertChannels"];
             /**
              * Create Time
              * Format: date-time
@@ -1886,6 +1976,11 @@ export interface components {
              * @enum {string}
              */
             aggregation: "sum" | "avg" | "count" | "max" | "min" | "p50" | "p75" | "p90" | "p95" | "p99" | "uniq";
+            /**
+             * Channels
+             * @description Delivery channels; omitted on create uses Slack only
+             */
+            channels?: components["schemas"]["AlertChannels"];
             /**
              * Filters
              * @description Row predicates the measure is evaluated over
@@ -4362,6 +4457,64 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** TraceDeletion */
+        TraceDeletion: {
+            /**
+             * Completed At
+             * @description When the deletion finished, in UTC; null until then.
+             */
+            completed_at?: string | null;
+            /**
+             * Id
+             * @description The request id. Use it to read the request's progress.
+             */
+            id: string;
+            /**
+             * Requested At
+             * Format: date-time
+             * @description When the request was made, in UTC.
+             */
+            requested_at: string;
+            /**
+             * Status
+             * @description `pending` until the deletion starts, `deleting` while it runs, `done` once it has finished.
+             * @enum {string}
+             */
+            status: "pending" | "deleting" | "done";
+            /**
+             * Traces
+             * @description How many of the user's traces the request covers; null until they are found.
+             */
+            traces?: number | null;
+        };
+        /** TraceDeletionAccepted */
+        TraceDeletionAccepted: {
+            /**
+             * Id
+             * @description The request id. Use it to read the request's progress.
+             */
+            id: string;
+            /**
+             * Requested At
+             * Format: date-time
+             * @description When the request was made, in UTC.
+             */
+            requested_at: string;
+            /**
+             * Status
+             * @description `pending` until the deletion starts, `deleting` while it runs, `done` once it has finished.
+             * @enum {string}
+             */
+            status: "pending" | "deleting" | "done";
+        };
+        /** TraceDeletionRequest */
+        TraceDeletionRequest: {
+            /**
+             * User Id
+             * @description The user id your traces carry, set with the SDK's user id. Sent in the body, never the URL.
+             */
+            user_id: string;
+        };
         /**
          * TraceFeedInPredicate
          * @description Membership predicate: the field's value is one of the listed strings.
@@ -4442,6 +4595,11 @@ export interface components {
              * @enum {string}
              */
             aggregation?: "sum" | "avg" | "count" | "max" | "min" | "p50" | "p75" | "p90" | "p95" | "p99" | "uniq";
+            /**
+             * Channels
+             * @description Replace the alert's delivery channels
+             */
+            channels?: components["schemas"]["AlertChannels"];
             /**
              * Filters
              * @description Row predicates the measure is evaluated over
@@ -4587,11 +4745,17 @@ export interface components {
          * @description Body for editing a Loop. Status has its own route.
          */
         UpdateLoopRequest: {
-            /** Dry Run */
+            /**
+             * Dry Run
+             * @description Run and record a summary, but write no findings
+             */
             dry_run?: boolean;
             /** Instructions */
             instructions?: string;
-            /** Lookback Hours */
+            /**
+             * Lookback Hours
+             * @description How far back each run reads traces, in hours (1-720)
+             */
             lookback_hours?: number;
             /** Model */
             model?: string | null;
@@ -8367,6 +8531,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description The Loop was deleted during the write */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -9195,6 +9368,133 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    request_trace_deletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TraceDeletionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceDeletionAccepted"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The API key is not admin-scoped */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_trace_deletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deletion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceDeletion"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The API key is not admin-scoped */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such deletion in this project */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
             /** @description Authentication service unavailable */
