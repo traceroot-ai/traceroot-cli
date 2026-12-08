@@ -128,7 +128,15 @@ export const PLACEMENTS: Record<string, Placement> = {
  */
 export const FLAG_NAMES: Record<string, string> = {
   no_data_mode: "on-no-data",
+  dry_run: "summary-only",
 };
+
+/**
+ * Fields whose derived flag is refused rather than kept as an alias, because it would
+ * mean something else: `--dry-run` previews a command, but a Loop's `dry_run` is a
+ * setting, and the command that sets it still creates or edits the Loop.
+ */
+export const REFUSED_FLAGS: ReadonlySet<string> = new Set(["dry_run"]);
 
 /**
  * Group commands in `--help` order, with the description each group shows.

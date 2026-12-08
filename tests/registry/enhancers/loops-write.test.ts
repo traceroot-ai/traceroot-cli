@@ -83,11 +83,21 @@ describe("loops create|update|status commands", () => {
 
   it("loops update sends only the fields given", async () => {
     const h = harness(jsonResponse({ updated: true, changed: ["dry_run"], loop: loop() }));
-    await h.run("loops", "update", "loop_4c1b", "--project-id", "proj_1", "--dry-run");
+    await h.run("loops", "update", "loop_4c1b", "--project-id", "proj_1", "--summary-only");
     expect(h.fake.calls[0]?.init.method).toBe("PATCH");
     expect(h.fake.calls[0]?.url).toBe("https://api.test/api/v1/public/loops/loop_4c1b");
     expect(sent(h)).toEqual({ project_id: "proj_1", dry_run: true });
     expect(h.out.data).toMatch(/^Changed: +dry_run$/m);
+  });
+
+  it.each([
+    ["create", []],
+    ["update", ["loop_4c1b"]],
+  ])("refuses --dry-run, so a preview can't %s a Loop", async (command, args) => {
+    const h = harness(jsonResponse({}));
+    const argv = ["loops", command, ...args, "--name", "n", "--dry-run"];
+    await expect(h.run(...argv)).rejects.toThrow("unknown option '--dry-run'");
+    expect(h.fake.calls).toHaveLength(0);
   });
 
   it("loops status sends the status to its own route", async () => {
