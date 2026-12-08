@@ -1,9 +1,11 @@
 import type { Command } from "commander";
 import { describe, expect, it } from "vitest";
 import {
+  loopRunsList,
   renderLoopRun,
   renderLoopRunsList,
 } from "../../../src/registry/enhancers/loop-runs-list.js";
+import type { RenderContext } from "../../../src/registry/enhancers/types.js";
 import { jsonResponse } from "../../helpers/fakeFetch.js";
 import { HOSTILE, HOSTILE_SHOWN, type LoopRun, loopRun } from "../../helpers/loops.js";
 import { withoutForcedColor } from "../../helpers/plainColor.js";
@@ -242,6 +244,14 @@ describe("loops runs list command", () => {
     expect(h.err.data).toMatch(
       /\nread one run, with its summary:\n {2}traceroot loops runs get loop_4c1b run_2\n$/,
     );
+  });
+
+  it("carries the project a browser login was scoped to into that command", () => {
+    const err = new StringSink();
+    const writers = { out: new StringSink(), err };
+    const ctx = { json: false, writers, args: {}, projectId: "proj_1" };
+    loopRunsList.render?.(list(), ctx as unknown as RenderContext);
+    expect(err.data).toContain("traceroot loops runs get loop_4c1b run_9d2e --project proj_1\n");
   });
 
   it("names no command when no run has a summary yet", async () => {

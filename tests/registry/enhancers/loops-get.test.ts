@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { describe, expect, it } from "vitest";
-import { renderLoopDetail } from "../../../src/registry/enhancers/loops-get.js";
+import { loopsGet, renderLoopDetail } from "../../../src/registry/enhancers/loops-get.js";
+import type { RenderContext } from "../../../src/registry/enhancers/types.js";
 import { jsonResponse } from "../../helpers/fakeFetch.js";
 import { HOSTILE, HOSTILE_SHOWN, type Loop, loop, loopRun } from "../../helpers/loops.js";
 import { withoutForcedColor } from "../../helpers/plainColor.js";
@@ -120,6 +121,16 @@ describe("loops get command", () => {
     await h.run("loops", "get", "loop_4c1b");
     expect(h.err.data).toBe(
       "\nsee what it found:\n  traceroot loops runs list loop_4c1b\n  traceroot signals list --detector-id det_hidden\n",
+    );
+  });
+
+  it("carries the project a browser login was scoped to into those commands", () => {
+    const err = new StringSink();
+    const ctx = { json: false, writers: { out: new StringSink(), err }, projectId: "proj_1" };
+    const payload = loop({ last_run: loopRun(), signal_count: 3 });
+    loopsGet.render?.(payload, ctx as unknown as RenderContext);
+    expect(err.data).toBe(
+      "\nsee what it found:\n  traceroot loops runs list loop_4c1b --project proj_1\n  traceroot signals list --detector-id det_hidden --project proj_1\n",
     );
   });
 

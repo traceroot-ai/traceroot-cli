@@ -109,6 +109,11 @@ export const PLACEMENTS: Record<string, Placement> = {
   },
   list_loops: { kind: "command", path: ["loops", "list"] },
   get_loop: { kind: "command", path: ["loops", "get"] },
+  create_loop: { kind: "command", path: ["loops", "create"] },
+  update_loop: { kind: "command", path: ["loops", "update"] },
+  set_loop_status: { kind: "command", path: ["loops", "status"] },
+  delete_loop: { kind: "command", path: ["loops", "delete"] },
+  run_loop: { kind: "command", path: ["loops", "run"] },
   list_loop_runs: { kind: "command", path: ["loops", "runs", "list"] },
   get_loop_run: { kind: "command", path: ["loops", "runs", "get"] },
   list_loop_memory: { kind: "command", path: ["loops", "memory"] },
@@ -123,7 +128,15 @@ export const PLACEMENTS: Record<string, Placement> = {
  */
 export const FLAG_NAMES: Record<string, string> = {
   no_data_mode: "on-no-data",
+  dry_run: "summary-only",
 };
+
+/**
+ * Fields whose derived flag is refused rather than kept as an alias, because it would
+ * mean something else: `--dry-run` previews a command, but a Loop's `dry_run` is a
+ * setting, and the command that sets it still creates or edits the Loop.
+ */
+export const REFUSED_FLAGS: ReadonlySet<string> = new Set(["dry_run"]);
 
 /**
  * Group commands in `--help` order, with the description each group shows.

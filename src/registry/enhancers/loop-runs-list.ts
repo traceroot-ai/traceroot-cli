@@ -36,6 +36,13 @@ export interface RenderLoopRunsListOptions {
   json: boolean;
   writers: Writers;
   timeZone?: string;
+  /** The project a suggested command has to name: see RenderContext. */
+  projectId?: string;
+}
+
+/** The project for a suggested command: a browser login names none by itself, an API key has its own. */
+export function projectFlag(projectId: string | undefined): string {
+  return projectId === undefined ? "" : ` --project ${clean(projectId)}`;
 }
 
 /** What the footer says the page was drawn from: "failed runs that recorded signal s1, page 2". */
@@ -77,7 +84,9 @@ export function renderLoopRunsList(
   if (run === undefined) return;
   suggest(
     "read one run, with its summary:",
-    [`traceroot loops runs get ${clean(run.loop_id)} ${clean(run.id)}`],
+    [
+      `traceroot loops runs get ${clean(run.loop_id)} ${clean(run.id)}${projectFlag(opts.projectId)}`,
+    ],
     writers,
   );
 }
@@ -103,7 +112,7 @@ export const loopRunsList: Enhancer = {
   render(payload: unknown, ctx: RenderContext): void {
     renderLoopRunsList(
       payload as LoopRunList,
-      { json: ctx.json, writers: ctx.writers },
+      { json: ctx.json, writers: ctx.writers, projectId: ctx.projectId },
       runsScope(ctx.args),
     );
   },
