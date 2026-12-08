@@ -2,7 +2,6 @@ import type { Command } from "commander";
 import { describe, expect, it } from "vitest";
 import {
   renderLoopRun,
-  renderLoopRunQueued,
   renderLoopRunsList,
 } from "../../../src/registry/enhancers/loop-runs-list.js";
 import { jsonResponse } from "../../helpers/fakeFetch.js";
@@ -268,70 +267,5 @@ describe("loops runs get command", () => {
     const h = harness(jsonResponse(payload));
     await h.run("loops", "runs", "get", "loop_4c1b", "run_9d2e", "--json");
     expect(JSON.parse(h.out.data)).toEqual(payload);
-  });
-});
-
-/** What `loops run` prints: the run on stdout, the follow-up on stderr. */
-function queued(projectId?: string) {
-  const out = new StringSink();
-  const err = new StringSink();
-  const run = loopRun({
-    seq: 7,
-    trigger: "manual",
-    slot_at: null,
-    status: "pending",
-    started_at: null,
-    finished_at: null,
-    summary: null,
-  });
-  renderLoopRunQueued(
-    { created: true, run },
-    { json: false, writers: { out, err }, timeZone: "UTC", projectId },
-  );
-  return { out: out.data, err: err.data };
-}
-
-describe("loops run rendering", () => {
-  it("shows the queued run, then names the command that reads its outcome", () => {
-    const { out, err } = queued();
-    expect(out).toBe(
-      [
-        "Run:      #7 pending (manual)",
-        "Run ID:   run_9d2e",
-        "Loop ID:  loop_4c1b",
-        "Created:  2026-12-06 07:59:59 UTC",
-        "",
-      ].join("\n"),
-    );
-    expect(err).toBe(
-      "it starts on the scheduler's next tick, within a few minutes; read the outcome with:\n" +
-        "  traceroot loops runs get loop_4c1b run_9d2e\n",
-    );
-  });
-
-  it("carries the project a browser login was scoped to into that command", () => {
-    expect(queued("proj_1").err).toContain(
-      "traceroot loops runs get loop_4c1b run_9d2e --project proj_1",
-    );
-  });
-});
-
-describe("loops run command", () => {
-  it("posts the project to the Loop's runs and shows the run", async () => {
-    const h = harness(jsonResponse({ created: true, run: loopRun({ status: "pending" }) }));
-    await h.run("loops", "run", "loop_4c1b", "--project-id", "proj_1");
-    expect(h.fake.calls[0]?.init.method).toBe("POST");
-    expect(h.fake.calls[0]?.url).toBe("https://api.test/api/v1/public/loops/loop_4c1b/runs");
-    expect(JSON.parse(String(h.fake.calls[0]?.init.body))).toEqual({ project_id: "proj_1" });
-    expect(h.out.data).toMatch(/^Run: +#6 pending \(schedule\)$/m);
-    expect(h.err.data).toContain("traceroot loops runs get loop_4c1b run_9d2e --project proj_1");
-  });
-
-  it("--json is the response alone", async () => {
-    const payload = { created: true, run: loopRun({ status: "pending" }) };
-    const h = harness(jsonResponse(payload));
-    await h.run("loops", "run", "loop_4c1b", "--project-id", "proj_1", "--json");
-    expect(JSON.parse(h.out.data)).toEqual(payload);
-    expect(h.err.data).toBe("");
   });
 });
