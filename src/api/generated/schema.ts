@@ -2115,7 +2115,7 @@ export interface components {
         CreateLoopRequest: {
             /**
              * Dry Run
-             * @description Run and record a summary, but write no findings
+             * @description Run and record a summary, but write no findings; its runs still cost
              */
             dry_run?: boolean | null;
             /**
@@ -2125,19 +2125,31 @@ export interface components {
             instructions: string;
             /**
              * Lookback Hours
-             * @description How far back each run reads traces, in hours (1-720)
+             * @description How far back each run reads traces, in hours (1-720, default 720)
              */
             lookback_hours?: number | null;
-            /** Model */
+            /**
+             * Model
+             * @description The model each run uses; unset follows the project's Agent model
+             */
             model?: string | null;
-            /** Name */
+            /**
+             * Name
+             * @description The Loop's name, unique in the project
+             */
             name: string;
             /** Project Id */
             project_id: string;
-            /** Provider */
+            /**
+             * Provider
+             * @description Your model provider's name; only used when source is byok
+             */
             provider?: string | null;
             schedule: components["schemas"]["LoopScheduleRequest"];
-            /** Source */
+            /**
+             * Source
+             * @description byok to run the model on your own provider's key
+             */
             source?: ("system" | "byok") | null;
         };
         /**
@@ -4747,27 +4759,42 @@ export interface components {
         UpdateLoopRequest: {
             /**
              * Dry Run
-             * @description Run and record a summary, but write no findings
+             * @description Run and record a summary, but write no findings; its runs still cost
              */
             dry_run?: boolean;
-            /** Instructions */
+            /**
+             * Instructions
+             * @description The whole prompt each run works from
+             */
             instructions?: string;
             /**
              * Lookback Hours
              * @description How far back each run reads traces, in hours (1-720)
              */
             lookback_hours?: number;
-            /** Model */
+            /**
+             * Model
+             * @description The model each run uses; null follows the project's Agent model
+             */
             model?: string | null;
-            /** Name */
+            /**
+             * Name
+             * @description The Loop's name, unique in the project
+             */
             name?: string;
             /** Project Id */
             project_id: string;
-            /** Provider */
+            /**
+             * Provider
+             * @description Your model provider's name; only used when source is byok
+             */
             provider?: string | null;
             /** Schedule */
             schedule?: components["schemas"]["LoopScheduleRequest"];
-            /** Source */
+            /**
+             * Source
+             * @description byok to run the model on your own provider's key
+             */
             source?: ("system" | "byok") | null;
         };
         /**
