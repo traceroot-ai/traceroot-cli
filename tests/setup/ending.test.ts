@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  integrationsNotice,
   skippedTraceNotice,
   type TracesNoticeInput,
   tracesNotice,
@@ -111,5 +112,34 @@ describe("the block for a wait the user ended", () => {
     for (const line of lines) {
       expect(line.length).toBeLessThan(80);
     }
+  });
+});
+
+describe("the optional integrations notice", () => {
+  it("keeps the browser base prefix and encodes the workspace as one segment", () => {
+    const lines = integrationsNotice(
+      "https://web.example.test:8443/prefix/",
+      "other/workspace",
+      new StringSink(false),
+    );
+    expect(lines.map(plain)).toEqual([
+      "Optional next step. Connect GitHub to link findings to your code and Slack to send alerts to a channel you choose.",
+      "https://web.example.test:8443/prefix/workspaces/other%2Fworkspace/settings/integrations",
+    ]);
+  });
+
+  it.each([
+    [undefined, "w_1"],
+    ["https://web.example.test", undefined],
+    ["https://web.example.test", ".."],
+    ["https://web.example.test", " "],
+    ["https://web.example.test", "\ud800"],
+    ["https:///web.example.test", "w_1"],
+    ["ftp://web.example.test", "w_1"],
+    ["https://user:pass@web.example.test", "w_1"],
+    ["https://web.example.test?", "w_1"],
+    ["https://web.example.test#fragment", "w_1"],
+  ])("omits the notice for invalid input %s, %s", (base, workspace) => {
+    expect(integrationsNotice(base, workspace)).toEqual([]);
   });
 });
