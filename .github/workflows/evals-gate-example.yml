@@ -26,8 +26,8 @@ permissions:
   contents: read
 
 # Every step runs as `bash --noprofile --norc -eo pipefail`. Without a shell set, a step runs as
-# `bash -e`, without pipefail, and the gate piped through `tee` below would exit with tee's 0, so
-# a failed gate would leave its step green.
+# `bash -e`, without pipefail, and a command whose exit code a pipe hides would leave its step green.
+# Keep the gate's own exit code the step's: never pipe it.
 defaults:
   run:
     shell: bash
@@ -149,11 +149,14 @@ jobs:
         env:
           BASELINE_RUN: ${{ steps.baseline.outputs.run }}
         run: |
+          # The --json document goes to a file the artifact keeps, not to the job log: it carries
+          # what a task or scorer raised, which can quote a case's input. The summary leaves that
+          # out, and the log has the same readers.
           mkdir -p .traceroot/eval
           node "$GITHUB_WORKSPACE/candidate/bin/traceroot.mjs" evals run "$EVAL_FILE" \
             --gate --baseline "$BASELINE_RUN" \
             --summary-file "$GITHUB_STEP_SUMMARY" \
-            --json | tee .traceroot/eval/gate.json
+            --json > .traceroot/eval/gate.json
 
       - name: Check that both run files exist
         if: always()

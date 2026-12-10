@@ -3,11 +3,15 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /**
- * The example gate workflow is a recipe other repositories copy, and it pipes the gate's `--json`
- * document through `tee`. On GitHub's Linux runners a `run:` step with no shell runs as `bash -e`,
- * without pipefail, so a failed gate piped through `tee` would leave its step green. With
- * `shell: bash` a step runs as `bash --noprofile --norc -eo pipefail`, and the gate's exit code
- * fails the step. These read the file as text: the repository has no YAML parser.
+ * The example gate workflow is a recipe other repositories copy. Two ways it could go wrong without
+ * anything failing:
+ * - its exit code hidden: on GitHub's Linux runners a `run:` step with no shell runs as `bash -e`,
+ *   without pipefail, so a failed gate piped into another command would leave its step green.
+ *   `shell: bash` runs as `bash --noprofile --norc -eo pipefail`;
+ * - case payloads in the job log: the `--json` document carries what a task or scorer raised, which
+ *   can quote a case's input, so it goes to a file the artifact keeps, never to stdout. The summary
+ *   leaves those messages out, and the log has the same readers.
+ * These read the file as text: the repository has no YAML parser.
  */
 
 const WORKFLOW = fileURLToPath(
@@ -34,9 +38,11 @@ describe("the example gate workflow", () => {
     );
   });
 
-  it("pipes the gate through tee, which only that shell makes safe", () => {
-    // The reason for the test above: if the pipe goes, the shell guard is still right, but this
-    // says why it matters.
-    expect(text).toMatch(/--json \| tee \.traceroot\/eval\/gate\.json/);
+  it("writes the gate's --json document to a file, never to the log", () => {
+    expect(text).toMatch(/--json > \.traceroot\/eval\/gate\.json\n/);
+    // Nothing pipes the gate, or tees, cats or echoes its document into the log.
+    expect(text).not.toMatch(/--json *\|/);
+    expect(text).not.toMatch(/\btee\b/);
+    expect(text).not.toMatch(/\b(?:cat|echo|printf)\b[^\n]*gate\.json/);
   });
 });
