@@ -23,9 +23,14 @@ recorded by the released SDK and reviewed. They are recorded once the first SDK 
 what the gate reads are published. Until then the workflow fails at the SDK install, and would
 fail the gate with exit 4 for a missing baseline after it.
 
-To record a pair, from the project's directory, with the pinned SDK installed:
+To record a pair, from the project's directory, with the pinned SDK installed. For Python, install
+it into the project's `.venv` and set `VIRTUAL_ENV` to it: inside this repository, `evals run` looks
+for a venv beside the evaluation file and at the repository root, then in `$VIRTUAL_ENV`, and the
+project's `.venv` is neither of the first two.
 
 ```sh
+python -m venv .venv && .venv/bin/python -m pip install traceroot==0.5.3   # Python only
+export VIRTUAL_ENV="$PWD/.venv"                                             # Python only
 traceroot evals run evals/routing_eval.py
 cp .traceroot/eval/runs/<run id>.json baselines/routing.json
 cp .traceroot/eval/runs/<run id>.cases.jsonl baselines/routing.cases.jsonl
