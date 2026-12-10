@@ -25,6 +25,13 @@ on:
 permissions:
   contents: read
 
+# Every step runs as `bash --noprofile --norc -eo pipefail`. Without a shell set, a step runs as
+# `bash -e`, without pipefail, and the gate piped through `tee` below would exit with tee's 0, so
+# a failed gate would leave its step green.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
