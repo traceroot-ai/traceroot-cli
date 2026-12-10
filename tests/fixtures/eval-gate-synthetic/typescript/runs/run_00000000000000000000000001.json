@@ -1,0 +1,133 @@
+{
+  "schema_version": "1",
+  "kind": "eval_run",
+  "local_run_id": "run_00000000000000000000000001",
+  "run_id": null,
+  "created_at": "2000-01-01T00:00:00.000Z",
+  "evaluation_name": "routing",
+  "status": "completed",
+  "candidate_version": null,
+  "run_mode": "full",
+  "is_final": true,
+  "sample": {
+    "count": null,
+    "seed": null
+  },
+  "dataset": {
+    "dataset_id": "ds_synthetic_tickets",
+    "revision": "rev_synthetic_0001",
+    "dataset_version_id": null,
+    "case_count": 3
+  },
+  "scorers": [
+    {
+      "name": "route_ok",
+      "version": "1"
+    },
+    {
+      "name": "tool_called",
+      "version": "1"
+    },
+    {
+      "name": "args_valid",
+      "version": "1"
+    },
+    {
+      "name": "quality",
+      "version": "2"
+    }
+  ],
+  "scorer_specs": [
+    {
+      "key": "route_ok",
+      "name": "route_ok",
+      "version": "1",
+      "scorer_type": "code",
+      "value_type": "boolean",
+      "direction": "higher_is_better",
+      "threshold": null,
+      "output_type": "score",
+      "description": null,
+      "metadata": null,
+      "language": "typescript",
+      "source": "(ctx) => ctx.output.route === ctx.expected.route"
+    },
+    {
+      "key": "tool_checks",
+      "name": "tool_checks",
+      "version": "1",
+      "scorer_type": "code",
+      "value_type": "boolean",
+      "direction": "higher_is_better",
+      "threshold": null,
+      "output_type": "score",
+      "description": null,
+      "metadata": null,
+      "language": "typescript",
+      "source": "(ctx) => {\n  const call = ctx.output.tool_call;\n  return { tool_called: call !== null, args_valid: call !== null && 'id' in call.args };\n}"
+    },
+    {
+      "key": "quality",
+      "name": "quality",
+      "version": "2",
+      "scorer_type": "code",
+      "value_type": "numeric",
+      "direction": "higher_is_better",
+      "threshold": 0.8,
+      "output_type": "score",
+      "description": null,
+      "metadata": null,
+      "language": "typescript",
+      "source": "(ctx) => grade(ctx.output.reply)"
+    }
+  ],
+  "emitted_metrics": {
+    "route_ok": ["route_ok"],
+    "tool_checks": ["args_valid", "tool_called"],
+    "quality": ["quality"]
+  },
+  "sdk_language": "typescript",
+  "sdk_version": "0.8.4",
+  "metadata": null,
+  "counts": {
+    "cases": 3,
+    "errored": 0,
+    "task_errors": 0,
+    "scorer_errors": 0,
+    "not_scored": 3
+  },
+  "scores": {
+    "route_ok": {
+      "name": "route_ok",
+      "mean": 1,
+      "count": 3
+    },
+    "tool_called": {
+      "name": "tool_called",
+      "mean": 1,
+      "count": 3
+    },
+    "args_valid": {
+      "name": "args_valid",
+      "mean": 1,
+      "count": 3
+    },
+    "quality": {
+      "name": "quality",
+      "mean": 0.9,
+      "count": 3
+    }
+  },
+  "upload": {
+    "status": "uploaded",
+    "dashboard_url": null,
+    "failed_result_count": 0,
+    "unconfirmed_result_count": 0,
+    "close_confirmed": true
+  },
+  "artifact": {
+    "run": ".traceroot/eval/runs/run_00000000000000000000000001.json",
+    "cases": ".traceroot/eval/runs/run_00000000000000000000000001.cases.jsonl",
+    "payloads": "complete"
+  }
+}
