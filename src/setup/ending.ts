@@ -2,6 +2,37 @@ import type { Sink } from "../output.js";
 import { cliCommand, setupCommand } from "./invocation.js";
 import { wizardAside, wizardEmphasis, wizardLink } from "./wizard.js";
 
+/**
+ * The first of the two blocks that close a run that received a trace.
+ *
+ * A wizard's last screen is the one a user acts on, so it is not spent on a
+ * single sentence printed *outside* the frame — "traceroot is connected, your
+ * application's checks were not run, and your first trace is available here: …"
+ * — a claim, a caveat and a URL crammed into one line that visibly does not
+ * belong to the box the CLI has just drawn.
+ *
+ * Instead: two settled blocks, and then the frame closes. This block is the
+ * local half — the trace this run received — and `productionNotice` is the
+ * half about everywhere else.
+ *
+ * Neither waits for a keypress. The trace is the confirmation an
+ * acknowledgement would ask for, and a closing "I have added the key to
+ * production" recorded the same claim whatever the user typed.
+ *
+ * Only a run that saw a trace prints it, so it says nothing about producing
+ * one. Telling the user to run their application, that traces "will appear",
+ * or where to look if they do not, would be about a state the run is past: the
+ * trace linked here is the evidence that the application sends traces. The
+ * runs that end without one close on blocks of their own — see
+ * {@link skippedTraceNotice} and the hand-over sentence in
+ * `commands/setup/run.ts` — and those say what is still to do.
+ *
+ * The trace URL is the backend's own permalink for the trace this run actually
+ * saw, never a constructed one: a self-hosted deployment's UI does not live
+ * where the API does, and guessing produces a link that 404s at the exact
+ * moment the user first clicks anything.
+ */
+
 export interface TracesNoticeInput {
   /** The backend's permalink for the first trace this run received. */
   traceUrl: string;
@@ -32,36 +63,10 @@ export function tracesNotice(input: TracesNoticeInput, sink: Sink = process.stde
   return [wizardEmphasis(label, sink), wizardLink(input.traceUrl, undefined, sink)];
 }
 
-export function integrationsNotice(
-  uiBaseUrl: string | undefined,
-  workspaceId: string | undefined,
-  sink: Sink = process.stderr,
-): string[] {
-  const normalizedWorkspaceId = workspaceId?.trim();
-  if (
-    !uiBaseUrl ||
-    !normalizedWorkspaceId ||
-    normalizedWorkspaceId === "." ||
-    normalizedWorkspaceId === ".." ||
-    !/^https?:\/\/[^/]/i.test(uiBaseUrl) ||
-    /[\s?#\\]/.test(uiBaseUrl)
-  ) {
-    return [];
-  }
-
-  let url: URL;
-  let segment: string;
-  try {
-    url = new URL(uiBaseUrl);
-    segment = encodeURIComponent(normalizedWorkspaceId);
-  } catch {
-    return [];
-  }
-  if (url.username || url.password) return [];
-  url.pathname = `${url.pathname.replace(/\/+$/, "")}/workspaces/${segment}/settings/integrations`;
+export function integrationsNotice(integrationsUrl: string, sink: Sink = process.stderr): string[] {
   return [
     "Optional next step. Connect GitHub to link findings to your code and Slack to send alerts to a channel you choose.",
-    wizardLink(url.href, undefined, sink),
+    wizardLink(integrationsUrl, undefined, sink),
   ];
 }
 

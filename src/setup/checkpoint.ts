@@ -110,6 +110,7 @@ export function readCheckpoint(root: string): SetupCheckpoint | null {
   for (const key of [
     "host",
     "uiBaseUrl",
+    "integrationsUrl",
     "workspaceId",
     "projectId",
     "projectName",

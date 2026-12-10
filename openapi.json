@@ -8481,6 +8481,10 @@
             "title": "Host",
             "type": "string"
           },
+          "integrations_url": {
+            "title": "Integrations Url",
+            "type": "string"
+          },
           "key_hint": {
             "anyOf": [
               {
@@ -8555,7 +8559,8 @@
           "key_hint",
           "key_scope",
           "host",
-          "ui_base_url"
+          "ui_base_url",
+          "integrations_url"
         ],
         "title": "WhoamiResponse",
         "type": "object"

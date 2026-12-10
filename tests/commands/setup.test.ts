@@ -51,6 +51,7 @@ import {
   makeDeps,
   makeWriters,
   traceRow,
+  whoami,
 } from "../setup/helpers.js";
 
 let dir: string;
@@ -394,6 +395,7 @@ describe("runSetup", () => {
     // One sentence written bare to stdout would put the single most important
     // line of the run visibly outside the box around it.
     expect(err.data).toContain("https://app.example.test/trace/t_1");
+    expect(err.data).not.toContain("/settings/integrations");
     expect(out.data).toBe("");
     expect(readCheckpoint(dir)?.completedStages).toContain("complete");
   });
@@ -411,6 +413,11 @@ describe("runSetup", () => {
       canPrompt: false,
       setupDeps: makeDeps({
         auth: authWithKey(),
+        client: fakeApiClient({
+          whoamiResult: whoami({
+            integrations_url: "https://app.example.test/workspaces/w_1/settings/integrations",
+          }),
+        }),
         traces: [traceRow()],
         runProcess: fakeRunProcess({ gitStatus: ["", " M main.py"] }).run,
       }),

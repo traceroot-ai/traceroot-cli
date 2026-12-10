@@ -116,43 +116,11 @@ describe("the block for a wait the user ended", () => {
 });
 
 describe("the optional integrations notice", () => {
-  it("keeps the browser base prefix and encodes the workspace as one segment", () => {
-    const lines = integrationsNotice(
-      "https://web.example.test:8443/prefix/",
-      "other/workspace",
-      new StringSink(false),
-    );
-    expect(lines.map(plain)).toEqual([
+  it("returns the sentence and the backend's URL", () => {
+    const url = "https://web.example.test/workspaces/w_1/settings/integrations";
+    expect(integrationsNotice(url, new StringSink(false)).map(plain)).toEqual([
       "Optional next step. Connect GitHub to link findings to your code and Slack to send alerts to a channel you choose.",
-      "https://web.example.test:8443/prefix/workspaces/other%2Fworkspace/settings/integrations",
+      url,
     ]);
-  });
-
-  it("uses the trimmed workspace ID in the link", () => {
-    const lines = integrationsNotice(
-      "https://web.example.test",
-      " \tw_1 \n",
-      new StringSink(false),
-    );
-    expect(lines.map(plain)).toContain(
-      "https://web.example.test/workspaces/w_1/settings/integrations",
-    );
-  });
-
-  it.each([
-    [undefined, "w_1"],
-    ["https://web.example.test", undefined],
-    ["https://web.example.test", ".."],
-    ["https://web.example.test", " . "],
-    ["https://web.example.test", " .. "],
-    ["https://web.example.test", " "],
-    ["https://web.example.test", "\ud800"],
-    ["https:///web.example.test", "w_1"],
-    ["ftp://web.example.test", "w_1"],
-    ["https://user:pass@web.example.test", "w_1"],
-    ["https://web.example.test?", "w_1"],
-    ["https://web.example.test#fragment", "w_1"],
-  ])("omits the notice for invalid input %s, %s", (base, workspace) => {
-    expect(integrationsNotice(base, workspace)).toEqual([]);
   });
 });

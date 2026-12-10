@@ -5073,6 +5073,8 @@ export interface components {
         WhoamiResponse: {
             /** Host */
             host: string;
+            /** Integrations Url */
+            integrations_url: string;
             /** Key Hint */
             key_hint: string | null;
             /** Key Name */
