@@ -13,6 +13,7 @@ import { cliCommand, shellWord } from "../setup/invocation.js";
 import type { StackLanguage } from "../setup/types.js";
 import { plural } from "../util/index.js";
 import type { InterruptSignal } from "./events.js";
+import type { FailingCheck, Gate } from "./gate.js";
 import type { EvalRunner } from "./lookup.js";
 import type { CaseLine, EvaluationCompletedEvent } from "./protocol.js";
 import type { UploadTarget } from "./spawn.js";
@@ -124,8 +125,13 @@ export interface Report {
    * evaluations finished, unless one of those regressed: `regressed` outranks the failure.
    * `not_uploaded`: an uploaded run's evaluation finished without a TraceRoot run id, and no case
    * regressed.
+   *
+   * Under `--gate`, the gate's decision stands for the verdict's outcome: `ok` only when it passed,
+   * `regressed` when it failed, and `refused`, which only `--gate` gives, when it couldn't judge
+   * the run. `not_uploaded` then also covers an uploaded run with results whose delivery the SDK
+   * couldn't confirm, or whose close TraceRoot didn't confirm.
    */
-  outcome: Verdict["outcome"] | "interrupted" | "failed" | "not_uploaded";
+  outcome: Verdict["outcome"] | "interrupted" | "failed" | "not_uploaded" | "refused";
   file: string;
   runner: EvalRunner;
   runs: SavedEvaluation[];
@@ -137,6 +143,11 @@ export interface Report {
   signal: InterruptSignal | null;
   /** What stopped a runner that failed after some evaluations finished, otherwise null. */
   failure: Failure | null;
+  /**
+   * What `--gate` decided. Absent without `--gate`, and null under it when nothing was judged, as
+   * for an interrupted run.
+   */
+  gate?: Gate | null;
 }
 
 /** The evaluations that finished without a TraceRoot run id. */
@@ -275,6 +286,7 @@ export function toDocument(report: Report): Record<string, unknown> {
             payloads: verdict.payloads,
           },
     failure: report.failure,
+    ...(report.gate === undefined ? {} : { gate: report.gate }),
     ...(report.outcome === "interrupted" ? { signal: report.signal } : {}),
   };
 }
@@ -296,7 +308,9 @@ export function renderSummary(report: Report, writers: Writers, context: Summary
   const styler = createStyler(writers.out);
   const blocks = [
     ...report.runs.map((saved) => evaluationLines(saved, report, context, styler.bold)),
-    verdictLines(report, context, styler.bold),
+    report.gate === undefined || report.outcome === "interrupted"
+      ? verdictLines(report, context, styler.bold)
+      : gateLines(report.gate, context, styler.bold),
     uploadLines(report, context.env),
   ].filter((block) => block.length > 0);
   if (blocks.length === 0) {
@@ -433,10 +447,14 @@ function errorLines(
   ];
 }
 
-/** The cases the verdict lists as newly errored when it compared this evaluation's run. */
+/**
+ * The cases the verdict lists as newly errored when it compared this evaluation's run. The gate's
+ * summary lists no errored cases, so under `--gate` the run's own list keeps them all.
+ */
 function shownAsNewlyErrored(saved: SavedEvaluation, report: Report): ReadonlySet<string> {
   const { baseline, verdict } = report;
   if (
+    report.gate !== undefined ||
     baseline === null ||
     verdict === null ||
     baseline.run.file.evaluation_name !== saved.event.name
@@ -520,6 +538,92 @@ function verdictLines(
     );
   }
   return lines;
+}
+
+/**
+ * What `--gate` decided against the baseline, named by the id its file records and its path: that
+ * it passed, or why it failed or was refused, each reason on its own line, with the required checks
+ * that don't pass case by case, up to {@link LISTED_ERRORS} of them. Then its notes, and the SDKs
+ * that recorded the two runs.
+ */
+function gateLines(
+  gate: Gate | null,
+  context: SummaryContext,
+  bold: (text: string) => string,
+): string[] {
+  if (gate === null) {
+    return [];
+  }
+  const { baseline, candidate } = gate;
+  const id = baseline.local_run_id === null ? "" : `${clean(baseline.local_run_id)} `;
+  const against = `baseline ${id}(${clean(displayPath(baseline.path, context.cwd))})`;
+  const lines: string[] = [];
+  if (gate.decision === "pass") {
+    lines.push(`Gate passed against ${against}: every required check passes.`);
+  } else if (gate.decision === "fail") {
+    lines.push(`Gate failed against ${against}: a required check fails, errors or is missing.`);
+  } else {
+    lines.push(`Gate refused against ${against}, so there is no quality verdict:`);
+  }
+  lines.push(...gate.reasons.map((reason) => `  - ${clean(reason.message)}`));
+  if (gate.failing.length > 0) {
+    const listed = gate.failing.slice(0, LISTED_ERRORS);
+    const more = gate.failing.length - listed.length;
+    lines.push(
+      "",
+      bold("Failing checks"),
+      ...indent(
+        renderTable(
+          ["CASE", "SCORER", "METRIC", "RESULT"],
+          listed.map((check) => [
+            clean(check.case_id),
+            clean(check.scorer),
+            clean(check.metric),
+            failingCheckResult(check),
+          ]),
+          { headerStyle: bold },
+        ),
+      ),
+      ...(more === 0 ? [] : [`  and ${more} more; --json lists every one.`]),
+    );
+  }
+  if (gate.notes.length > 0) {
+    lines.push("", "Notes:", ...gate.notes.map((note) => `  - ${clean(note.message)}`));
+  }
+  const recorded = `Recorded with ${sdkText(baseline.sdk)} (baseline)`;
+  lines.push(
+    "",
+    candidate === null ? `${recorded}.` : `${recorded} and ${sdkText(candidate.sdk)} (new run).`,
+  );
+  return lines;
+}
+
+/** What became of a required check on a case of the new run. */
+function failingCheckResult(check: FailingCheck): string {
+  const value = compact(check.value, VALUE_WIDTH);
+  switch (check.reason) {
+    case "failed":
+      return `fails: ${value}`;
+    case "unjudged":
+      return `no pass or fail: ${value}`;
+    case "non_finite":
+      return `not a finite number: ${value}`;
+    case "scorer_error":
+      return `scorer raised: ${compact(check.error, ERROR_WIDTH)}`;
+    case "task_error":
+      return `task raised: ${compact(check.error, ERROR_WIDTH)}`;
+    case "missing":
+      return "no score";
+  }
+}
+
+/** The SDK a run file says recorded it, such as `traceroot 0.5.3`. */
+function sdkText({ language, version }: Gate["baseline"]["sdk"]): string {
+  const name =
+    language === "python" || language === "typescript"
+      ? SDK_NAMES[language]
+      : clean(language ?? "an unnamed SDK");
+  return `${name} ${version === null ? "of an unrecorded version" : clean(version)}`;
 }
 
 /**

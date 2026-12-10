@@ -7,6 +7,7 @@ import type {
   EvaluationCompletedEvent,
   RecordedFields,
 } from "../../src/eval/protocol.js";
+import type { Gate } from "../../src/eval/gate.js";
 import {
   type Report,
   type SavedEvaluation,
@@ -461,5 +462,53 @@ describe("renderSummary for an uploaded run", () => {
       runs: { upload_results: unknown }[];
     };
     expect(local.runs[0]?.upload_results).toBeNull();
+  });
+});
+
+describe("the gate's part of the report", () => {
+  const baselineRun = {
+    local_run_id: "run_base",
+    path: `${CWD}/baselines/routing.json`,
+    sdk: { language: "python", version: "0.5.3" },
+  };
+
+  function gated(gate: Gate | null): Report {
+    return { ...report([evaluation("agent", "run_a", [item("a")])]), gate };
+  }
+
+  it("adds the gate to the --json document only under --gate, as null when nothing was judged", () => {
+    expect(toDocument(report([evaluation("agent", "run_a", [item("a")])]))).not.toHaveProperty(
+      "gate",
+    );
+    expect(toDocument(gated(null))).toMatchObject({ gate: null });
+  });
+
+  it("lists the first ten failing checks and counts the rest, leaving them to --json", () => {
+    const failing = Array.from({ length: 12 }, (_, n) => ({
+      case_id: `case-${String(n).padStart(2, "0")}`,
+      scorer: "quality",
+      metric: "quality",
+      reason: "failed" as const,
+      value: 0.1,
+      error: null,
+    }));
+
+    const text = summary(
+      gated({
+        decision: "fail",
+        reasons: [{ effect: "failed", code: "failing_checks", message: "12 required checks fail" }],
+        failing,
+        notes: [],
+        baseline: baselineRun,
+        candidate: { ...baselineRun, local_run_id: "run_a" },
+      }),
+    );
+
+    expect(text).toContain(
+      "Gate failed against baseline run_base (baselines/routing.json): a required check fails, errors or is missing.\n  - 12 required checks fail\n",
+    );
+    expect(text).toContain("  case-09  quality  quality  fails: 0.1\n");
+    expect(text).not.toContain("case-10");
+    expect(text).toContain("  and 2 more; --json lists every one.\n");
   });
 });

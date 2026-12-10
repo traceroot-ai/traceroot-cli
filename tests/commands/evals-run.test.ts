@@ -20,8 +20,13 @@ import { meanDuration, scoreMeans } from "../../src/eval/report.js";
 import { getVersion } from "../../src/version.js";
 import {
   type Json,
+  PASSWORD,
   type SyntheticRun,
+  addMetric,
   eventsOf,
+  recount,
+  saveRunFiles,
+  scoreOf,
   syntheticRun,
   writeScenario,
 } from "../helpers/gateRuns.js";
@@ -1864,6 +1869,125 @@ describe("evals run --upload", () => {
     }
   });
 
+  it("judges a kept run under --gate, and exits 17 for the upload when it passes", async () => {
+    pythonProject("0.5.3");
+    saveRunFiles(syntheticRun("python"), join(project, "baselines"), "routing");
+    const { run, events } = retainedRun("python");
+    syntheticFile("x_eval.py", run, { events });
+    const baseline = join("baselines", "routing.json");
+
+    const human = await evalsRunWith(
+      uploadEnv(),
+      "x_eval.py",
+      "--upload",
+      "--gate",
+      "--baseline",
+      baseline,
+    );
+    const machine = await evalsRunWith(
+      uploadEnv(),
+      "x_eval.py",
+      "--upload",
+      "--gate",
+      "--baseline",
+      baseline,
+      "--json",
+    );
+
+    expect(human.status).toBe(17);
+    expect(human.stdout).toContain("Gate passed against baseline");
+    for (const wrong of RETAINED_MISREPORTS) {
+      expect(`${human.stdout}${human.stderr}`).not.toContain(wrong);
+    }
+    expect(machine.status).toBe(17);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "failed",
+      gate: { decision: "pass" },
+      failure: { kind: "harness_error", local_run_id: "run_second" },
+      runs: [{ local_run_id: "run_second", uploaded_run_id: null }],
+    });
+  });
+
+  it("exits 18 for a kept run that fails the gate, which outranks the upload's 17", async () => {
+    pythonProject("0.5.3");
+    saveRunFiles(syntheticRun("python"), join(project, "baselines"), "routing");
+    const { run, events } = retainedRun("python");
+    Object.assign(scoreOf(run, PASSWORD, "quality"), { value: 0.5, passed: false });
+    syntheticFile("x_eval.py", run, { events });
+
+    const result = await evalsRunWith(
+      uploadEnv(),
+      "x_eval.py",
+      "--upload",
+      "--gate",
+      "--baseline",
+      join("baselines", "routing.json"),
+      "--json",
+    );
+
+    expect(result.status).toBe(18);
+    expect(json(result.stdout)).toMatchObject({ outcome: "regressed", gate: { decision: "fail" } });
+  });
+
+  it.each([
+    { what: "results whose delivery the SDK couldn't confirm", upload: { failed_result_count: 1 } },
+    { what: "a close TraceRoot didn't confirm", upload: { close_confirmed: false } },
+  ])(
+    "exits 17 under --gate for an uploaded run with $what, which exits 0 without it",
+    async ({ upload }) => {
+      pythonProject("0.5.3");
+      saveRunFiles(syntheticRun("python"), join(project, "baselines"), "routing");
+      const run = syntheticRun("python");
+      run.file.run_id = "evr_stub_1";
+      run.file.upload = { ...run.file.upload, ...upload };
+      // The event carries the TraceRoot run id, so without --gate the run reads as uploaded.
+      const events = eventsOf(run).map((event) =>
+        event.type === "evaluation_completed" ? { ...event, run_id: "evr_stub_1" } : event,
+      );
+      syntheticFile("x_eval.py", run, { events });
+      const baseline = join("baselines", "routing.json");
+
+      const gated = await evalsRunWith(
+        uploadEnv(),
+        "x_eval.py",
+        "--upload",
+        "--gate",
+        "--baseline",
+        baseline,
+        "--json",
+      );
+      const plain = await evalsRunWith(
+        uploadEnv(),
+        "x_eval.py",
+        "--upload",
+        "--baseline",
+        baseline,
+      );
+
+      expect(gated.status).toBe(17);
+      expect(json(gated.stdout)).toMatchObject({ outcome: "not_uploaded" });
+      expect(plain.status).toBe(0);
+    },
+  );
+
+  it("makes no request to TraceRoot under --gate without --upload", async () => {
+    pythonProject("0.5.3");
+    saveRunFiles(syntheticRun("python"), join(project, "baselines"), "routing");
+    syntheticFile("x_eval.py", syntheticRun("python"));
+
+    const run = await evalsRunWith(
+      uploadEnv(),
+      "x_eval.py",
+      "--gate",
+      "--baseline",
+      join("baselines", "routing.json"),
+    );
+
+    expect(run.status).toBe(0);
+    expect(stub.requests).toEqual([]);
+    expect(seen("runner-env.json")).toMatchObject({ api_key: null, enabled: "false" });
+  });
+
   it("names an earlier evaluation as finished before a kept one, and the kept one apart", async () => {
     pythonProject("0.5.3");
     const { run, events } = retainedRun("python");
@@ -2000,6 +2124,401 @@ describe("evals run --upload", () => {
     expect(run.stdout).toContain(
       'Not uploaded: "uppercase" finished without a TraceRoot run id. An evaluation defined with `local: true` or `transport` runs without uploading.\n',
     );
+  });
+});
+
+describe("evals run --gate", () => {
+  /** Where the reviewed baseline pair is committed in a project that gates on it. */
+  const BASELINE = join("baselines", "routing.json");
+
+  /** Saves `run` as the project's reviewed baseline pair, under a name that isn't its run id. */
+  function baselinePair(run: SyntheticRun): void {
+    saveRunFiles(run, join(project, "baselines"), "routing");
+  }
+
+  /** A project whose Python stub reports a traceroot that records what the gate reads. */
+  function gatePython(): void {
+    pythonProject("0.5.3");
+  }
+
+  it("refuses a candidate that adds a failing metric under an unchanged scorer version, exit 2", () => {
+    gatePython();
+    baselinePair(syntheticRun("python"));
+    const candidate = syntheticRun("python");
+    addMetric(candidate, "tool_checks", "tone_ok", [{ value: false, passed: false }]);
+    recount(candidate);
+    syntheticFile("x_eval.py", candidate);
+
+    const human = evalsRun("x_eval.py", "--gate", "--baseline", BASELINE);
+    const machine = evalsRun("x_eval.py", "--gate", "--baseline", BASELINE, "--json");
+
+    expect(human.status).toBe(2);
+    expect(human.stdout).toContain("Gate refused against baseline");
+    expect(human.stdout).not.toContain("No regression");
+    expect(machine.status).toBe(2);
+    const document = json(machine.stdout);
+    expect(document.outcome).toBe("refused");
+    expect(document.gate).toMatchObject({
+      decision: "refused",
+      reasons: [expect.objectContaining({ effect: "refused", code: "added_metric" })],
+    });
+  });
+
+  it.each([
+    { sdk: "python" as const, file: "x_eval.py", setUp: gatePython },
+    {
+      sdk: "typescript" as const,
+      file: "x_eval.ts",
+      setUp: () => nodeProject({ version: "0.8.4" }),
+    },
+  ])("passes a $sdk run whose every check passes, exit 0", ({ sdk, file, setUp }) => {
+    setUp();
+    baselinePair(syntheticRun(sdk));
+    syntheticFile(file, syntheticRun(sdk));
+
+    const human = evalsRun(file, "--gate", "--baseline", BASELINE);
+    const machine = evalsRun(file, "--gate", "--baseline", BASELINE, "--json");
+
+    const version = sdk === "python" ? "0.5.3" : "0.8.4";
+    const name = sdk === "python" ? "traceroot" : "@traceroot-ai/traceroot";
+    expect(human.status).toBe(0);
+    expect(human.stdout).toContain(
+      [
+        `Gate passed against baseline ${RECORDED_RUN_ID} (baselines/routing.json): every required check passes.`,
+        "",
+        `Recorded with ${name} ${version} (baseline) and ${name} ${version} (new run).`,
+        "",
+      ].join("\n"),
+    );
+    expect(human.stdout).not.toContain("No baseline given");
+    expect(machine.status).toBe(0);
+    const document = json(machine.stdout);
+    expect(document).toMatchObject({
+      outcome: "ok",
+      baseline: {
+        local_run_id: "routing",
+        path: join(project, BASELINE),
+        evaluation_name: "routing",
+      },
+      gate: {
+        decision: "pass",
+        reasons: [],
+        failing: [],
+        notes: [],
+        baseline: {
+          local_run_id: RECORDED_RUN_ID,
+          path: join(project, BASELINE),
+          sdk: { language: sdk, version },
+        },
+        candidate: {
+          local_run_id: "run_second",
+          path: join(project, ".traceroot", "eval", "runs", "run_second.json"),
+          sdk: { language: sdk, version },
+        },
+      },
+    });
+  });
+
+  it("names each failing check case by case, and lists what else failed", () => {
+    gatePython();
+    baselinePair(syntheticRun("python"));
+    const candidate = syntheticRun("python");
+    Object.assign(scoreOf(candidate, PASSWORD, "quality"), { value: 0.5, passed: false });
+    Object.assign(scoreOf(candidate, PASSWORD, "route_ok"), { value: false, passed: false });
+    syntheticFile("x_eval.py", candidate);
+
+    const run = evalsRun("x_eval.py", "--gate", "--baseline", BASELINE);
+
+    expect(run.status).toBe(18);
+    expect(run.stdout).toContain(
+      [
+        `Gate failed against baseline ${RECORDED_RUN_ID} (baselines/routing.json): a required check fails, errors or is missing.`,
+        "  - 2 required checks fail, error or are missing on cases of the new run",
+        "",
+        "Failing checks",
+        "  CASE         SCORER    METRIC    RESULT",
+        "  tc_password  quality   quality   fails: 0.5",
+        "  tc_password  route_ok  route_ok  fails: false",
+      ].join("\n"),
+    );
+  });
+
+  it("notes runs recorded by different SDK versions, and still passes", () => {
+    gatePython();
+    baselinePair(syntheticRun("python"));
+    const candidate = syntheticRun("python");
+    candidate.file.sdk_version = "0.5.4";
+    syntheticFile("x_eval.py", candidate);
+
+    const run = evalsRun("x_eval.py", "--gate", "--baseline", BASELINE);
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain(
+      [
+        "Notes:",
+        "  - the baseline run was recorded with traceroot 0.5.3 and the new run with traceroot 0.5.4; the policies are compared either way",
+        "",
+        "Recorded with traceroot 0.5.3 (baseline) and traceroot 0.5.4 (new run).",
+      ].join("\n"),
+    );
+  });
+
+  it("refuses a relaxed threshold under the same version with outcome refused, never ok", () => {
+    gatePython();
+    baselinePair(syntheticRun("python"));
+    const candidate = syntheticRun("python");
+    candidate.file.scorer_specs[2].threshold = 0.5;
+    syntheticFile("x_eval.py", candidate);
+
+    const run = evalsRun("x_eval.py", "--gate", "--baseline", BASELINE, "--json");
+
+    expect(run.status).toBe(2);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "refused",
+      gate: {
+        decision: "refused",
+        reasons: [
+          {
+            effect: "refused",
+            code: "policy_changed",
+            message:
+              '"quality" changed its threshold from 0.8 to 0.5: a changed grader needs a new baseline',
+          },
+        ],
+      },
+    });
+    // The plain comparison has nothing against it, so without --gate the same pair exits 0.
+    expect(evalsRun("x_eval.py", "--baseline", BASELINE).status).toBe(0);
+  });
+
+  it("refuses a file that runs a second evaluation", () => {
+    gatePython();
+    baselinePair(syntheticRun("python"));
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    const run = syntheticRun("python");
+    const other = {
+      type: "evaluation_completed",
+      name: "uppercase",
+      status: "completed",
+      local_run_id: "run_first",
+      run_id: null,
+      counts: { cases: 3, errored: 0, task_errors: 0, scorer_errors: 0, not_scored: 3 },
+    };
+    const events = eventsOf(run).map((event) =>
+      event.type === "suite_completed" ? { ...event, evaluations: 2 } : event,
+    );
+    syntheticFile("x_eval.py", run, { events: [events[0], other, ...events.slice(1)] });
+
+    const result = evalsRun("x_eval.py", "--gate", "--baseline", BASELINE, "--json");
+
+    expect(result.status).toBe(2);
+    expect(json(result.stdout)).toMatchObject({
+      outcome: "refused",
+      gate: {
+        decision: "refused",
+        reasons: [
+          {
+            code: "evaluation_scope",
+            message:
+              'the file ran 2 evaluations ("uppercase", "routing"), and --gate judges a file that runs exactly one',
+          },
+        ],
+        candidate: null,
+      },
+    });
+  });
+
+  it("exits 2 for --gate without --baseline, before the runner starts", () => {
+    gatePython();
+    syntheticFile("x_eval.py", syntheticRun("python"));
+
+    const human = evalsRun("x_eval.py", "--gate");
+    const machine = evalsRun("x_eval.py", "--gate", "--json");
+
+    expect(human.status).toBe(2);
+    expect(human.stderr).toContain(
+      "error: `--gate` needs `--baseline <path>`: the path of the reviewed baseline's run file, <run id>.json\n",
+    );
+    expect(machine.status).toBe(2);
+    expect(machine.stdout).toBe("");
+    expect(envelope(machine.stderr).code).toBe("usage");
+    expect(runnerStarted()).toBe(false);
+  });
+
+  it.each([
+    {
+      given: "a run id",
+      ref: "run_first",
+      says: "takes the path of the baseline's run file, <run id>.json, not a run id: run_first",
+    },
+    { given: "latest", ref: "latest", says: "never picks the latest run" },
+  ])("exits 2 for $given as the baseline, before the runner starts", ({ ref, says }) => {
+    gatePython();
+    // A run saved under that id is there, and is still not read.
+    saveRunFiles(syntheticRun("python"), join(project, ".traceroot", "eval", "runs"), "run_first");
+    syntheticFile("x_eval.py", syntheticRun("python"));
+
+    const run = evalsRun("x_eval.py", "--gate", "--baseline", ref);
+
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain(says);
+    expect(runnerStarted()).toBe(false);
+  });
+
+  it("exits 4 when nothing is at the baseline's path, before the runner starts", () => {
+    gatePython();
+    syntheticFile("x_eval.py", syntheticRun("python"));
+
+    const run = evalsRun("x_eval.py", "--gate", "--baseline", join("baselines", "nope.json"));
+
+    expect(run.status).toBe(4);
+    expect(run.stderr).toContain("error: no baseline run file at baselines/nope.json\n");
+    expect(runnerStarted()).toBe(false);
+  });
+
+  it("exits 2 listing why a baseline can't be one, before the runner starts", () => {
+    gatePython();
+    const failing = syntheticRun("python");
+    Object.assign(scoreOf(failing, PASSWORD, "quality"), { value: 0.7, passed: false });
+    failing.file.emitted_metrics.route_ok = undefined;
+    baselinePair(failing);
+    syntheticFile("x_eval.py", syntheticRun("python"));
+
+    const run = evalsRun("x_eval.py", "--gate", "--baseline", BASELINE);
+
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain(
+      [
+        "error: baselines/routing.json can't be a gate baseline, so nothing ran:",
+        '  - "route_ok" has no entry in the baseline run\'s emitted_metrics, as when a case timed out before it ran, so it has none of its checks',
+      ].join("\n"),
+    );
+    expect(run.stderr).toContain(
+      `  - "quality" of "quality" fails on case "${PASSWORD}" of the baseline run: a baseline passes every required check`,
+    );
+    expect(runnerStarted()).toBe(false);
+  });
+
+  it.each([
+    {
+      sdk: "traceroot 0.5.2",
+      setUp: () => pythonProject("0.5.2"),
+      file: "x_eval.py",
+      fix: "pip install -U traceroot",
+      floor: "traceroot 0.5.3",
+    },
+    {
+      sdk: "@traceroot-ai/traceroot 0.8.1",
+      setUp: () => nodeProject(),
+      file: "x_eval.ts",
+      fix: "npm install @traceroot-ai/traceroot@latest",
+      floor: "@traceroot-ai/traceroot 0.8.4",
+    },
+  ])(
+    "exits 2 for $sdk, too old to record what the gate reads, before the task runs",
+    ({ sdk, setUp, file, fix, floor }) => {
+      setUp();
+      baselinePair(syntheticRun("python"));
+      syntheticFile(file, syntheticRun("python"));
+
+      const run = evalsRun(file, "--gate", "--baseline", BASELINE);
+
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain(
+        `error: \`--gate\` needs ${floor} or later, which records each scorer's policy and the metrics it gave in its run files; ${sdk} is installed, so nothing ran.\n\nUpgrade it (\`${fix}\`) and record the baseline again with it, or run without --gate.\n`,
+      );
+      expect(runnerStarted()).toBe(false);
+    },
+  );
+
+  it("exits 17 for a runner that fails after a run that passes the gate, with outcome failed", () => {
+    gatePython();
+    baselinePair(syntheticRun("python"));
+    syntheticFile("x_eval.py", syntheticRun("python"), { exit: 1 });
+
+    const run = evalsRun("x_eval.py", "--gate", "--baseline", BASELINE, "--json");
+
+    expect(run.status).toBe(17);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "failed",
+      gate: { decision: "pass" },
+      failure: { kind: "crashed" },
+    });
+  });
+
+  it("exits 17, not 2, for a refused gate when the runner also failed", () => {
+    gatePython();
+    baselinePair(syntheticRun("python"));
+    const candidate = syntheticRun("python");
+    addMetric(candidate, "tool_checks", "tone_ok", [{ value: true, passed: true }]);
+    syntheticFile("x_eval.py", candidate, { exit: 1 });
+
+    const run = evalsRun("x_eval.py", "--gate", "--baseline", BASELINE, "--json");
+
+    expect(run.status).toBe(17);
+    expect(json(run.stdout)).toMatchObject({ outcome: "failed", gate: { decision: "refused" } });
+  });
+
+  it("exits 18, not 17, for a failing gate when the runner also failed", () => {
+    gatePython();
+    baselinePair(syntheticRun("python"));
+    const candidate = syntheticRun("python");
+    Object.assign(scoreOf(candidate, PASSWORD, "quality"), { value: 0.5, passed: false });
+    syntheticFile("x_eval.py", candidate, { exit: 1 });
+
+    const run = evalsRun("x_eval.py", "--gate", "--baseline", BASELINE, "--json");
+
+    expect(run.status).toBe(18);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "regressed",
+      gate: { decision: "fail" },
+      failure: { kind: "crashed" },
+    });
+  });
+
+  it("exits on the signal for an interrupted run, which it doesn't judge", async () => {
+    gatePython();
+    baselinePair(syntheticRun("python"));
+    syntheticFile("x_eval.py", syntheticRun("python"), { spec: { wait: true } });
+
+    const run = await interrupt("SIGINT", "x_eval.py", "--gate", "--baseline", BASELINE, "--json");
+
+    expect(run.status).toBe(130);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "interrupted",
+      gate: null,
+      signal: "SIGINT",
+    });
+  });
+
+  it("fails a candidate whose number is +Infinity although its run recorded it as passing, exit 18", () => {
+    gatePython();
+    baselinePair(syntheticRun("python"));
+    const candidate = syntheticRun("python");
+    // traceroot writes float("inf") as the string "Infinity", with the verdict it computed from it.
+    Object.assign(scoreOf(candidate, PASSWORD, "quality"), { value: "Infinity", passed: true });
+    syntheticFile("x_eval.py", candidate);
+
+    const human = evalsRun("x_eval.py", "--gate", "--baseline", BASELINE);
+    const machine = evalsRun("x_eval.py", "--gate", "--baseline", BASELINE, "--json");
+
+    expect(human.status).toBe(18);
+    expect(human.stdout).toContain("Gate failed against baseline");
+    expect(machine.status).toBe(18);
+    const document = json(machine.stdout);
+    expect(document.outcome).toBe("regressed");
+    expect(document.gate).toMatchObject({
+      decision: "fail",
+      failing: [
+        {
+          case_id: PASSWORD,
+          scorer: "quality",
+          metric: "quality",
+          reason: "non_finite",
+          value: "Infinity",
+        },
+      ],
+    });
   });
 });
 

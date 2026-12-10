@@ -1,8 +1,9 @@
 /**
- * `traceroot evals run <file> [--baseline <run id or path>] [--upload]`: runs one evaluation file
- * on this machine through its SDK's own eval runner and, given a baseline run, says whether a case
- * newly fails or newly errors. With `--upload`, the runner also sends the run and its traces to
- * TraceRoot.
+ * `traceroot evals run <file> [--baseline <run id or path>] [--gate] [--upload]`: runs one
+ * evaluation file on this machine through its SDK's own eval runner and, given a baseline run, says
+ * whether a case newly fails or newly errors. With `--gate`, it is instead a strict acceptance
+ * check against one reviewed baseline run file (src/eval/gate.ts). With `--upload`, the runner also
+ * sends the run and its traces to TraceRoot.
  *
  * The pieces live in src/eval: the lookup finds the runner, `runEvalRunner` runs it, without
  * credentials unless the run is uploaded, and reads its outcome, `compareRuns` compares the run it
@@ -10,10 +11,11 @@
  * order, builds the report from what they found, and picks the exit code:
  * 1. the file, before anything else;
  * 2. the baseline, read and checked before the runner starts, so a typo doesn't cost a full run;
+ *    under `--gate`, everything a gate baseline must be is checked here too;
  * 3. with `--upload`, the API key, checked with TraceRoot before the runner starts for the same
  *    reason;
- * 4. the lookup and the run;
- * 5. the comparison.
+ * 4. the lookup, then under `--gate` whether the SDK records what the gate reads, and the run;
+ * 5. the comparison, and under `--gate` the gate's decision.
  *
  * Everything that comes from the run or the lookup is printed through `clean()`, so an escape
  * sequence in an evaluation name, a case id or a runner's message can't act on the terminal.
@@ -27,6 +29,15 @@ import type { AuthSource, ResolvedField } from "../config/resolve.js";
 import type { RunOutcome } from "../eval/events.js";
 import { EVALS_RUN_EXIT_CODES, INTERRUPTED_EXIT_CODES } from "../eval/exit-codes.js";
 import { type EvalRunner, findEvalRunner } from "../eval/lookup.js";
+import {
+  type Gate,
+  GATE_SDK_FLOORS,
+  baselineProblems,
+  gateFloor,
+  judgeGate,
+  meetsGateFloor,
+  refusedGate,
+} from "../eval/gate.js";
 import type { EvaluationCompletedEvent } from "../eval/protocol.js";
 import {
   type Baseline,
@@ -80,8 +91,10 @@ const NO_SYNCED_DATASET = "no synced dataset";
 export interface EvalsRunOptions {
   /** The evaluation file, as given. */
   file: string;
-  /** `--baseline`: a run id, or the path of a run file. */
+  /** `--baseline`: a run id, or the path of a run file; under `--gate`, only the path. */
   baseline?: string;
+  /** `--gate`: accept the run only as the gate does (src/eval/gate.ts). */
+  gate?: boolean;
   json: boolean;
   /** `--upload`: what the run is uploaded with. null keeps the run on this machine. */
   upload: UploadAccess | null;
@@ -144,6 +157,22 @@ const HELP = [
   "names each one that passed in the baseline and doesn't now. When the runner",
   "fails after some evaluations finished, those are still compared and printed",
   `before the error, and a regression among them exits ${EVALS_RUN_EXIT_CODES.regressed}.`,
+  "",
+  "--gate makes the run a strict acceptance check, as a required CI check needs,",
+  "against one reviewed baseline: --baseline takes the path of its run file, never",
+  "a run id or latest. The file must run one evaluation. The baseline must have run",
+  "every case in full, with no errors, and pass every check. The new run must have",
+  "the same scorers, metrics and scorer policy, and pass every check, each verdict",
+  "recomputed from its scorer's threshold. It needs",
+  `${SDK_NAMES.python} ${GATE_SDK_FLOORS.python} or ${SDK_NAMES.typescript} ${GATE_SDK_FLOORS.typescript} or later. Under --gate:`,
+  "  0    every required check passes",
+  "  2    refused: --gate without --baseline, a run id, an SDK too old, or a",
+  "       baseline or new run the gate can't judge, such as one whose checks or",
+  "       scorer policy changed; there is no quality verdict",
+  "  4    no baseline run file at that path",
+  `  ${EVALS_RUN_EXIT_CODES.harness}   the evaluation couldn't run, or with --upload wasn't uploaded in full`,
+  `  ${EVALS_RUN_EXIT_CODES.regressed}   a required check fails, errors or is missing`,
+  `${EVALS_RUN_EXIT_CODES.regressed} outranks ${EVALS_RUN_EXIT_CODES.harness}, which outranks 2; each reason is printed.`,
 ].join("\n");
 
 export function registerEvalsRun(evals: Command): void {
@@ -158,14 +187,23 @@ export function registerEvalsRun(evals: Command): void {
       "run id or run file to compare the new run with",
       onceOption("--baseline"),
     )
+    .option(
+      "--gate",
+      "accept the run only if every check passes against the reviewed baseline run file --baseline gives",
+    )
     .option("--upload", "also upload the run and its traces to TraceRoot, with a project API key")
     .allowExcessArguments(false)
     .addHelpText("after", HELP)
     .action(
-      async (file: string, opts: { baseline?: string; upload?: boolean }, command: Command) => {
+      async (
+        file: string,
+        opts: { baseline?: string; gate?: boolean; upload?: boolean },
+        command: Command,
+      ) => {
         process.exitCode = await runEvalsRun({
           file,
           baseline: opts.baseline,
+          gate: opts.gate === true,
           json: command.optsWithGlobals().json === true,
           upload: opts.upload === true ? uploadAccess(command) : null,
           cwd: process.cwd(),
@@ -267,10 +305,18 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
   const { cwd, env, writers } = options;
   const file = resolve(cwd, options.file);
   requireFile(file, options.file);
-  const baseline = options.baseline === undefined ? null : readBaseline(options.baseline, cwd);
+  const gated = options.gate === true;
+  const baseline = gated
+    ? readGateBaseline(options.baseline, cwd)
+    : options.baseline === undefined
+      ? null
+      : readBaseline(options.baseline, cwd);
   const upload = options.upload === null ? null : await checkUpload(options.upload, env, writers);
 
   const runner = await findRunner(options.file, cwd, env);
+  if (gated) {
+    requireGateCapableSdk(runner);
+  }
   // Which interpreter a Python file runs under is the one thing a venv mix-up hides.
   const under = runner.language === "python" ? ` (${clean(runner.argv[0])})` : "";
   logProgress(
@@ -297,6 +343,7 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
     verdict: null,
     signal: null,
     failure: null,
+    ...(gated ? { gate: null } : {}),
   };
   let failed: CliError | null = null;
   switch (outcome.outcome) {
@@ -329,11 +376,13 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
       break;
     case "completed":
       compareFinished(report, outcome.evaluations, cwd);
-      // A regression is the one finding that outranks an evaluation that wasn't uploaded.
+      // A regression is the one finding that outranks an evaluation that wasn't uploaded. Under
+      // --gate, an upload that may be missing results, or whose close TraceRoot didn't confirm,
+      // isn't a complete upload either.
       if (
         upload !== null &&
         report.outcome !== "regressed" &&
-        notUploaded(report.runs).length > 0
+        (notUploaded(report.runs).length > 0 || (gated && partlyUploaded(report.runs)))
       ) {
         report.outcome = "not_uploaded";
       }
@@ -353,10 +402,30 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
     case "not_uploaded":
       return EVALS_RUN_EXIT_CODES.harness;
     case "not_comparable":
+    case "refused":
       return ExitCode.usage;
     default:
       return 0;
   }
+}
+
+/** The outcome each gate decision stands for. */
+const GATE_OUTCOMES: Readonly<Record<Gate["decision"], Report["outcome"]>> = {
+  pass: "ok",
+  fail: "regressed",
+  refused: "refused",
+};
+
+/**
+ * Whether an uploaded evaluation may be missing results on TraceRoot: the SDK couldn't confirm
+ * delivering some, or TraceRoot didn't confirm closing the run.
+ */
+function partlyUploaded(runs: SavedEvaluation[]): boolean {
+  return runs.some(
+    ({ run }) =>
+      run !== null &&
+      (run.file.upload_results.failed > 0 || !run.file.upload_results.close_confirmed),
+  );
 }
 
 /** Rejects an evaluation file that isn't there, before anything else runs. */
@@ -407,6 +476,69 @@ function readBaseline(ref: string, cwd: string): Baseline {
     );
   }
   return { id: basename(path, ".json"), path, run: load.run };
+}
+
+/**
+ * Reads the baseline under `--gate` and checks that it is one the gate can judge against
+ * (src/eval/gate.ts), before anything runs. It is read from the path of its run file only: a run
+ * id would read whatever run was last saved under it on this machine, not the reviewed one, and
+ * the gate never picks the latest run. Each reason it can't be a baseline is listed.
+ */
+function readGateBaseline(ref: string | undefined, cwd: string): Baseline {
+  if (ref === undefined) {
+    throw new CliError(
+      "`--gate` needs `--baseline <path>`: the path of the reviewed baseline's run file, <run id>.json",
+      ExitCode.usage,
+    );
+  }
+  if (ref.trim() === "latest") {
+    throw new CliError(
+      "`--gate` never picks the latest run: give `--baseline` the path of the reviewed baseline's run file, <run id>.json",
+      ExitCode.usage,
+    );
+  }
+  if (!ref.endsWith(".json")) {
+    throw new CliError(
+      `\`--gate\` takes the path of the baseline's run file, <run id>.json, not a run id: ${clean(ref)}`,
+      ExitCode.usage,
+    );
+  }
+  const path = resolve(cwd, ref);
+  const load = loadRun(path);
+  if (!load.ok) {
+    const code = load.reason === "missing" ? ExitCode.notFound : ExitCode.usage;
+    const message =
+      load.reason === "missing"
+        ? `no baseline run file at ${clean(ref)}`
+        : `can't read the baseline run: ${clean(load.message)}`;
+    throw new CliError(message, code);
+  }
+  const problems = baselineProblems(load.run);
+  if (problems.length > 0) {
+    const reasons = problems.map((problem) => `  - ${clean(problem.message)}`).join("\n");
+    throw new CliError(
+      `${clean(ref)} can't be a gate baseline, so nothing ran:\n${reasons}`,
+      ExitCode.usage,
+    );
+  }
+  return { id: basename(path, ".json"), path, run: load.run };
+}
+
+/**
+ * Refuses, before the evaluation runs, an SDK too old to record what the gate reads: a run of it
+ * could never pass.
+ */
+function requireGateCapableSdk(runner: EvalRunner): void {
+  if (meetsGateFloor(runner.language, runner.sdkVersion)) {
+    return;
+  }
+  const sdk = SDK_NAMES[runner.language];
+  const upgrade =
+    runner.language === "python" ? `pip install -U ${sdk}` : `npm install ${sdk}@latest`;
+  throw new CliError(
+    `\`--gate\` needs ${sdk} ${gateFloor(runner.language)} or later, which records each scorer's policy and the metrics it gave in its run files; ${sdk} ${clean(runner.sdkVersion)} is installed, so nothing ran.\n\nUpgrade it (\`${upgrade}\`) and record the baseline again with it, or run without --gate.`,
+    ExitCode.usage,
+  );
 }
 
 /** A run id is a plain name: no folder in it, and not `.` or `..`. */
@@ -659,7 +791,8 @@ function requireSaved(event: EvaluationCompletedEvent, cwd: string): ReadEvaluat
 /**
  * Reads the runs the finished evaluations saved into the report and, given a baseline, compares it
  * with the new run of its evaluation. Set the report's `failure` first: it changes what the
- * comparison says when the baseline's evaluation didn't finish.
+ * comparison says when the baseline's evaluation didn't finish. Under `--gate`, the gate judges the
+ * new run too, and its decision stands for the verdict's outcome.
  */
 function compareFinished(
   report: Report,
@@ -671,7 +804,28 @@ function compareFinished(
   if (report.baseline !== null) {
     report.verdict = compareWithBaseline(report.baseline, runs, report.failure !== null);
     report.outcome = report.verdict.outcome;
+    if (report.gate !== undefined) {
+      report.gate = gateOf(report.baseline, runs);
+      report.outcome = GATE_OUTCOMES[report.gate.decision];
+    }
   }
+}
+
+/**
+ * The gate's decision on the one new run the file gave. A file that gave several runs, or a runner
+ * that stopped before its one evaluation finished, can't pass: the gate judges one evaluation per
+ * run of the command, and every check in it.
+ */
+function gateOf(baseline: Baseline, runs: ReadEvaluation[]): Gate {
+  const [only] = runs;
+  if (only === undefined || runs.length > 1) {
+    const ran =
+      only === undefined
+        ? "no evaluation finished"
+        : `the file ran ${runs.length} evaluations (${runs.map((saved) => JSON.stringify(saved.event.name)).join(", ")})`;
+    return refusedGate(baseline, `${ran}, and --gate judges a file that runs exactly one`);
+  }
+  return judgeGate(baseline, { run: only.run, path: only.path, event: only.event });
 }
 
 /**
