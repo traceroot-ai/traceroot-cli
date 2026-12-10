@@ -24,15 +24,19 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { StackLanguage } from "../setup/types.js";
-import { meetsNodeFloor } from "../util/index.js";
-import type { CaseLine, CaseScore, EvaluationCompletedEvent } from "./protocol.js";
-import { SDK_NAMES } from "./report.js";
-import { type SavedRun, compareRuns, incomparableRunReason } from "./verdict.js";
+import {
+  type CaseLine,
+  type CaseScore,
+  type EvaluationCompletedEvent,
+  isRecord,
+} from "./protocol.js";
+import { SDK_NAMES, scoreMeans, sdkText } from "./report.js";
+import { type SavedRun, byCodeUnit, compareRuns, incomparableRunReason, quote } from "./verdict.js";
 
 /**
  * The first release of each SDK that records what the gate reads in its run files: each scorer's
- * policy, the metrics each scorer gave, and the SDK's own language and version. An older SDK is
- * refused before the evaluation runs.
+ * policy, the metrics each scorer gave, and the SDK's own language and version. An older SDK, or a
+ * pre-release of one of these, is refused before the evaluation runs.
  *
  * These are the planned releases. They are set from the actual releases once those ship.
  */
@@ -43,13 +47,89 @@ export function gateFloor(language: StackLanguage): string {
   return language === "python" ? GATE_SDK_FLOORS.python : GATE_SDK_FLOORS.typescript;
 }
 
-/** Whether an SDK of this version records what the gate reads. */
+/**
+ * Whether an SDK of this version records what the gate reads: whether it is at least the floor
+ * release, ordered as each SDK's package index orders versions. traceroot's versions follow PEP
+ * 440 and @traceroot-ai/traceroot's follow semver, and in both a pre-release (`0.5.3rc1`,
+ * `0.5.3.dev0`, `0.8.4-beta.1`) comes before its release, so it is refused. Local and build labels
+ * (`0.5.3+local.abc`, `0.8.4+abc`) don't change a version's place, and a post-release
+ * (`0.5.3.post1`) comes after. A version neither scheme reads is refused.
+ */
 export function meetsGateFloor(language: StackLanguage, sdkVersion: string): boolean {
-  return meetsNodeFloor(sdkVersion, gateFloor(language));
+  const floor = gateFloor(language);
+  const have = language === "python" ? pep440(sdkVersion) : semver(sdkVersion);
+  const need = language === "python" ? pep440(floor) : semver(floor);
+  if (have === null || need === null) {
+    return false;
+  }
+  const order = compareReleases(have.release, need.release);
+  return order !== 0 ? order > 0 : !have.preRelease;
+}
+
+/** A version's release numbers, and whether it is a pre-release of that release. */
+interface ReleaseOrder {
+  release: number[];
+  preRelease: boolean;
+}
+
+/**
+ * A PEP 440 version: an optional epoch, the release numbers, then an optional pre-release (`a`,
+ * `b`, `rc` and their other spellings), post-release, development release and local label.
+ */
+const PEP_440 =
+  /^v?(?:(?<epoch>\d+)!)?(?<release>\d+(?:\.\d+)*)(?<pre>[-_.]?(?:a|b|c|rc|alpha|beta|pre|preview)[-_.]?\d*)?(?<post>-\d+|[-_.]?(?:post|rev|r)[-_.]?\d*)?(?<dev>[-_.]?dev[-_.]?\d*)?(?:\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?$/i;
+
+/** A semver version: the release numbers, then an optional pre-release and build metadata. */
+const SEMVER =
+  /^(?<release>\d+\.\d+\.\d+)(?<pre>-[0-9a-z-]+(?:\.[0-9a-z-]+)*)?(?:\+[0-9a-z-]+(?:\.[0-9a-z-]+)*)?$/i;
+
+/**
+ * A traceroot version's place among PEP 440 versions: its epoch and release numbers, and whether it
+ * comes before that release. A pre-release does, and so does a development release of the release
+ * itself (`0.5.3.dev0`), but not one of a post-release (`0.5.3.post1.dev0`). Null when it isn't PEP
+ * 440.
+ */
+function pep440(version: string): ReleaseOrder | null {
+  const groups = PEP_440.exec(version.trim())?.groups;
+  if (groups === undefined) {
+    return null;
+  }
+  const release = (groups.release ?? "0").split(".").map(Number);
+  return {
+    release: [Number(groups.epoch ?? 0), ...release],
+    preRelease: groups.pre !== undefined || (groups.dev !== undefined && groups.post === undefined),
+  };
+}
+
+/**
+ * An @traceroot-ai/traceroot version's place among semver versions: its release numbers, and
+ * whether it has a pre-release label (`0.8.4-beta.1`), which comes before the release. Build
+ * metadata (`+abc`) is ignored. Null when it isn't semver.
+ */
+function semver(version: string): ReleaseOrder | null {
+  const groups = SEMVER.exec(version.trim())?.groups;
+  if (groups === undefined) {
+    return null;
+  }
+  return {
+    release: (groups.release ?? "0").split(".").map(Number),
+    preRelease: groups.pre !== undefined,
+  };
+}
+
+/** Orders two release number lists, a missing number reading as 0. */
+function compareReleases(a: number[], b: number[]): number {
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const difference = (a[index] ?? 0) - (b[index] ?? 0);
+    if (difference !== 0) {
+      return difference;
+    }
+  }
+  return 0;
 }
 
 /** The SDK releases that record what the gate reads, as a fix names them. */
-const GATE_SDKS = `${SDK_NAMES.python} ${GATE_SDK_FLOORS.python} or ${SDK_NAMES.typescript} ${GATE_SDK_FLOORS.typescript} or later`;
+export const GATE_SDKS = `${SDK_NAMES.python} ${GATE_SDK_FLOORS.python} or ${SDK_NAMES.typescript} ${GATE_SDK_FLOORS.typescript} or later`;
 
 export type GateDecision = "pass" | "fail" | "refused";
 
@@ -61,6 +141,12 @@ export type GateReasonCode =
   | "identity"
   /** A run of only some cases, or one that can't be compared with any run. */
   | "incomplete"
+  /**
+   * A dataset revision that counts the cases instead of identifying them, as
+   * @traceroot-ai/traceroot records cases given as a plain list (`local-<count>`): an edited case
+   * would keep it.
+   */
+  | "dataset_revision"
   /** A run that stores truncated payloads, whose rows can't be matched in full. */
   | "truncated"
   /** Counts that are missing or don't match the case lines. */
@@ -113,7 +199,11 @@ export type GateReasonCode =
   /** Required checks that fail, error or are missing on cases of the new run. */
   | "failing_checks"
   /** Cases of the new run that raised. */
-  | "errored_cases";
+  | "errored_cases"
+  /** A baseline file that can't be read as a run file, refused before the evaluation runs. */
+  | "baseline_unreadable"
+  /** An SDK older than the gate's floor, or a pre-release of it, refused before the evaluation runs. */
+  | "sdk_too_old";
 
 /**
  * Why the gate refused or failed. `refused`: the runs give no comparable pair, so there is no
@@ -129,7 +219,8 @@ export interface GateReason {
 /**
  * Why a required check doesn't pass on a case of the new run:
  * - `failed`: its owner's policy fails the value;
- * - `unjudged`: the run recorded no verdict for it, or its value isn't a number;
+ * - `unjudged`: the run recorded no verdict for it, its value isn't a number, or its value is
+ *   true/false where the baseline's is a number on the case, or the other way round;
  * - `non_finite`: its value is NaN or infinite (`"NaN"`, `"Infinity"` or `"-Infinity"` from
  *   traceroot, null from @traceroot-ai/traceroot), whatever verdict the run recorded;
  * - `scorer_error`: its scorer raised on the case;
@@ -191,7 +282,8 @@ export interface Gate {
    */
   required: string[];
   notes: GateNote[];
-  baseline: GateRun;
+  /** null for a baseline refused before the evaluation ran because its file isn't a run file. */
+  baseline: GateRun | null;
   /** null when there was no single new run of the evaluation to judge. */
   candidate: GateRun | null;
 }
@@ -273,17 +365,18 @@ export function judgeGate(baseline: GateBaseline, candidate: GateCandidate): Gat
 }
 
 /**
- * A refused gate for a file that gave no single new run of the gated evaluation to judge, as when
- * it ran several evaluations.
+ * A refused gate with no new run to judge: one refused before the evaluation ran, because the
+ * baseline can't be one (`baseline` is null when its file isn't a run file) or the SDK is too old,
+ * or one whose file gave no single new run of the gated evaluation, as when it ran several.
  */
-export function refusedGate(baseline: GateBaseline, message: string): Gate {
+export function refusedGate(baseline: GateBaseline | null, reasons: GateReason[]): Gate {
   return {
     decision: "refused",
-    reasons: [{ effect: "refused", code: "evaluation_scope", message }],
+    reasons,
     failing: [],
     required: [],
     notes: [],
-    baseline: gateRun(baseline.run, baseline.path),
+    baseline: baseline === null ? null : gateRun(baseline.run, baseline.path),
     candidate: null,
   };
 }
@@ -301,12 +394,12 @@ class Findings {
     this.add({ effect: "failed", code, message });
   }
 
-  /** A refusal for the baseline run, and a failure for the new run. */
-  uncovered(side: Side, code: GateReasonCode, message: string): void {
+  /** A check that has no scores: a refusal for the baseline run, and a failure for the new run. */
+  uncovered(side: Side, message: string): void {
     if (side === "baseline") {
-      this.refuse(code, message);
+      this.refuse("uncovered", message);
     } else {
-      this.fail(code, message);
+      this.fail("uncovered", message);
     }
   }
 
@@ -405,6 +498,7 @@ function readRun(run: SavedRun, side: Side, findings: Findings): RunModel | null
     findings.refuse("identity", `${who}'s file records no local_run_id`);
   }
   checkCounts(run, side, findings);
+  checkDatasetRevision(run, side, findings);
   const specs = readSpecs(recorded.scorer_specs, side, findings);
   if (specs === null) {
     return null;
@@ -427,6 +521,24 @@ function readRun(run: SavedRun, side: Side, findings: Findings): RunModel | null
     }
   }
   return { specs, owned, ownerOf };
+}
+
+/**
+ * The revision @traceroot-ai/traceroot records for cases given as a plain list: their count, which
+ * an edit to a case's metadata leaves as it was. A `Dataset`'s revision, and traceroot's for a
+ * plain list, hash the cases.
+ */
+const COUNTED_REVISION = /^local-\d+$/;
+
+/** Refuses a run whose dataset revision counts its cases instead of identifying them. */
+function checkDatasetRevision(run: SavedRun, side: Side, findings: Findings): void {
+  const revision = run.file.dataset?.revision;
+  if (revision !== undefined && COUNTED_REVISION.test(revision)) {
+    findings.refuse(
+      "dataset_revision",
+      `${the(side)}'s dataset revision, ${quote(revision)}, counts its cases instead of identifying them, as ${SDK_NAMES.typescript} records cases given as a plain list, so an edited case can't be told from the reviewed one: give the cases as a Dataset`,
+    );
+  }
 }
 
 /** The run's scorer specs by name, or null when it has none the gate can read. */
@@ -513,7 +625,6 @@ function readOwnership(
   if (value === null || (isRecord(value) && Object.keys(value).length === 0)) {
     findings.uncovered(
       side,
-      "uncovered",
       `no scorer ran on any case of ${who} (emitted_metrics is ${show(value)}), so it has none of its checks`,
     );
     return owned;
@@ -545,13 +656,11 @@ function readOwnership(
     if (metrics === undefined) {
       findings.uncovered(
         side,
-        "uncovered",
         `${quote(name)} has no entry in ${who}'s emitted_metrics, as when a case timed out before it ran, so it has none of its checks`,
       );
     } else if (metrics.length === 0) {
       findings.uncovered(
         side,
-        "uncovered",
         `${quote(name)} gave no metric in ${who}, as when it returned nothing or raised on every case, so it has none of its checks`,
       );
     }
@@ -667,12 +776,7 @@ function checkScoreCounts(run: SavedRun, who: string, findings: Findings): void 
     findings.refuse("counts", `${who}'s file records no score counts (scores)`);
     return;
   }
-  const counted = new Map<string, number>();
-  for (const item of run.cases) {
-    for (const score of item.scores) {
-      counted.set(score.scorer_name, (counted.get(score.scorer_name) ?? 0) + 1);
-    }
-  }
+  const counted = new Map(scoreMeans(run.cases).map((score) => [score.name, score.count]));
   const names = [...new Set([...counted.keys(), ...Object.keys(summary)])].sort(byCodeUnit);
   for (const name of names) {
     const entry = summary[name];
@@ -771,9 +875,16 @@ function analyseBaseline(run: SavedRun, findings: Findings): BaselineModel | nul
   );
   const [first] = [...raised].sort((a, b) => byCodeUnit(a.case_id, b.case_id));
   if (first !== undefined) {
+    // What raised, never its message: an error can quote the case's payload, and the reason is
+    // printed where the run's readers see it. The baseline's case file has the message.
+    const scorers = [...new Set(first.scorer_errors.map((error) => error.scorer_name))];
+    const what =
+      first.task_error !== null
+        ? "the task raised"
+        : `${scorers.length === 1 ? "scorer" : "scorers"} ${scorers.map(quote).join(" and ")} raised`;
     findings.refuse(
       "baseline_errors",
-      `${raised.length} ${raised.length === 1 ? "case" : "cases"} of the baseline run raised (first, case ${quote(first.case_id)}: ${first.task_error ?? first.scorer_errors.map((error) => `${error.scorer_name}: ${error.message}`).join("; ")}); a baseline has no task or scorer errors`,
+      `${raised.length} ${raised.length === 1 ? "case" : "cases"} of the baseline run raised (first, case ${quote(first.case_id)}: ${what}; the baseline's case file has the error); a baseline has no task or scorer errors`,
     );
   }
   const model = readRun(run, "baseline", findings);
@@ -1046,6 +1157,12 @@ function compareCases(
         // Refused already: the metric has no single owner in the new run.
         continue;
       }
+      if (old !== undefined && valueKind(score.value) !== valueKind(old.value)) {
+        // A boolean is its own verdict, and a number is judged by its threshold, so a check that
+        // gives the other kind than the baseline's isn't judged the way the baseline's was.
+        failing.push({ ...check, reason: "unjudged", value: score.value, error: null });
+        continue;
+      }
       const result = checkResult(score, judge(score.value, spec));
       if (result === "mismatch") {
         perCase.refuse(
@@ -1167,6 +1284,17 @@ function numberOf(value: unknown): number | "non_finite" | null {
   return null;
 }
 
+/**
+ * What kind of value a score is: true/false, a number (NaN and the infinities included, as either
+ * SDK writes them), or anything else.
+ */
+function valueKind(value: unknown): "boolean" | "number" | "other" {
+  if (typeof value === "boolean") {
+    return "boolean";
+  }
+  return numberOf(value) === null ? "other" : "number";
+}
+
 /** Notes runs recorded by different SDKs, or different versions of one: the exit doesn't change. */
 function sdkMismatch(baseline: SavedRun, current: SavedRun): GateNote | null {
   const before = sdkOf(baseline);
@@ -1174,9 +1302,11 @@ function sdkMismatch(baseline: SavedRun, current: SavedRun): GateNote | null {
   if (before.language === after.language && before.version === after.version) {
     return null;
   }
+  // As the summary names them, left unescaped here like every other message.
+  const named = (sdk: GateRun["sdk"]) => sdkText(sdk, (text) => text);
   return {
     code: "sdk_mismatch",
-    message: `the baseline run was recorded with ${sdkText(before)} and the new run with ${sdkText(after)}; the policies are compared either way`,
+    message: `the baseline run was recorded with ${named(before)} and the new run with ${named(after)}; the policies are compared either way`,
   };
 }
 
@@ -1186,17 +1316,6 @@ function sdkOf(run: SavedRun): GateRun["sdk"] {
     language: typeof language === "string" ? language : null,
     version: typeof version === "string" ? version : null,
   };
-}
-
-function sdkText({ language, version }: GateRun["sdk"]): string {
-  if (language === null && version === null) {
-    return "an SDK the run doesn't name";
-  }
-  const name =
-    language === "python" || language === "typescript"
-      ? SDK_NAMES[language]
-      : (language ?? "an SDK");
-  return `${name} ${version ?? "of an unknown version"}`;
 }
 
 function gateRun(run: SavedRun, path: string): GateRun {
@@ -1225,22 +1344,8 @@ function sortedMap<V>(map: Map<string, V>): Map<string, V> {
   return new Map([...map].sort(([a], [b]) => byCodeUnit(a, b)));
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** A name from a run, quoted, with any control character escaped. */
-function quote(text: string): string {
-  return JSON.stringify(text);
-}
-
 /** A value from a run, as JSON, cut short past 60 characters. */
 function show(value: unknown): string {
   const text = value === undefined ? "nothing" : (JSON.stringify(value) ?? String(value));
   return text.length > 60 ? `${text.slice(0, 57)}...` : text;
-}
-
-/** Compares by code unit, so the order is the same on every machine. */
-function byCodeUnit(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }

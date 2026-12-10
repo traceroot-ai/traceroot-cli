@@ -13,7 +13,7 @@ import { cliCommand, shellWord } from "../setup/invocation.js";
 import type { StackLanguage } from "../setup/types.js";
 import { plural } from "../util/index.js";
 import type { InterruptSignal } from "./events.js";
-import type { FailingCheck, Gate } from "./gate.js";
+import type { FailingCheck, Gate, GateRun } from "./gate.js";
 import type { EvalRunner } from "./lookup.js";
 import type { CaseLine, EvaluationCompletedEvent } from "./protocol.js";
 import type { UploadTarget } from "./spawn.js";
@@ -133,7 +133,8 @@ export interface Report {
    */
   outcome: Verdict["outcome"] | "interrupted" | "failed" | "not_uploaded" | "refused";
   file: string;
-  runner: EvalRunner;
+  /** null for a gate refused before the runner was looked up, which has no run. */
+  runner: EvalRunner | null;
   runs: SavedEvaluation[];
   baseline: Baseline | null;
   upload: Upload | null;
@@ -162,17 +163,27 @@ export function notUploaded(runs: SavedEvaluation[]): SavedEvaluation[] {
 
 /**
  * Whether an evaluation's run is one its SDK kept on this machine after every case ran and
- * TraceRoot didn't confirm completing the run. The run has no TraceRoot run id in its event, since
- * the upload didn't finish. It is the run the runner's failure names (`keptId`), or one whose file
- * records the TraceRoot run id it was registered under although its event has none, which no other
- * run that finishes does: a run uploaded in full has the id in its event too, and a local run or
- * one whose registration got no answer has none in its file.
+ * TraceRoot didn't confirm completing the run. It is the run the runner's failure names
+ * (`keptId`), whatever its event says, or one whose event has no TraceRoot run id although its file
+ * records the id it was registered under, which no other run that finishes does: a run uploaded in
+ * full has the id in its event too, and a local run or one whose registration got no answer has
+ * none in its file.
  */
 export function keptRun(saved: SavedEvaluation, keptId: string | null | undefined): boolean {
   return (
-    saved.event.run_id === null &&
-    (saved.event.local_run_id === keptId || (saved.run?.file.run_id ?? null) !== null)
+    saved.event.local_run_id === keptId ||
+    (saved.event.run_id === null && (saved.run?.file.run_id ?? null) !== null)
   );
+}
+
+/**
+ * What a kept run ({@link keptRun}) is on TraceRoot: TraceRoot may hold its results already, and
+ * show the run it registered (`registered`, as safe to print as the caller needs) as running, or as
+ * completed when only its reply was lost.
+ */
+export function notCompleted(registered: string | null): string {
+  const run = registered === null ? "the run" : `the run it registered as ${registered}`;
+  return `TraceRoot didn't confirm completing ${run}: its results may already be there, shown as running (or completed, if only the reply was lost).`;
 }
 
 /**
@@ -246,11 +257,14 @@ export function toDocument(report: Report): Record<string, unknown> {
     schema_version: SCHEMA_VERSION,
     outcome: report.outcome,
     file: report.file,
-    sdk: {
-      language: runner.language,
-      name: SDK_NAMES[runner.language],
-      version: runner.sdkVersion,
-    },
+    sdk:
+      runner === null
+        ? null
+        : {
+            language: runner.language,
+            name: SDK_NAMES[runner.language],
+            version: runner.sdkVersion,
+          },
     project_id: report.upload?.projectId ?? null,
     runs: report.runs.map(({ event, path, run }) => ({
       evaluation_name: event.name,
@@ -561,8 +575,11 @@ function gateLines(
     return [];
   }
   const { baseline, candidate } = gate;
-  const id = baseline.local_run_id === null ? "" : `${clean(baseline.local_run_id)} `;
-  const against = `baseline ${id}(${clean(displayPath(baseline.path, context.cwd))})`;
+  const id = baseline?.local_run_id ? `${clean(baseline.local_run_id)} ` : "";
+  const against =
+    baseline === null
+      ? "the baseline"
+      : `baseline ${id}(${clean(displayPath(baseline.path, context.cwd))})`;
   const lines: string[] = [];
   if (gate.decision === "pass") {
     lines.push(`Gate passed against ${against}: every required check passes.`);
@@ -596,11 +613,13 @@ function gateLines(
   if (gate.notes.length > 0) {
     lines.push("", "Notes:", ...gate.notes.map((note) => `  - ${clean(note.message)}`));
   }
-  const recorded = `Recorded with ${sdkText(baseline.sdk)} (baseline)`;
-  lines.push(
-    "",
-    candidate === null ? `${recorded}.` : `${recorded} and ${sdkText(candidate.sdk)} (new run).`,
-  );
+  if (baseline !== null) {
+    const recorded = `Recorded with ${sdkText(baseline.sdk)} (baseline)`;
+    lines.push(
+      "",
+      candidate === null ? `${recorded}.` : `${recorded} and ${sdkText(candidate.sdk)} (new run).`,
+    );
+  }
   return lines;
 }
 
@@ -628,7 +647,7 @@ function failingCheckResult(check: FailingCheck): string {
  * for where it is printed.
  */
 export function sdkText(
-  { language, version }: Gate["baseline"]["sdk"],
+  { language, version }: GateRun["sdk"],
   safe: (text: string) => string = clean,
 ): string {
   const name =
@@ -707,7 +726,10 @@ function uploadLines(report: Report, env: NodeJS.ProcessEnv): string[] {
     return [];
   }
   const lines: string[] = [];
-  for (const { event, run } of runs) {
+  // A run kept after TraceRoot didn't confirm completing it is on this machine in full, and
+  // TraceRoot may hold its results already.
+  const kept = runs.filter((saved) => keptRun(saved, report.failure?.local_run_id));
+  for (const { event, run } of runs.filter((saved) => !kept.includes(saved))) {
     if (event.run_id !== null) {
       const id = clean(event.run_id);
       const url = uploadedRunUrl(event, run);
@@ -733,18 +755,11 @@ function uploadLines(report: Report, env: NodeJS.ProcessEnv): string[] {
   if (lines.length > 0) {
     lines.push("TraceRoot adds cost and token use once it has processed the traces.");
   }
-  // A run kept after TraceRoot didn't confirm completing it is on this machine in full, and
-  // TraceRoot may show the run it registered as still running.
-  const kept = runs.filter((saved) => keptRun(saved, report.failure?.local_run_id));
   for (const { event, run } of kept) {
     const registered = run?.file.run_id ?? null;
-    const there =
-      registered === null
-        ? ""
-        : ` it registered as ${clean(registered)}, so that run may still show as running there`;
     lines.push(
       ...(lines.length > 0 ? [""] : []),
-      `Saved ${clean(JSON.stringify(event.name))} on this machine as ${clean(event.local_run_id)}, but it wasn't uploaded: TraceRoot didn't confirm completing the run${there}.`,
+      `Saved ${clean(JSON.stringify(event.name))} on this machine as ${clean(event.local_run_id)}. ${notCompleted(registered === null ? null : clean(registered))}`,
     );
   }
   // A run whose registration TraceRoot never answered has no TraceRoot run id, yet TraceRoot may
@@ -764,7 +779,7 @@ function uploadLines(report: Report, env: NodeJS.ProcessEnv): string[] {
   if (missing.length > 0) {
     const names = missing.map(({ event }) => clean(JSON.stringify(event.name))).join(", ");
     const local =
-      runner.language === "python"
+      runner?.language === "python"
         ? "`local=True` or `report_to=`"
         : "`local: true` or `transport`";
     lines.push(

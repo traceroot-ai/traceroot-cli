@@ -1,7 +1,12 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseCaseLines, parseRunFile } from "../../src/eval/protocol.js";
+import {
+  type EvaluationCompletedEvent,
+  parseCaseLines,
+  parseEvents,
+  parseRunFile,
+} from "../../src/eval/protocol.js";
 import type { SavedRun } from "../../src/eval/verdict.js";
 
 /**
@@ -79,20 +84,16 @@ export function specOf(run: SyntheticRun, name: string): Json {
   return found;
 }
 
+/** Each case's value of a metric and the verdict the SDK recorded, the first one for any case past the end. */
+type Values = [Score, ...Score[]];
+type Score = { value: unknown; passed: boolean | null };
+
 /**
  * Adds `metric` to every case under `scorer`, with each case's value and the verdict the SDK
  * recorded, and records it in the run file's ownership map and score counts, as a run whose
  * scorer gives one more metric does.
  */
-export function addMetric(
-  run: SyntheticRun,
-  scorer: string,
-  metric: string,
-  values: [
-    { value: unknown; passed: boolean | null },
-    ...{ value: unknown; passed: boolean | null }[],
-  ],
-): void {
+export function addMetric(run: SyntheticRun, scorer: string, metric: string, values: Values): void {
   const version = specOf(run, scorer).version ?? null;
   run.cases.forEach((item, index) => {
     const { value, passed } = values[index] ?? values[0];
@@ -113,14 +114,7 @@ export function addMetric(
  * Declares one more scorer, with `spec` as its policy, giving each of `metrics` on every case with
  * that case's value and recorded verdict.
  */
-export function addScorer(
-  run: SyntheticRun,
-  spec: Json,
-  metrics: Record<
-    string,
-    [{ value: unknown; passed: boolean | null }, ...{ value: unknown; passed: boolean | null }[]]
-  >,
-): void {
+export function addScorer(run: SyntheticRun, spec: Json, metrics: Record<string, Values>): void {
   run.file.scorer_specs.push(spec);
   run.file.emitted_metrics[spec.name] = [];
   for (const [metric, values] of Object.entries(metrics)) {
@@ -192,6 +186,12 @@ export function completedEvent(run: SyntheticRun): Json {
     run_id: confirmed ? run.file.run_id : null,
     counts: run.file.counts,
   };
+}
+
+/** {@link completedEvent} with `changes` made to it, read as the command reads it. */
+export function eventOf(run: SyntheticRun, changes: Json = {}): EvaluationCompletedEvent {
+  const [event] = parseEvents(`${JSON.stringify({ ...completedEvent(run), ...changes })}\n`);
+  return event as EvaluationCompletedEvent;
 }
 
 /** The run's event stream, with its `evaluation_completed` event matching the run file. */

@@ -216,8 +216,6 @@ export interface RecordedFields {
   sdk_language: unknown;
   /** The version of the SDK that wrote the run, as its `hello` event gives it. */
   sdk_version: unknown;
-  /** The run's own metadata, such as the branch or the model it ran with. */
-  metadata: unknown;
 }
 
 export interface CaseScore {
@@ -320,7 +318,7 @@ export function parseRunFile(text: string): RunFile {
   const dataset = file.nullableObject("dataset");
   const artifact = file.object("artifact");
   const upload = file.nullableObject("upload");
-  const runId = file.raw("run_id");
+  const runId = file.asWritten("run_id");
   return {
     evaluation_name: file.string("evaluation_name"),
     status: file.oneOf("status", RUN_STATUSES),
@@ -340,17 +338,16 @@ export function parseRunFile(text: string): RunFile {
     },
     run_id: typeof runId === "string" ? runId : null,
     recorded: {
-      schema_version: file.raw("schema_version"),
-      kind: file.raw("kind"),
-      local_run_id: file.raw("local_run_id"),
-      case_count: dataset?.raw("case_count"),
-      counts: file.raw("counts"),
-      scores: file.raw("scores"),
-      scorer_specs: file.raw("scorer_specs"),
-      emitted_metrics: file.raw("emitted_metrics"),
-      sdk_language: file.raw("sdk_language"),
-      sdk_version: file.raw("sdk_version"),
-      metadata: file.raw("metadata"),
+      schema_version: file.asWritten("schema_version"),
+      kind: file.asWritten("kind"),
+      local_run_id: file.asWritten("local_run_id"),
+      case_count: dataset?.asWritten("case_count"),
+      counts: file.asWritten("counts"),
+      scores: file.asWritten("scores"),
+      scorer_specs: file.asWritten("scorer_specs"),
+      emitted_metrics: file.asWritten("emitted_metrics"),
+      sdk_language: file.asWritten("sdk_language"),
+      sdk_version: file.asWritten("sdk_version"),
     },
   };
 }
@@ -471,7 +468,7 @@ function readEvent(raw: Record<string, unknown>, lineNumber: number): RunnerEven
         cancelled: event.boolean("cancelled"),
       };
     case "fatal": {
-      const local = event.raw("local_run_id");
+      const local = event.asWritten("local_run_id");
       return {
         type,
         kind: event.string("kind"),
@@ -597,7 +594,7 @@ function replaceOutsideStrings(
   return result + text.slice(copied);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -609,22 +606,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 class Fields {
   constructor(
-    private readonly fields: Record<string, unknown>,
+    private readonly raw: Record<string, unknown>,
     private readonly where: string,
   ) {}
 
   /** Any JSON value. */
   value(key: string): unknown {
-    return this.fields[key] ?? null;
+    return this.raw[key] ?? null;
   }
 
   /** The value as written, or undefined when the object has no such key. */
-  raw(key: string): unknown {
-    return Object.hasOwn(this.fields, key) ? this.fields[key] : undefined;
+  asWritten(key: string): unknown {
+    return Object.hasOwn(this.raw, key) ? this.raw[key] : undefined;
   }
 
   string(key: string): string {
-    const value = this.fields[key];
+    const value = this.raw[key];
     if (typeof value !== "string") {
       throw this.wrong(key, "a string");
     }
@@ -632,7 +629,7 @@ class Fields {
   }
 
   nullableString(key: string): string | null {
-    const value = this.fields[key] ?? null;
+    const value = this.raw[key] ?? null;
     if (value !== null && typeof value !== "string") {
       throw this.wrong(key, "a string or null");
     }
@@ -641,7 +638,7 @@ class Fields {
 
   /** A string or null, or a finite number, which reads as its string form. */
   scorerVersion(key: string): string | null {
-    const value = this.fields[key] ?? null;
+    const value = this.raw[key] ?? null;
     if (typeof value === "number" && Number.isFinite(value)) {
       return String(value);
     }
@@ -652,7 +649,7 @@ class Fields {
   }
 
   number(key: string): number {
-    const value = this.fields[key];
+    const value = this.raw[key];
     if (typeof value !== "number") {
       throw this.wrong(key, "a number");
     }
@@ -660,7 +657,7 @@ class Fields {
   }
 
   nullableNumber(key: string): number | null {
-    const value = this.fields[key] ?? null;
+    const value = this.raw[key] ?? null;
     if (value !== null && typeof value !== "number") {
       throw this.wrong(key, "a number or null");
     }
@@ -668,7 +665,7 @@ class Fields {
   }
 
   boolean(key: string): boolean {
-    const value = this.fields[key];
+    const value = this.raw[key];
     if (typeof value !== "boolean") {
       throw this.wrong(key, "true or false");
     }
@@ -676,7 +673,7 @@ class Fields {
   }
 
   nullableBoolean(key: string): boolean | null {
-    const value = this.fields[key] ?? null;
+    const value = this.raw[key] ?? null;
     if (value !== null && typeof value !== "boolean") {
       throw this.wrong(key, "true, false or null");
     }
@@ -684,7 +681,7 @@ class Fields {
   }
 
   oneOf<T extends string>(key: string, allowed: readonly T[]): T {
-    const value = this.fields[key];
+    const value = this.raw[key];
     if (!allowed.includes(value as T)) {
       throw this.wrong(key, `one of ${allowed.join(", ")}`);
     }
@@ -692,7 +689,7 @@ class Fields {
   }
 
   object(key: string): Fields {
-    const value = this.fields[key];
+    const value = this.raw[key];
     if (!isRecord(value)) {
       throw this.wrong(key, "an object");
     }
@@ -700,11 +697,11 @@ class Fields {
   }
 
   nullableObject(key: string): Fields | null {
-    return (this.fields[key] ?? null) === null ? null : this.object(key);
+    return (this.raw[key] ?? null) === null ? null : this.object(key);
   }
 
   objects(key: string): Fields[] {
-    const value = this.fields[key];
+    const value = this.raw[key];
     if (!Array.isArray(value)) {
       throw this.wrong(key, "a list");
     }
@@ -718,7 +715,7 @@ class Fields {
   }
 
   private wrong(key: string, expected: string): ProtocolError {
-    const value = this.fields[key];
+    const value = this.raw[key];
     if (value === undefined) {
       return new ProtocolError(`${this.where}: "${key}" is missing`);
     }

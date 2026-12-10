@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  type FailingCheck,
+  type FailingCheckReason,
   type Gate,
   type GateReason,
   baselineProblems,
@@ -8,7 +10,7 @@ import {
   meetsGateFloor,
   refusedGate,
 } from "../../src/eval/gate.js";
-import { type EvaluationCompletedEvent, parseEvents } from "../../src/eval/protocol.js";
+import type { EvaluationCompletedEvent } from "../../src/eval/protocol.js";
 import {
   INVOICE,
   type Json,
@@ -20,9 +22,9 @@ import {
   addMetric,
   addScorer,
   caseOf,
-  completedEvent,
   dropMetric,
   dropScorer,
+  eventOf,
   recount,
   savedRun,
   scoreOf,
@@ -38,12 +40,6 @@ import {
 const SDKS: SyntheticSdk[] = ["python", "typescript"];
 const BASELINE_PATH = "/repo/baselines/routing.json";
 const NEW_PATH = "/repo/.traceroot/eval/runs/run_second.json";
-
-/** The `evaluation_completed` event the runner writes for the run, read as the command reads it. */
-function eventOf(run: SyntheticRun, changes: Json = {}): EvaluationCompletedEvent {
-  const [event] = parseEvents(`${JSON.stringify({ ...completedEvent(run), ...changes })}\n`);
-  return event as EvaluationCompletedEvent;
-}
 
 function gate(
   baseline: SyntheticRun,
@@ -73,6 +69,17 @@ function changed(sdk: SyntheticSdk, change: (run: SyntheticRun) => void): Synthe
 }
 
 const pass = (value: unknown) => ({ value, passed: true });
+
+/** A failing check of the new run, owned by the scorer of the metric's name unless `other` says. */
+function check(
+  case_id: string,
+  metric: string,
+  reason: FailingCheckReason,
+  value: unknown,
+  other: Partial<FailingCheck> = {},
+): FailingCheck {
+  return { case_id, scorer: metric, metric, reason, value, error: null, ...other };
+}
 
 describe("the synthetic baseline", () => {
   it.each(SDKS)("is a baseline the gate accepts (%s)", (sdk) => {
@@ -304,13 +311,41 @@ describe("a baseline the gate refuses", () => {
     expect(problems(run)).toEqual(["refused:unjudged"]);
   });
 
-  it("refuses a baseline in which a case raised", () => {
+  it("refuses a baseline in which a case raised, naming the case and what raised but never the error", () => {
     const run = changed("python", (copy) => {
-      Object.assign(caseOf(copy, INVOICE), { task_error: "ValueError: no route", scores: [] });
+      Object.assign(caseOf(copy, INVOICE), {
+        task_error: "ValueError: no route for {'q': 'PAYLOAD-INPUT'}",
+        scores: [],
+      });
       recount(copy);
     });
 
     expect(problems(run)).toEqual(["refused:baseline_errors"]);
+    expect(baselineProblems(savedRun(run))[0]?.message).toBe(
+      `1 case of the baseline run raised (first, case "${INVOICE}": the task raised; the baseline's case file has the error); a baseline has no task or scorer errors`,
+    );
+  });
+
+  it("names the scorers that raised on a baseline case, never what they raised", () => {
+    const run = changed("typescript", (copy) => {
+      for (const id of [INVOICE, REFUND]) {
+        const item = caseOf(copy, id);
+        item.scores = item.scores.filter((score: Json) => score.scorer_name !== "quality");
+        item.scorer_errors = [
+          { scorer_name: "quality", scorer_version: null, message: "Error: PAYLOAD-OUTPUT leaked" },
+        ];
+      }
+      recount(copy);
+    });
+
+    const [reason] = baselineProblems(savedRun(run)).filter(
+      (problem) => problem.code === "baseline_errors",
+    );
+
+    expect(reason?.message).toBe(
+      `2 cases of the baseline run raised (first, case "${INVOICE}": scorer "quality" raised; the baseline's case file has the error); a baseline has no task or scorer errors`,
+    );
+    expect(reason?.message).not.toContain("PAYLOAD-OUTPUT");
   });
 
   it.each([
@@ -483,16 +518,7 @@ describe("a new run the gate fails (exit 18)", () => {
 
     expect(result.decision).toBe("fail");
     expect(codes(result.reasons)).toEqual(["failed:failing_checks"]);
-    expect(result.failing).toEqual([
-      {
-        case_id: INVOICE,
-        scorer: "quality",
-        metric: "quality",
-        reason: "failed",
-        value: 0.79,
-        error: null,
-      },
-    ]);
+    expect(result.failing).toEqual([check(INVOICE, "quality", "failed", 0.79)]);
   });
 
   it.each([
@@ -510,16 +536,7 @@ describe("a new run the gate fails (exit 18)", () => {
       const result = gate(syntheticRun(sdk), after);
 
       expect(result.decision).toBe("fail");
-      expect(result.failing).toEqual([
-        {
-          case_id: PASSWORD,
-          scorer: "quality",
-          metric: "quality",
-          reason: "non_finite",
-          value,
-          error: null,
-        },
-      ]);
+      expect(result.failing).toEqual([check(PASSWORD, "quality", "non_finite", value)]);
     },
   );
 
@@ -531,15 +548,52 @@ describe("a new run the gate fails (exit 18)", () => {
     const result = gate(syntheticRun("python"), after);
 
     expect(result.decision).toBe("fail");
+    expect(result.failing).toEqual([check(REFUND, "quality", "unjudged", 0.9)]);
+  });
+
+  it.each([
+    { direction: "higher_is_better", threshold: 0.8, value: 0.9 },
+    { direction: "higher_is_better", threshold: 0.99, value: 0.995 },
+    { direction: "lower_is_better", threshold: 0.95, value: 0.5 },
+  ])(
+    "fails as unjudged a true where the baseline has a number ($direction, threshold $threshold)",
+    ({ direction, threshold, value }) => {
+      // A scorer that passes a task output through can return true where it returned a number:
+      // true is its own verdict, so the threshold would no longer judge it.
+      const numbers = (run: SyntheticRun) => {
+        Object.assign(specOf(run, "quality"), { direction, threshold });
+        for (const item of run.cases) {
+          Object.assign(scoreOf(run, item.case_id, "quality"), { value, passed: true });
+        }
+      };
+      const before = changed("python", numbers);
+      const after = changed("python", (run) => {
+        numbers(run);
+        Object.assign(scoreOf(run, PASSWORD, "quality"), { value: true, passed: true });
+      });
+
+      const result = gate(before, after);
+
+      expect(problems(before)).toEqual([]);
+      expect(result.decision).toBe("fail");
+      expect(result.failing).toEqual([check(PASSWORD, "quality", "unjudged", true)]);
+    },
+  );
+
+  it("fails as unjudged a number where the baseline has true/false, though its threshold passes it", () => {
+    const thresholded = (run: SyntheticRun) => {
+      specOf(run, "tool_checks").threshold = 0.5;
+    };
+    const after = changed("python", (run) => {
+      thresholded(run);
+      Object.assign(scoreOf(run, INVOICE, "tool_called"), { value: 0.9, passed: true });
+    });
+
+    const result = gate(changed("python", thresholded), after);
+
+    expect(result.decision).toBe("fail");
     expect(result.failing).toEqual([
-      {
-        case_id: REFUND,
-        scorer: "quality",
-        metric: "quality",
-        reason: "unjudged",
-        value: 0.9,
-        error: null,
-      },
+      check(INVOICE, "tool_called", "unjudged", 0.9, { scorer: "tool_checks" }),
     ]);
   });
 
@@ -568,16 +622,7 @@ describe("a new run the gate fails (exit 18)", () => {
     const result = gate(syntheticRun("typescript"), after);
 
     expect(result.decision).toBe("fail");
-    expect(result.failing).toEqual([
-      {
-        case_id: PASSWORD,
-        scorer: "route_ok",
-        metric: "route_ok",
-        reason: "missing",
-        value: null,
-        error: null,
-      },
-    ]);
+    expect(result.failing).toEqual([check(PASSWORD, "route_ok", "missing", null)]);
   });
 
   it("fails a scorer the new run doesn't declare", () => {
@@ -613,14 +658,12 @@ describe("a new run the gate fails (exit 18)", () => {
       "failed:errored_cases",
     ]);
     expect(result.failing).toHaveLength(6);
-    expect(result.failing[0]).toEqual({
-      case_id: INVOICE,
-      scorer: "tool_checks",
-      metric: "args_valid",
-      reason: "scorer_error",
-      value: null,
-      error: "KeyError: 'tool_call'",
-    });
+    expect(result.failing[0]).toEqual(
+      check(INVOICE, "args_valid", "scorer_error", null, {
+        scorer: "tool_checks",
+        error: "KeyError: 'tool_call'",
+      }),
+    );
   });
 
   it("fails a run whose case timeout left a later scorer out of the map", () => {
@@ -685,14 +728,7 @@ describe("a new run the gate fails (exit 18)", () => {
     expect(result.decision).toBe("fail");
     expect(codes(result.reasons)).toEqual(["failed:failing_checks", "failed:errored_cases"]);
     expect(result.failing).toEqual([
-      {
-        case_id: REFUND,
-        scorer: "route_ok",
-        metric: "route_ok",
-        reason: "scorer_error",
-        value: null,
-        error: "KeyError: 'route'",
-      },
+      check(REFUND, "route_ok", "scorer_error", null, { error: "KeyError: 'route'" }),
     ]);
   });
 
@@ -704,16 +740,7 @@ describe("a new run the gate fails (exit 18)", () => {
     const result = gate(syntheticRun("python"), after);
 
     expect(result.decision).toBe("fail");
-    expect(result.failing).toEqual([
-      {
-        case_id: INVOICE,
-        scorer: "quality",
-        metric: "quality",
-        reason: "unjudged",
-        value: "good",
-        error: null,
-      },
-    ]);
+    expect(result.failing).toEqual([check(INVOICE, "quality", "unjudged", "good")]);
   });
 });
 
@@ -734,6 +761,19 @@ describe("a new run whose checks changed (exit 2, or 18 for a missing one)", () 
           '"tool_checks" gives "tone_ok" in the new run, which it doesn\'t in the baseline run: adding a check needs a new baseline, even under the same version',
       },
     ]);
+  });
+
+  it("escapes a name it quotes in a reason, so the reason can't carry a control character", () => {
+    const after = changed("python", (run) => {
+      addMetric(run, "tool_checks", "tone\u001b[2J", [pass(true)]);
+    });
+
+    const [reason] = gate(syntheticRun("python"), after).reasons;
+
+    expect(reason?.message).toBe(
+      '"tool_checks" gives "tone\\u001b[2J" in the new run, which it doesn\'t in the baseline run: adding a check needs a new baseline, even under the same version',
+    );
+    expect(reason?.message).not.toContain("\u001b");
   });
 
   it("refuses a scorer the baseline doesn't declare", () => {
@@ -804,6 +844,51 @@ describe("policy", () => {
           '"quality" changed its threshold from 0.8 to 0.5: a changed grader needs a new baseline',
       },
     ]);
+  });
+
+  it("refuses a direction changed under the same version, though every value passes the new one", () => {
+    const after = changed("typescript", (run) => {
+      specOf(run, "quality").direction = "lower_is_better";
+      for (const item of run.cases) {
+        Object.assign(scoreOf(run, item.case_id, "quality"), { value: 0.5, passed: true });
+      }
+    });
+
+    const result = gate(syntheticRun("typescript"), after);
+
+    expect(result.decision).toBe("refused");
+    expect(result.reasons).toEqual([
+      {
+        effect: "refused",
+        code: "policy_changed",
+        message:
+          '"quality" changed its direction from "higher_is_better" to "lower_is_better": a changed grader needs a new baseline',
+      },
+    ]);
+  });
+
+  it("judges lower_is_better as passing at its threshold and failing just above it", () => {
+    const lower = (run: SyntheticRun) => {
+      Object.assign(specOf(run, "quality"), { direction: "lower_is_better", threshold: 0.9 });
+      const values: Record<string, number> = { [REFUND]: 0.9, [PASSWORD]: 0.2, [INVOICE]: 0.85 };
+      for (const item of run.cases) {
+        Object.assign(scoreOf(run, item.case_id, "quality"), {
+          value: values[item.case_id],
+          passed: true,
+        });
+      }
+    };
+    const before = changed("python", lower);
+    const after = changed("python", (run) => {
+      lower(run);
+      Object.assign(scoreOf(run, PASSWORD, "quality"), { value: 0.9000001, passed: false });
+    });
+
+    const result = gate(before, after);
+
+    expect(problems(before)).toEqual([]);
+    expect(result.decision).toBe("fail");
+    expect(result.failing).toEqual([check(PASSWORD, "quality", "failed", 0.9000001)]);
   });
 
   it("refuses a changed scorer version", () => {
@@ -1051,17 +1136,66 @@ describe("counts and identity", () => {
   });
 });
 
-describe("refusedGate", () => {
-  it("refuses with the scope reason and no new run", () => {
-    const baseline = savedRun(syntheticRun("python"));
+describe("a dataset revision that counts the cases", () => {
+  // @traceroot-ai/traceroot records cases given as a plain list as local-<count>, which an edit to a
+  // case's metadata, read by a scorer, leaves as it was.
+  const inline = (run: SyntheticRun) => {
+    run.file.dataset.revision = "local-3";
+  };
 
-    expect(
-      refusedGate({ run: baseline, path: BASELINE_PATH }, "the file ran 2 evaluations"),
-    ).toEqual({
+  it("refuses a baseline of cases given inline to @traceroot-ai/traceroot, saying to use a Dataset", () => {
+    const run = changed("typescript", inline);
+
+    expect(problems(run)).toEqual(["refused:dataset_revision"]);
+    expect(baselineProblems(savedRun(run))[0]?.message).toBe(
+      "the baseline run's dataset revision, \"local-3\", counts its cases instead of identifying them, as @traceroot-ai/traceroot records cases given as a plain list, so an edited case can't be told from the reviewed one: give the cases as a Dataset",
+    );
+  });
+
+  it("refuses a new run of cases given inline to @traceroot-ai/traceroot, against either baseline", () => {
+    const after = changed("typescript", inline);
+
+    expect(codes(gate(syntheticRun("typescript"), after).reasons)).toEqual([
+      "refused:dataset_revision",
+      "refused:not_comparable",
+    ]);
+    const both = changed("typescript", inline);
+    expect(gate(both, after).decision).toBe("refused");
+    expect(codes(gate(both, after).reasons)).toContain("refused:dataset_revision");
+  });
+
+  it.each([
+    {
+      sdk: "python" as const,
+      revision: "rev_eb1fdc474e283eb8",
+      what: "traceroot's hash of inline cases",
+    },
+    { sdk: "typescript" as const, revision: "rev_synthetic_0001", what: "a Dataset's revision" },
+    {
+      sdk: "typescript" as const,
+      revision: "local-3-of-a-dataset",
+      what: "a revision that only starts like a count",
+    },
+  ])("accepts $what", ({ sdk, revision }) => {
+    const set = (run: SyntheticRun) => {
+      run.file.dataset.revision = revision;
+    };
+
+    expect(problems(changed(sdk, set))).toEqual([]);
+    expect(gate(changed(sdk, set), changed(sdk, set)).decision).toBe("pass");
+  });
+});
+
+describe("refusedGate", () => {
+  it("refuses with the reasons it is given and no new run", () => {
+    const baseline = savedRun(syntheticRun("python"));
+    const reasons: GateReason[] = [
+      { effect: "refused", code: "evaluation_scope", message: "the file ran 2 evaluations" },
+    ];
+
+    expect(refusedGate({ run: baseline, path: BASELINE_PATH }, reasons)).toEqual({
       decision: "refused",
-      reasons: [
-        { effect: "refused", code: "evaluation_scope", message: "the file ran 2 evaluations" },
-      ],
+      reasons,
       failing: [],
       required: [],
       notes: [],
@@ -1070,6 +1204,19 @@ describe("refusedGate", () => {
         path: BASELINE_PATH,
         sdk: { language: "python", version: "0.5.3" },
       },
+      candidate: null,
+    });
+  });
+
+  it("names no baseline run when the baseline's file isn't a run file", () => {
+    const reasons: GateReason[] = [
+      { effect: "refused", code: "baseline_unreadable", message: "not a run file" },
+    ];
+
+    expect(refusedGate(null, reasons)).toMatchObject({
+      decision: "refused",
+      reasons,
+      baseline: null,
       candidate: null,
     });
   });
@@ -1084,6 +1231,35 @@ describe("the gate's SDK floor", () => {
     { language: "typescript" as const, version: "0.8.4", meets: true },
     { language: "javascript" as const, version: "0.8.3", meets: false },
     { language: "javascript" as const, version: "1.0.0", meets: true },
+    // PEP 440: a pre-release or a development release of 0.5.3 comes before it.
+    { language: "python" as const, version: "0.5.3rc1", meets: false },
+    { language: "python" as const, version: "0.5.3a1", meets: false },
+    { language: "python" as const, version: "0.5.3b2", meets: false },
+    { language: "python" as const, version: "0.5.3.dev0", meets: false },
+    { language: "python" as const, version: "0.5.3.dev0+local.bca139e", meets: false },
+    { language: "python" as const, version: "0.5.3-rc.1", meets: false },
+    { language: "python" as const, version: "0.5.3rc1.post1", meets: false },
+    // A post-release, a local label or a later release's pre-release comes after it.
+    { language: "python" as const, version: "0.5.3.post1", meets: true },
+    { language: "python" as const, version: "0.5.3.post1.dev0", meets: true },
+    { language: "python" as const, version: "0.5.3+local.bca139e", meets: true },
+    { language: "python" as const, version: "0.5.3.0", meets: true },
+    { language: "python" as const, version: "0.5.4rc1", meets: true },
+    { language: "python" as const, version: "0.5.10", meets: true },
+    { language: "python" as const, version: "1!0.1.0", meets: true },
+    { language: "python" as const, version: "0.5.2.post9", meets: false },
+    // semver: a pre-release of 0.8.4 comes before it, and build metadata doesn't count.
+    { language: "typescript" as const, version: "0.8.4-beta.1", meets: false },
+    { language: "typescript" as const, version: "0.8.4-rc.0", meets: false },
+    { language: "typescript" as const, version: "0.8.4-local.9a1af2b", meets: false },
+    { language: "typescript" as const, version: "0.8.4+local.9a1af2b", meets: true },
+    { language: "typescript" as const, version: "0.8.5-beta.1", meets: true },
+    { language: "typescript" as const, version: "0.8.10", meets: true },
+    { language: "javascript" as const, version: "0.8.4-local.9a1af2b", meets: false },
+    // A version neither scheme reads is refused.
+    { language: "python" as const, version: "unknown", meets: false },
+    { language: "typescript" as const, version: "0.8", meets: false },
+    { language: "typescript" as const, version: "", meets: false },
   ])("$language $version meets it: $meets", ({ language, version, meets }) => {
     expect(meetsGateFloor(language, version)).toBe(meets);
   });

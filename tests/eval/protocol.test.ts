@@ -189,7 +189,6 @@ describe("parseRunFile", () => {
         emitted_metrics: undefined,
         sdk_language: undefined,
         sdk_version: undefined,
-        metadata: undefined,
       },
     });
   });
@@ -204,7 +203,6 @@ describe("parseRunFile", () => {
       emitted_metrics: { q: ["q"] },
       sdk_language: "python",
       sdk_version: "0.5.3",
-      metadata: { branch: "main" },
     };
 
     const { recorded } = parseRunFile(JSON.stringify(file));
@@ -220,7 +218,6 @@ describe("parseRunFile", () => {
       emitted_metrics: { q: ["q"] },
       sdk_language: "python",
       sdk_version: "0.5.3",
-      metadata: { branch: "main" },
     });
     expect(parseRunFile(JSON.stringify({ ...file, emitted_metrics: null })).recorded).toMatchObject(
       { emitted_metrics: null },

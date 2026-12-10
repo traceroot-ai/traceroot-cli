@@ -31,7 +31,8 @@ import { EVALS_RUN_EXIT_CODES, INTERRUPTED_EXIT_CODES } from "../eval/exit-codes
 import { type EvalRunner, findEvalRunner } from "../eval/lookup.js";
 import {
   type Gate,
-  GATE_SDK_FLOORS,
+  type GateReason,
+  GATE_SDKS,
   baselineProblems,
   gateFloor,
   judgeGate,
@@ -47,6 +48,7 @@ import {
   type SavedEvaluation,
   type Upload,
   keptRun,
+  notCompleted,
   notUploaded,
   renderSummary,
   toDocument,
@@ -171,16 +173,23 @@ const HELP = [
   "threshold, belongs in an evaluation of its own. The baseline must have run every",
   "case in full, with no errors, and pass every check. The new run must have the",
   "same scorers, metrics and scorer policy, and pass every check, each verdict",
-  "recomputed from its scorer's threshold. It needs",
-  `${SDK_NAMES.python} ${GATE_SDK_FLOORS.python} or ${SDK_NAMES.typescript} ${GATE_SDK_FLOORS.typescript} or later. Under --gate:`,
+  "recomputed from its scorer's threshold. Cases given as a plain list to",
+  `${SDK_NAMES.typescript} are refused: give them as a Dataset. It needs`,
+  `${GATE_SDKS}, not a`,
+  "pre-release. Under --gate:",
   "  0    every required check passes",
   "  2    refused: --gate without --baseline, a run id, an SDK too old, or a",
   "       baseline or new run the gate can't judge, such as one whose checks or",
   "       scorer policy changed; there is no quality verdict",
-  "  4    no baseline run file at that path",
+  "  4    no baseline run file at that path; with --upload, also a 404 from",
+  "       TraceRoot",
   `  ${EVALS_RUN_EXIT_CODES.harness}   the evaluation couldn't run, or with --upload wasn't uploaded in full`,
   `  ${EVALS_RUN_EXIT_CODES.regressed}   a required check fails, errors or is missing`,
   `${EVALS_RUN_EXIT_CODES.regressed} outranks ${EVALS_RUN_EXIT_CODES.harness}, which outranks 2; each reason is printed.`,
+  "Only the exit code and --json's outcome say whether the run is accepted: the",
+  "gate's decision is the quality verdict, and can pass while the run exits",
+  `${EVALS_RUN_EXIT_CODES.harness}. A refusal before the evaluation runs, of the baseline or the SDK, still`,
+  "prints the --json document, with outcome refused and its gate block.",
   "",
   "--summary-file appends a Markdown summary of the run to the file, for a CI job's",
   'summary page: in GitHub Actions, pass "$GITHUB_STEP_SUMMARY". It leaves out case',
@@ -289,8 +298,8 @@ export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
   try {
     return await runAndReport(options);
   } catch (error) {
-    const scrubbed = withoutKeyInError(error, options.upload);
-    if (options.summaryFile !== undefined && scrubbed instanceof CliError) {
+    const scrubbedError = withoutKeyInError(error, options.upload);
+    if (options.summaryFile !== undefined && scrubbedError instanceof CliError) {
       // A short non-pass summary when the file can be written. When it can't, the error that
       // stopped the run is the one to report, with its own exit code.
       appendSummaryFile(
@@ -298,12 +307,33 @@ export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
         preflightSummary({
           file: options.file,
           gated: options.gate === true,
-          exitCode: scrubbed.exitCode,
-          message: scrubbed.message,
+          exitCode: scrubbedError.exitCode,
+          message: scrubbedError.message,
         }),
       );
     }
-    throw scrubbed;
+    if (options.json && scrubbedError instanceof RefusedBeforeRun) {
+      // As a gate refused after the run reports it: the document on stdout, and its exit code.
+      print(scrubbedError.report, options);
+      return scrubbedError.exitCode;
+    }
+    throw scrubbedError;
+  }
+}
+
+/**
+ * A gate refused before the evaluation ran: the baseline can't be one, or the SDK is too old to
+ * record what the gate reads. Human mode reports it as the usage error it is, on stderr. Under
+ * `--json` the command prints `report` instead, a document with no run and the refused `gate`, as
+ * for a gate refused after the run, so a reader of the document gets the refusal's reasons and
+ * codes. The report holds nothing the upload key can be in: it was built from runs scrubbed of it.
+ */
+class RefusedBeforeRun extends CliError {
+  constructor(
+    message: string,
+    readonly report: Report,
+  ) {
+    super(message, ExitCode.usage);
   }
 }
 
@@ -313,23 +343,33 @@ export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
  * field in a run file quotes the field's value, and a scorer can put the key in one.
  */
 function withoutKeyInError(error: unknown, upload: UploadAccess | null): unknown {
-  const key = upload?.apiKey;
-  if (key !== undefined && error instanceof Error) {
-    error.message = withoutClippedKey(redact(error.message, [makeSecret(key)]), key);
+  if (error instanceof Error) {
+    error.message = withoutKeys(error.message, uploadSecrets(upload));
   }
   return error;
 }
 
+/** The upload key, as the one secret to scrub from what the command prints: none without one. */
+function uploadSecrets(upload: UploadAccess | null): Secret[] {
+  return upload?.apiKey === undefined ? [] : [makeSecret(upload.apiKey)];
+}
+
 /**
- * `text` with a start of `key` that runs into a `...` clip marker scrubbed too. The run-file error
- * cuts a quoted value short, with `...`, before this sees it, so the key there can be whole but for
- * its last characters, which a scrub of the whole key misses. A start shorter than 8 characters is
- * left, as {@link redact} leaves a key that short.
+ * `text` scrubbed of each secret ({@link redact}), and of a start of one that runs into a `...`
+ * clip marker. A message that quotes a value cuts it short, with `...`, before this sees it, as the
+ * run-file error and the gate's reasons do, so the key there can be whole but for its last
+ * characters, which a scrub of the whole key misses. A start shorter than 8 characters is left, as
+ * {@link redact} leaves a key that short.
  */
-function withoutClippedKey(text: string, key: string): string {
-  let out = text;
-  for (let length = key.length - 1; length >= 8; length -= 1) {
-    out = out.split(`${key.slice(0, length)}...`).join("<redacted>...");
+function withoutKeys(text: string, secrets: readonly Secret[]): string {
+  let out = redact(text, secrets);
+  if (!out.includes("...")) {
+    return out;
+  }
+  for (const key of secrets.map((secret) => secret.reveal())) {
+    for (let length = key.length - 1; length >= 8; length -= 1) {
+      out = out.split(`${key.slice(0, length)}...`).join("<redacted>...");
+    }
   }
   return out;
 }
@@ -340,16 +380,19 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
   const file = resolve(cwd, options.file);
   requireFile(file, options.file);
   const gated = options.gate === true;
+  // The gate quotes names, values and errors from both runs in its reasons, cut short past a width,
+  // so it reads them scrubbed of the upload key: a key cut short there can't be scrubbed after.
+  const secrets = uploadSecrets(options.upload);
   const baseline = gated
-    ? readGateBaseline(options.baseline, cwd)
+    ? readGateBaseline(options.baseline, cwd, file, secrets)
     : options.baseline === undefined
       ? null
       : readBaseline(options.baseline, cwd);
   const upload = options.upload === null ? null : await checkUpload(options.upload, env, writers);
 
   const runner = await findRunner(options.file, cwd, env);
-  if (gated) {
-    requireGateCapableSdk(runner);
+  if (gated && baseline !== null) {
+    requireGateCapableSdk(runner, { file, baseline, upload, secrets });
   }
   // Which interpreter a Python file runs under is the one thing a venv mix-up hides.
   const under = runner.language === "python" ? ` (${clean(runner.argv[0])})` : "";
@@ -396,7 +439,7 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
       }
       report.failure = failure;
       failed = error;
-      compareFinished(report, outcome.evaluations, cwd);
+      compareFinished(report, outcome.evaluations, cwd, secrets);
       // A regression in what finished outranks the failure.
       report.outcome = report.outcome === "regressed" ? "regressed" : "failed";
       break;
@@ -409,7 +452,7 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
       report.runs = outcome.evaluations.map((event) => readSaved(event, cwd));
       break;
     case "completed":
-      compareFinished(report, outcome.evaluations, cwd);
+      compareFinished(report, outcome.evaluations, cwd, secrets);
       // A regression is the one finding that outranks an evaluation that wasn't uploaded. Under
       // --gate, an upload that may be missing results, or whose close TraceRoot didn't confirm,
       // isn't a complete upload either.
@@ -548,8 +591,18 @@ function readBaseline(ref: string, cwd: string): Baseline {
  * (src/eval/gate.ts), before anything runs. It is read from the path of its run file only: a run
  * id would read whatever run was last saved under it on this machine, not the reviewed one, and
  * the gate never picks the latest run. Each reason it can't be a baseline is listed.
+ *
+ * A wrong argument is a usage error: no `--baseline`, a run id or `latest`, a path that isn't a
+ * `.json` run file (2), or nothing at the path (4). A file there that can't be a baseline is the
+ * gate's refusal ({@link RefusedBeforeRun}), with its reasons, which come from the run scrubbed of
+ * `secrets`, as the gate reads it ({@link compareFinished}).
  */
-function readGateBaseline(ref: string | undefined, cwd: string): Baseline {
+function readGateBaseline(
+  ref: string | undefined,
+  cwd: string,
+  file: string,
+  secrets: readonly Secret[],
+): Baseline {
   if (ref === undefined) {
     throw new CliError(
       "`--gate` needs `--baseline <path>`: the path of the reviewed baseline's run file, <run id>.json",
@@ -564,46 +617,96 @@ function readGateBaseline(ref: string | undefined, cwd: string): Baseline {
   }
   if (!ref.endsWith(".json")) {
     throw new CliError(
-      `\`--gate\` takes the path of the baseline's run file, <run id>.json, not a run id: ${clean(ref)}`,
+      `\`--gate\` takes the path of the baseline's run file, <run id>.json: ${clean(ref)} is not a \`.json\` run file`,
       ExitCode.usage,
     );
   }
   const path = resolve(cwd, ref);
   const load = loadRun(path);
-  if (!load.ok) {
-    const code = load.reason === "missing" ? ExitCode.notFound : ExitCode.usage;
-    const message =
-      load.reason === "missing"
-        ? `no baseline run file at ${clean(ref)}`
-        : `can't read the baseline run: ${clean(load.message)}`;
-    throw new CliError(message, code);
+  if (!load.ok && load.reason === "missing") {
+    throw new CliError(`no baseline run file at ${clean(ref)}`, ExitCode.notFound);
   }
-  const problems = baselineProblems(load.run);
+  if (!load.ok) {
+    const message = withoutKeys(load.message, secrets);
+    throw refusedBeforeRun(`can't read the baseline run: ${clean(message)}`, {
+      file,
+      baseline: null,
+      secrets,
+      reasons: [{ effect: "refused", code: "baseline_unreadable", message }],
+    });
+  }
+  const baseline = { id: basename(path, ".json"), path, run: load.run };
+  const problems = baselineProblems(scrubbed(load.run, secrets));
   if (problems.length > 0) {
     const reasons = problems.map((problem) => `  - ${clean(problem.message)}`).join("\n");
-    throw new CliError(
-      `${clean(ref)} can't be a gate baseline, so nothing ran:\n${reasons}`,
-      ExitCode.usage,
-    );
+    throw refusedBeforeRun(`${clean(ref)} can't be a gate baseline, so nothing ran:\n${reasons}`, {
+      file,
+      baseline,
+      secrets,
+      reasons: problems,
+    });
   }
-  return { id: basename(path, ".json"), path, run: load.run };
+  return baseline;
 }
 
 /**
- * Refuses, before the evaluation runs, an SDK too old to record what the gate reads: a run of it
- * could never pass.
+ * Refuses, before the evaluation runs, an SDK too old to record what the gate reads, or a
+ * pre-release of the first one that does: a run of it could never pass, or could pass on what a
+ * release doesn't record.
  */
-function requireGateCapableSdk(runner: EvalRunner): void {
+function requireGateCapableSdk(
+  runner: EvalRunner,
+  refused: Omit<Refusal, "reasons" | "runner">,
+): void {
   if (meetsGateFloor(runner.language, runner.sdkVersion)) {
     return;
   }
   const sdk = SDK_NAMES[runner.language];
   const upgrade =
     runner.language === "python" ? `pip install -U ${sdk}` : `npm install ${sdk}@latest`;
-  throw new CliError(
-    `\`--gate\` needs ${sdk} ${gateFloor(runner.language)} or later, which records each scorer's policy and the metrics it gave in its run files; ${sdk} ${clean(runner.sdkVersion)} is installed, so nothing ran.\n\nUpgrade it (\`${upgrade}\`) and record the baseline again with it, or run without --gate.`,
-    ExitCode.usage,
-  );
+  const needs = `\`--gate\` needs ${sdk} ${gateFloor(runner.language)} or later, which records each scorer's policy and the metrics it gave in its run files; ${sdk} ${clean(runner.sdkVersion)} is installed, so nothing ran.`;
+  const fix = `Upgrade it (\`${upgrade}\`) and record the baseline again with it, or run without --gate.`;
+  throw refusedBeforeRun(`${needs}\n\n${fix}`, {
+    ...refused,
+    runner,
+    reasons: [{ effect: "refused", code: "sdk_too_old", message: `${needs} ${fix}` }],
+  });
+}
+
+/** What a gate refused before the evaluation ran is reported with. */
+interface Refusal {
+  file: string;
+  /** null when the baseline's file isn't a run file. */
+  baseline: Baseline | null;
+  /** The runner the lookup found. Absent when the refusal came before the lookup. */
+  runner?: EvalRunner;
+  /** The upload whose key TraceRoot accepted. Absent when the refusal came before the key check. */
+  upload?: Upload | null;
+  /** The upload key, which the baseline is scrubbed of for the document. */
+  secrets: readonly Secret[];
+  /** Each read from the runs scrubbed of `secrets`. */
+  reasons: GateReason[];
+}
+
+/**
+ * The refusal of a gate before the evaluation ran: the usage error human mode prints, carrying the
+ * `--json` document's report. No run was judged, so the gate block has no new run and no failing
+ * check, and the document has no run.
+ */
+function refusedBeforeRun(message: string, refusal: Refusal): RefusedBeforeRun {
+  const baseline = scrubbed(refusal.baseline, refusal.secrets);
+  return new RefusedBeforeRun(message, {
+    outcome: "refused",
+    file: refusal.file,
+    runner: refusal.runner ?? null,
+    runs: [],
+    baseline,
+    upload: refusal.upload ?? null,
+    verdict: null,
+    signal: null,
+    failure: null,
+    gate: refusedGate(baseline, refusal.reasons),
+  });
 }
 
 /** A run id is a plain name: no folder in it, and not `.` or `..`. */
@@ -724,18 +827,15 @@ interface KeptEvaluation {
 }
 
 /**
- * Finds the run the evaluation that failed kept: the one the `fatal` event names, or else one
- * whose event has no TraceRoot run id although its file records the id TraceRoot registered it
- * under ({@link keptRun}). An older SDK keeps none, and names none.
+ * Finds the run the evaluation that failed kept: the one the `fatal` event names, whatever its
+ * event says, or else one whose event has no TraceRoot run id although its file records the id
+ * TraceRoot registered it under ({@link keptRun}). An older SDK keeps none, and names none.
  */
 function keptEvaluation(
   fatal: Extract<RunOutcome, { outcome: "fatal" }>,
   cwd: string,
 ): KeptEvaluation | null {
   for (const event of fatal.evaluations) {
-    if (event.run_id !== null) {
-      continue;
-    }
     const saved = readSaved(event, cwd);
     if (keptRun(saved, fatal.local_run_id)) {
       return { event, registered: saved.run?.file.run_id ?? null };
@@ -766,9 +866,8 @@ function fatalMessage(
     return failed;
   }
   if (kept !== null) {
-    const registered = kept.registered === null ? "" : ` it registered as ${kept.registered}`;
     const before = fatal.evaluations.filter((event) => event !== kept.event).map(finishedBefore);
-    const saved = `The evaluation that failed, ${JSON.stringify(kept.event.name)}, ran every case and was saved on this machine as ${kept.event.local_run_id}, but it wasn't uploaded: TraceRoot didn't confirm completing the run${registered}.`;
+    const saved = `The evaluation that failed, ${JSON.stringify(kept.event.name)}, ran every case and was saved on this machine as ${kept.event.local_run_id}. ${notCompleted(kept.registered)}`;
     return `${failed}\n\n${[saved, ...before].join(" ")}`;
   }
   const finished = fatal.evaluations.map(finishedBefore);
@@ -857,12 +956,15 @@ function requireSaved(event: EvaluationCompletedEvent, cwd: string): ReadEvaluat
  * Reads the runs the finished evaluations saved into the report and, given a baseline, compares it
  * with the new run of its evaluation. Set the report's `failure` first: it changes what the
  * comparison says when the baseline's evaluation didn't finish. Under `--gate`, the gate judges the
- * new run too, and its decision stands for the verdict's outcome.
+ * new run too, and its decision stands for the verdict's outcome. The gate quotes both runs in its
+ * reasons, cut short past a width, where a cut key can't be scrubbed after, so it judges copies of
+ * both scrubbed of `secrets`, the upload key.
  */
 function compareFinished(
   report: Report,
   evaluations: EvaluationCompletedEvent[],
   cwd: string,
+  secrets: readonly Secret[],
 ): void {
   const runs = evaluations.map((event) => requireSaved(event, cwd));
   report.runs = runs;
@@ -870,7 +972,7 @@ function compareFinished(
     report.verdict = compareWithBaseline(report.baseline, runs, report.failure !== null);
     report.outcome = report.verdict.outcome;
     if (report.gate !== undefined) {
-      report.gate = gateOf(report.baseline, runs);
+      report.gate = gateOf(scrubbed(report.baseline, secrets), scrubbed(runs, secrets));
       report.outcome = GATE_OUTCOMES[report.gate.decision];
     }
   }
@@ -888,9 +990,15 @@ function gateOf(baseline: Baseline, runs: ReadEvaluation[]): Gate {
       only === undefined
         ? "no evaluation finished"
         : `the file ran ${runs.length} evaluations (${runs.map((saved) => JSON.stringify(saved.event.name)).join(", ")})`;
-    return refusedGate(baseline, `${ran}, and --gate judges a file that runs exactly one`);
+    return refusedGate(baseline, [
+      {
+        effect: "refused",
+        code: "evaluation_scope",
+        message: `${ran}, and --gate judges a file that runs exactly one`,
+      },
+    ]);
   }
-  return judgeGate(baseline, { run: only.run, path: only.path, event: only.event });
+  return judgeGate(baseline, only);
 }
 
 /**
@@ -943,12 +1051,14 @@ function print(report: Report, options: EvalsRunOptions): void {
 
 /**
  * The report as it is printed, with every string the run gave it scrubbed of the upload key: in
- * its runs, the baseline, the verdict and the failure. A task or scorer that calls a service with
- * the key can raise an error that quotes it, as one quoting a request's Authorization header does,
- * and the summary and the `--json` document print errors, case ids, names and reasons from the
- * run. The runner's own output is scrubbed as it is written ({@link runEvalRunner}); this does the
- * same for what the run saved. It runs before anything is formatted, so a value the summary clips
- * can't keep part of the key either. The verdict was made from the run as saved.
+ * its runs, the baseline, the verdict, the failure and the gate. A task or scorer that calls a
+ * service with the key can raise an error that quotes it, as one quoting a request's Authorization
+ * header does, and the summary and the `--json` document print errors, case ids, names and reasons
+ * from the run. The runner's own output is scrubbed as it is written ({@link runEvalRunner}); this
+ * does the same for what the run saved. It runs before anything is formatted, so a value the
+ * summary clips can't keep part of the key either. The verdict was made from the run as saved. The
+ * gate quotes the runs in its reasons as it judges them, cut short past a width, so it judged copies
+ * scrubbed already ({@link compareFinished}).
  */
 function withoutUploadKey(report: Report): Report {
   if (report.upload === null) {
@@ -961,23 +1071,31 @@ function withoutUploadKey(report: Report): Report {
     baseline: scrubbed(report.baseline, secrets),
     verdict: scrubbed(report.verdict, secrets),
     failure: scrubbed(report.failure, secrets),
+    ...(report.gate === undefined ? {} : { gate: scrubbed(report.gate, secrets) }),
   };
 }
 
 /**
- * A copy of plain data, as read from JSON, with each string scrubbed of `secrets`, an object's
- * property names included: a score's value can be an object keyed by any string.
+ * A copy of plain data, as read from JSON, with each string scrubbed of `secrets`
+ * ({@link withoutKeys}), an object's property names included: a score's value can be an object
+ * keyed by any string. Without secrets, the data itself.
  */
 function scrubbed<T>(value: T, secrets: readonly Secret[]): T {
+  if (secrets.length === 0) {
+    return value;
+  }
   if (typeof value === "string") {
-    return redact(value, secrets) as T;
+    return withoutKeys(value, secrets) as T;
   }
   if (Array.isArray(value)) {
     return value.map((item: unknown) => scrubbed(item, secrets)) as T;
   }
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [redact(key, secrets), scrubbed(item, secrets)]),
+      Object.entries(value).map(([key, item]) => [
+        withoutKeys(key, secrets),
+        scrubbed(item, secrets),
+      ]),
     ) as T;
   }
   return value;

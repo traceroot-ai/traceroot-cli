@@ -153,10 +153,10 @@ function gateLines(report: Report, gate: Gate | null, context: MarkdownContext):
   lines.push(
     "| | Baseline | New run |",
     "| --- | --- | --- |",
-    cells("Run", md(gate.baseline.local_run_id ?? "—"), md(gate.candidate?.local_run_id ?? "—")),
+    cells("Run", md(gate.baseline?.local_run_id ?? "—"), md(gate.candidate?.local_run_id ?? "—")),
     cells(
       "Run file",
-      md(displayPath(gate.baseline.path, context.cwd)),
+      gate.baseline === null ? "—" : md(displayPath(gate.baseline.path, context.cwd)),
       gate.candidate === null ? "—" : md(displayPath(gate.candidate.path, context.cwd)),
     ),
     cells(
@@ -166,7 +166,7 @@ function gateLines(report: Report, gate: Gate | null, context: MarkdownContext):
     ),
     cells(
       "SDK",
-      sdkText(gate.baseline.sdk, md),
+      gate.baseline === null ? "—" : sdkText(gate.baseline.sdk, md),
       gate.candidate === null ? "—" : sdkText(gate.candidate.sdk, md),
     ),
     cells(
