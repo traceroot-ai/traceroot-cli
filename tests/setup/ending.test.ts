@@ -128,10 +128,23 @@ describe("the optional integrations notice", () => {
     ]);
   });
 
+  it("uses the trimmed workspace ID in the link", () => {
+    const lines = integrationsNotice(
+      "https://web.example.test",
+      " \tw_1 \n",
+      new StringSink(false),
+    );
+    expect(lines.map(plain)).toContain(
+      "https://web.example.test/workspaces/w_1/settings/integrations",
+    );
+  });
+
   it.each([
     [undefined, "w_1"],
     ["https://web.example.test", undefined],
     ["https://web.example.test", ".."],
+    ["https://web.example.test", " . "],
+    ["https://web.example.test", " .. "],
     ["https://web.example.test", " "],
     ["https://web.example.test", "\ud800"],
     ["https:///web.example.test", "w_1"],

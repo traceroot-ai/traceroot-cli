@@ -37,11 +37,12 @@ export function integrationsNotice(
   workspaceId: string | undefined,
   sink: Sink = process.stderr,
 ): string[] {
+  const normalizedWorkspaceId = workspaceId?.trim();
   if (
     !uiBaseUrl ||
-    !workspaceId?.trim() ||
-    workspaceId === "." ||
-    workspaceId === ".." ||
+    !normalizedWorkspaceId ||
+    normalizedWorkspaceId === "." ||
+    normalizedWorkspaceId === ".." ||
     !/^https?:\/\/[^/]/i.test(uiBaseUrl) ||
     /[\s?#\\]/.test(uiBaseUrl)
   ) {
@@ -52,7 +53,7 @@ export function integrationsNotice(
   let segment: string;
   try {
     url = new URL(uiBaseUrl);
-    segment = encodeURIComponent(workspaceId);
+    segment = encodeURIComponent(normalizedWorkspaceId);
   } catch {
     return [];
   }
