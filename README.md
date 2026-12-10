@@ -483,9 +483,11 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
   (`run_mode` `full`), stores its payloads in full, no case raised, every scorer
   declares a version, every check is on every case, and each passes. Anything
   else exits `2` before the evaluation runs, with each reason.
-- **The file must run one evaluation**, and every check in it is required. A
-  metric whose scorer has no threshold, or direction `none`, gives no pass or
-  fail, so it isn't a check; the summary notes it.
+- **The file must run one evaluation, and every metric in it is a required
+  check.** A metric that gives no pass or fail, because its scorer declares no
+  threshold, or direction `none`, or because its value is text a threshold can't
+  judge, refuses the gate with exit `2`: put such a diagnostic metric in an
+  evaluation file of its own, which runs the task again without `--gate`.
 - **Each verdict is recomputed.** A true/false metric passes when it is true. A
   number passes when it meets its scorer's threshold in its scorer's direction,
   and the run's recorded verdict has to agree. A number the run recorded no
@@ -511,7 +513,8 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
   dependency it calls, isn't detected: require review of the scorer files.
 - **Counts and ids are checked.** The run file's counts must match its case
   lines, and the new run's file must match what the runner reported, so a case
-  file cut short can't pass.
+  file cut short can't pass. A new run that stores truncated payloads is refused
+  too, since its cases can't be matched to the baseline's in full.
 - **With `--upload`**, a run with results whose delivery the SDK couldn't
   confirm, or whose close TraceRoot didn't confirm, exits `17`. `--gate` never
   uploads on its own.

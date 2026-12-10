@@ -376,17 +376,45 @@ describe("a baseline the gate refuses", () => {
     expect(problems(run)).toEqual(["refused:schema"]);
   });
 
-  it("refuses a baseline with no required check", () => {
-    const run = changed("python", (copy) => {
-      dropScorer(copy, "route_ok");
-      dropScorer(copy, "tool_checks");
-      specOf(copy, "quality").threshold = undefined;
+  it("refuses a baseline metric whose scorer declares no threshold, naming it and where it goes", () => {
+    const latency = { key: "latency", name: "latency", version: "1", scorer_type: "code" };
+    const run = changed("python", (copy) =>
+      addScorer(copy, latency, { latency: [{ value: 120, passed: null }] }),
+    );
+
+    expect(baselineProblems(savedRun(run))).toEqual([
+      {
+        effect: "refused",
+        code: "no_verdict",
+        message: `"latency" of "latency" gives no pass or fail on 3 cases (first, case "${INVOICE}") of the baseline run, since its scorer declares no threshold, or direction "none": every check in a gated evaluation is required, so move the metric to an evaluation of its own`,
+      },
+    ]);
+  });
+
+  it("refuses a baseline metric whose scorer's direction is none, even with a threshold", () => {
+    const run = changed("typescript", (copy) => {
+      specOf(copy, "quality").direction = "none";
       for (const item of copy.cases) {
         scoreOf(copy, item.case_id, "quality").passed = null;
       }
     });
 
-    expect(problems(run)).toEqual(["refused:no_required_check"]);
+    expect(problems(run)).toEqual(["refused:no_verdict"]);
+  });
+
+  it("refuses a categorical value its scorer's threshold can't judge, saying where it goes", () => {
+    const tone = { key: "tone", name: "tone", version: "1", scorer_type: "code", threshold: 0.5 };
+    const run = changed("python", (copy) =>
+      addScorer(copy, tone, { tone: [{ value: "polite", passed: null }] }),
+    );
+
+    expect(baselineProblems(savedRun(run))).toEqual([
+      {
+        effect: "refused",
+        code: "no_verdict",
+        message: `"tone" of "tone" isn't a number or true/false its scorer's threshold can judge on 3 cases (first, case "${INVOICE}") of the baseline run, so it gives no pass or fail: every check in a gated evaluation is required, so move the metric to an evaluation of its own`,
+      },
+    ]);
   });
 });
 
@@ -640,33 +668,51 @@ describe("a new run the gate fails (exit 18)", () => {
     expect(result.failing).toHaveLength(12);
   });
 
-  it("fails a case whose diagnostic scorer raised, as an errored case", () => {
-    const latency = {
-      key: "latency",
-      name: "latency",
-      version: "1",
-      scorer_type: "code",
-      value_type: "numeric",
-    };
-    const before = changed("python", (run) =>
-      addScorer(run, latency, { latency: [{ value: 120, passed: null }] }),
-    );
+  it("fails a check whose scorer raised on one case, and the errored case", () => {
     const after = changed("python", (run) => {
-      addScorer(run, latency, { latency: [{ value: 120, passed: null }] });
       caseOf(run, REFUND).scores = caseOf(run, REFUND).scores.filter(
-        (score: Json) => score.scorer_name !== "latency",
+        (score: Json) => score.scorer_name !== "route_ok",
       );
       caseOf(run, REFUND).scorer_errors = [
-        { scorer_name: "latency", scorer_version: null, message: "boom" },
+        { scorer_name: "route_ok", scorer_version: null, message: "KeyError: 'route'" },
       ];
       recount(run);
     });
 
-    const result = gate(before, after);
+    const result = gate(syntheticRun("python"), after);
 
     expect(result.decision).toBe("fail");
-    expect(codes(result.reasons)).toEqual(["failed:errored_cases"]);
-    expect(result.failing).toEqual([]);
+    expect(codes(result.reasons)).toEqual(["failed:failing_checks", "failed:errored_cases"]);
+    expect(result.failing).toEqual([
+      {
+        case_id: REFUND,
+        scorer: "route_ok",
+        metric: "route_ok",
+        reason: "scorer_error",
+        value: null,
+        error: "KeyError: 'route'",
+      },
+    ]);
+  });
+
+  it("fails a check whose value the new run gives as text, which its threshold can't judge", () => {
+    const after = changed("python", (run) => {
+      Object.assign(scoreOf(run, INVOICE, "quality"), { value: "good", passed: null });
+    });
+
+    const result = gate(syntheticRun("python"), after);
+
+    expect(result.decision).toBe("fail");
+    expect(result.failing).toEqual([
+      {
+        case_id: INVOICE,
+        scorer: "quality",
+        metric: "quality",
+        reason: "unjudged",
+        value: "good",
+        error: null,
+      },
+    ]);
   });
 });
 
@@ -720,35 +766,23 @@ describe("a new run whose checks changed (exit 2, or 18 for a missing one)", () 
     ]);
   });
 
-  it("notes a metric with no threshold, which isn't a check, and refuses it once it judges", () => {
-    const latency = {
-      key: "latency",
-      name: "latency",
-      version: "1",
-      scorer_type: "code",
-      value_type: "numeric",
-    };
-    const before = changed("python", (run) =>
-      addScorer(run, latency, { latency: [{ value: 120, passed: null }] }),
-    );
-    const same = changed("python", (run) =>
-      addScorer(run, latency, { latency: [{ value: 340, passed: null }] }),
-    );
-    const judging = changed("python", (run) =>
-      addScorer(run, latency, { latency: [{ value: false, passed: false }] }),
-    );
+  it("refuses a new run whose scorer dropped its threshold, and fails its checks as unjudged", () => {
+    const after = changed("python", (run) => {
+      specOf(run, "quality").threshold = undefined;
+      for (const item of run.cases) {
+        scoreOf(run, item.case_id, "quality").passed = null;
+      }
+    });
 
-    const quiet = gate(before, same);
+    const result = gate(syntheticRun("python"), after);
 
-    expect(quiet.decision).toBe("pass");
-    expect(quiet.notes).toEqual([
-      {
-        code: "not_gated",
-        message:
-          '"latency" of "latency" gives no pass or fail (no threshold, or direction "none"), so it isn\'t a required check; a diagnostic metric belongs in an evaluation of its own',
-      },
+    expect(result.decision).toBe("refused");
+    expect(codes(result.reasons)).toEqual(["refused:policy_changed", "failed:failing_checks"]);
+    expect(result.failing.map((check) => check.reason)).toEqual([
+      "unjudged",
+      "unjudged",
+      "unjudged",
     ]);
-    expect(codes(gate(before, judging).reasons)).toEqual(["refused:newly_judged"]);
   });
 });
 

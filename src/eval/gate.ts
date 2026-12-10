@@ -79,15 +79,16 @@ export type GateReasonCode =
   | "uncovered"
   /** A required metric that isn't on every case of the baseline run. */
   | "conditional"
-  /** A metric that gives a pass or a fail on some cases and not others. */
-  | "mixed"
-  /** The baseline run has no required check at all. */
-  | "no_required_check"
+  /**
+   * A metric of the baseline run that gives no pass or fail: its scorer declares no threshold, or
+   * direction `none`, or its value isn't one a threshold can judge. Every check is required.
+   */
+  | "no_verdict"
   /** A case of the baseline run raised. */
   | "baseline_errors"
   /** A required check fails in the baseline run. */
   | "baseline_fails"
-  /** A required numeric check the baseline run gave no verdict, or no number. */
+  /** A numeric check its scorer's threshold judges, which the baseline run recorded no verdict for. */
   | "unjudged"
   /** A non-finite value of a required check in the baseline run. */
   | "non_finite"
@@ -103,8 +104,6 @@ export type GateReasonCode =
   | "policy_changed"
   /** A score's recorded version differs from the baseline's. */
   | "version_changed"
-  /** A metric the baseline gave no pass or fail now gives one. */
-  | "newly_judged"
   /** No single new run of the gated evaluation to judge. */
   | "evaluation_scope"
   /** A scorer only the baseline run declares. */
@@ -163,12 +162,10 @@ export interface FailingCheck {
  * - `source_differs`: a scorer's recorded source differs under an unchanged version, which a
  *   reformat, a comment or another binding in its module also causes;
  * - `unknown_field`: a policy field this CLI doesn't know, as a newer SDK writes, differs;
- * - `sdk_mismatch`: the runs were recorded by different SDKs or SDK versions;
- * - `not_gated`: a metric gives no pass or fail (no threshold, or direction `none`), so it isn't a
- *   required check.
+ * - `sdk_mismatch`: the runs were recorded by different SDKs or SDK versions.
  */
 export interface GateNote {
-  code: "source_differs" | "unknown_field" | "sdk_mismatch" | "not_gated";
+  code: "source_differs" | "unknown_field" | "sdk_mismatch";
   message: string;
 }
 
@@ -213,7 +210,7 @@ export interface GateCandidate {
  */
 export function baselineProblems(run: SavedRun): GateReason[] {
   const findings = new Findings();
-  analyseBaseline(run, findings, []);
+  analyseBaseline(run, findings);
   return findings.reasons;
 }
 
@@ -221,7 +218,7 @@ export function baselineProblems(run: SavedRun): GateReason[] {
 export function judgeGate(baseline: GateBaseline, candidate: GateCandidate): Gate {
   const findings = new Findings();
   const notes: GateNote[] = [];
-  const before = analyseBaseline(baseline.run, findings, notes);
+  const before = analyseBaseline(baseline.run, findings);
   const after = readRun(candidate.run, "new", findings);
   checkIdentity(candidate.run, candidate.event, findings);
   if (candidate.run.file.artifact.payloads === "truncated") {
@@ -373,10 +370,11 @@ interface RunModel {
 
 /** A baseline's model, with the checks it requires. */
 interface BaselineModel extends RunModel {
-  /** The required metrics, sorted, each with its owner. */
+  /**
+   * The required metrics, sorted, each with its owner: every metric of the run, but one that gives
+   * no pass or fail, which is refused.
+   */
   required: Map<string, string>;
-  /** The metrics that give no pass or fail, which aren't checks. */
-  diagnostic: Set<string>;
 }
 
 function the(side: Side): string {
@@ -547,7 +545,7 @@ function readOwnership(
       findings.uncovered(
         side,
         "uncovered",
-        `${quote(name)} gave no metric in ${who}, as when it raised on every case, so it has none of its checks`,
+        `${quote(name)} gave no metric in ${who}, as when it returned nothing or raised on every case, so it has none of its checks`,
       );
     }
   }
@@ -748,15 +746,12 @@ function truncatedMessage(side: Side): string {
 
 /**
  * Reads the baseline run: what {@link readRun} refuses, plus everything a baseline must be. It
- * ran every case to the end, stores its payloads in full, no case raised, every required check is
- * on every case and passes as its owner's policy judges it, and the run recorded each verdict the
- * policy gives. Notes each metric that gives no pass or fail.
+ * ran every case to the end, stores its payloads in full, no case raised, every metric gives a pass
+ * or a fail, every one is on every case and passes as its owner's policy judges it, and the run
+ * recorded each verdict the policy gives. Every check in a gated evaluation is required, so a
+ * diagnostic metric, which gives no pass or fail, belongs in an evaluation of its own.
  */
-function analyseBaseline(
-  run: SavedRun,
-  findings: Findings,
-  notes: GateNote[],
-): BaselineModel | null {
+function analyseBaseline(run: SavedRun, findings: Findings): BaselineModel | null {
   const incomparable = incomparableRunReason(run, "baseline");
   if (incomparable !== null) {
     findings.refuse("incomplete", incomparable);
@@ -779,18 +774,17 @@ function analyseBaseline(
     return null;
   }
   const required = new Map<string, string>();
-  const diagnostic = new Set<string>();
   const perCase = new PerCase();
   for (const [metric, owner] of model.ownerOf) {
     const spec = model.specs.get(owner) as Spec;
-    const kinds = new Set<Judgement["kind"]>();
+    let verdicts = true;
     for (const item of sortedCases(run.cases)) {
       const score = scoreNamed(item, metric);
       if (score === undefined) {
         continue;
       }
       const judgement = judge(score.value, spec);
-      kinds.add(judgement.kind);
+      verdicts &&= judgement.kind !== "diagnostic" && judgement.kind !== "unjudgeable";
       checkBaselineScore(
         item.case_id,
         score,
@@ -800,19 +794,9 @@ function analyseBaseline(
         perCase,
       );
     }
-    if (kinds.size === 1 && kinds.has("diagnostic")) {
-      diagnostic.add(metric);
-      notes.push({
-        code: "not_gated",
-        message: `${quote(metric)} of ${quote(owner)} gives no pass or fail (no threshold, or direction "none"), so it isn't a required check; a diagnostic metric belongs in an evaluation of its own`,
-      });
+    if (!verdicts) {
+      // Refused already, case by case: a metric that gives no pass or fail can't be a check.
       continue;
-    }
-    if (kinds.has("diagnostic")) {
-      findings.refuse(
-        "mixed",
-        `${quote(metric)} of ${quote(owner)} gives a pass or a fail on some cases of the baseline run and not on others`,
-      );
     }
     required.set(metric, owner);
     const absent = run.cases.filter((item) => scoreNamed(item, metric) === undefined);
@@ -825,13 +809,7 @@ function analyseBaseline(
     }
   }
   perCase.report(findings);
-  if (required.size === 0 && model.ownerOf.size > 0) {
-    findings.refuse(
-      "no_required_check",
-      "the baseline run has no required check: none of its metrics gives a pass or a fail",
-    );
-  }
-  return { ...model, required: sortedMap(required), diagnostic };
+  return { ...model, required: sortedMap(required) };
 }
 
 /** Refuses a baseline score that isn't a passing check whose verdict the run recorded right. */
@@ -854,13 +832,11 @@ function checkBaselineScore(
   }
   switch (judgement.kind) {
     case "diagnostic":
-      if (score.passed !== null) {
-        refuse(
-          "verdict_mismatch",
-          (cases) =>
-            `${what} is recorded with a pass or a fail ${cases} of the baseline run, which its owner's policy doesn't give`,
-        );
-      }
+      refuse(
+        "no_verdict",
+        (cases) =>
+          `${what} gives no pass or fail ${cases} of the baseline run, since its scorer declares no threshold, or direction "none": every check in a gated evaluation is required, so move the metric to an evaluation of its own`,
+      );
       return;
     case "non_finite":
       refuse(
@@ -871,9 +847,9 @@ function checkBaselineScore(
       return;
     case "unjudgeable":
       refuse(
-        "unjudged",
+        "no_verdict",
         (cases) =>
-          `${what} isn't a number its owner's threshold can judge ${cases} of the baseline run`,
+          `${what} isn't a number or true/false its scorer's threshold can judge ${cases} of the baseline run, so it gives no pass or fail: every check in a gated evaluation is required, so move the metric to an evaluation of its own`,
       );
       return;
     case "judged":
@@ -1020,9 +996,8 @@ function policyValue(field: string, value: unknown): unknown {
 
 /**
  * Compares the new run's required checks case by case with the baseline's, which all pass. Adds
- * each check that doesn't pass to `failing`, and refuses a score recorded under another version, a
- * recorded verdict the owner's policy contradicts, and a metric that gives no pass or fail in the
- * baseline and gives one now.
+ * each check that doesn't pass to `failing`, and refuses a score recorded under another version and
+ * a recorded verdict the owner's policy contradicts.
  */
 function compareCases(
   baseline: SavedRun,
@@ -1075,24 +1050,6 @@ function compareCases(
         );
       } else if (result !== null) {
         failing.push({ ...check, reason: result, value: score.value, error: null });
-      }
-    }
-    for (const metric of before.diagnostic) {
-      const score = scoreNamed(match, metric);
-      const owner = after.ownerOf.get(metric);
-      const spec = owner === undefined ? undefined : after.specs.get(owner);
-      if (
-        score !== undefined &&
-        spec !== undefined &&
-        judge(score.value, spec).kind !== "diagnostic"
-      ) {
-        perCase.refuse(
-          "newly_judged",
-          metric,
-          match.case_id,
-          (cases) =>
-            `${quote(metric)} gives a pass or a fail ${cases} of the new run, and none in the baseline run: that adds a check, which needs a new baseline`,
-        );
       }
     }
   }
