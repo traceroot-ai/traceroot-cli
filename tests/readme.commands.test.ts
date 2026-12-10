@@ -15,13 +15,19 @@ function runnableCommands(command: Command, path: string[] = []): string[] {
   });
 }
 
+/** The README's "## Commands" section, up to the next heading. */
+function commandsSection(readme: string): string {
+  const heading = "\n## Commands\n";
+  const start = readme.indexOf(heading);
+  if (start === -1) throw new Error('README.md has no "## Commands" heading');
+  const body = readme.slice(start + heading.length);
+  const end = body.search(/^#{2,6} /m);
+  return end === -1 ? body : body.slice(0, end);
+}
+
 /** The command each row of the README's Commands table names, without its arguments. */
 function documentedCommands(readme: string): string[] {
-  const section = readme.slice(
-    readme.indexOf("\n## Commands\n"),
-    readme.indexOf("\n### Creating things\n"),
-  );
-  return [...section.matchAll(/^\| `([^`]+)` \|/gm)].map((row) =>
+  return [...commandsSection(readme).matchAll(/^\| `([^`]+)` \|/gm)].map((row) =>
     (row[1] ?? "").replace(/\s*[<[].*$/, "").trim(),
   );
 }

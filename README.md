@@ -82,8 +82,9 @@ directly). The credential resolves in this priority order:
 The host resolves independently (`--host` > env file > `TRACEROOT_HOST_URL` >
 config > `./.env`) and defaults to `https://app.traceroot.ai`. Split dev setups
 (web app and API on different ports) can point login/token-mint at the web app
-with `--auth-host` / `TRACEROOT_AUTH_URL`. Each request times out after 30 seconds
-unless `--timeout <ms>` or `TRACEROOT_TIMEOUT_MS` sets another limit.
+with `--auth-host` / `TRACEROOT_AUTH_URL`. Requests time out after 30 seconds unless
+`--timeout <ms>` or `TRACEROOT_TIMEOUT_MS` sets another limit; a few checks in `setup`
+and `login` use fixed limits of their own.
 
 `traceroot login` runs the browser device flow by default and stores the session
 credential (`0600`) in your home config directory; with `--api-key` it validates
