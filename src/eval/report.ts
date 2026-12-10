@@ -45,7 +45,7 @@ const ERROR_WIDTH = 100;
  * model provider rejects the key, would otherwise bury the rest of the summary; the case file has
  * them all.
  */
-const LISTED_ERRORS = 10;
+export const LISTED_ERRORS = 10;
 
 /** An upload whose key TraceRoot accepted. */
 export interface Upload {
@@ -148,6 +148,11 @@ export interface Report {
    * for an interrupted run.
    */
   gate?: Gate | null;
+  /**
+   * Where `--summary-file` appended the Markdown summary, and why it couldn't, or null when it did.
+   * Absent without `--summary-file`.
+   */
+  summary_file?: { path: string; error: string | null };
 }
 
 /** The evaluations that finished without a TraceRoot run id. */
@@ -287,6 +292,7 @@ export function toDocument(report: Report): Record<string, unknown> {
           },
     failure: report.failure,
     ...(report.gate === undefined ? {} : { gate: report.gate }),
+    ...(report.summary_file === undefined ? {} : { summary_file: report.summary_file }),
     ...(report.outcome === "interrupted" ? { signal: report.signal } : {}),
   };
 }
@@ -465,7 +471,7 @@ function shownAsNewlyErrored(saved: SavedEvaluation, report: Report): ReadonlySe
 }
 
 /** A path as the summary prints it: relative to where the CLI ran, when it is under there. */
-function displayPath(path: string, cwd: string): string {
+export function displayPath(path: string, cwd: string): string {
   const under = relative(cwd, path);
   return under !== "" && !under.startsWith("..") && !isAbsolute(under) ? under : path;
 }
@@ -617,13 +623,19 @@ function failingCheckResult(check: FailingCheck): string {
   }
 }
 
-/** The SDK a run file says recorded it, such as `traceroot 0.5.3`. */
-function sdkText({ language, version }: Gate["baseline"]["sdk"]): string {
+/**
+ * The SDK a run file says recorded it, such as `traceroot 0.5.3`, its text made safe with `safe`
+ * for where it is printed.
+ */
+export function sdkText(
+  { language, version }: Gate["baseline"]["sdk"],
+  safe: (text: string) => string = clean,
+): string {
   const name =
     language === "python" || language === "typescript"
       ? SDK_NAMES[language]
-      : clean(language ?? "an unnamed SDK");
-  return `${name} ${version === null ? "of an unrecorded version" : clean(version)}`;
+      : safe(language ?? "an unnamed SDK");
+  return `${name} ${version === null ? "of an unrecorded version" : safe(version)}`;
 }
 
 /**
@@ -791,7 +803,7 @@ function missingResults(run: SavedRun | null): string[] {
  * close (`close_confirmed` false). A kept run looks the same in its event, and is told apart by
  * {@link keptRun}.
  */
-function unansweredRegistration(saved: SavedEvaluation, report: Report): boolean {
+export function unansweredRegistration(saved: SavedEvaluation, report: Report): boolean {
   const { event, run } = saved;
   return (
     event.run_id === null &&
@@ -802,7 +814,10 @@ function unansweredRegistration(saved: SavedEvaluation, report: Report): boolean
 }
 
 /** The link TraceRoot gave an uploaded run, or null for a run it never registered. */
-function uploadedRunUrl(event: EvaluationCompletedEvent, run: SavedRun | null): string | null {
+export function uploadedRunUrl(
+  event: EvaluationCompletedEvent,
+  run: SavedRun | null,
+): string | null {
   return event.run_id === null ? null : (run?.file.dashboard_url ?? null);
 }
 

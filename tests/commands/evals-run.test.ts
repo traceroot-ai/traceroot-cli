@@ -2522,6 +2522,174 @@ describe("evals run --gate", () => {
   });
 });
 
+describe("evals run --summary-file", () => {
+  const BASELINE = join("baselines", "routing.json");
+
+  function gatedProject(candidate = syntheticRun("python")): void {
+    pythonProject("0.5.3");
+    saveRunFiles(syntheticRun("python"), join(project, "baselines"), "routing");
+    syntheticFile("x_eval.py", candidate);
+  }
+
+  function summaryText(name = "summary.md"): string {
+    return readFileSync(join(project, name), "utf8");
+  }
+
+  it("appends the gate's summary, and a second run's after it", () => {
+    gatedProject();
+
+    const first = evalsRun(
+      "x_eval.py",
+      "--gate",
+      "--baseline",
+      BASELINE,
+      "--summary-file",
+      "summary.md",
+    );
+    const second = evalsRun(
+      "x_eval.py",
+      "--gate",
+      "--baseline",
+      BASELINE,
+      "--summary-file",
+      "summary.md",
+    );
+
+    expect(first.status).toBe(0);
+    expect(second.status).toBe(0);
+    const text = summaryText();
+    expect(text.match(/^### Evaluation gate: passed$/gm)).toHaveLength(2);
+    expect(text).toContain(
+      "x\\_eval\\.py exited 0.\n\n**Passed:** every required check passes against the reviewed baseline.\n",
+    );
+    expect(text).toContain("\n\n### Evaluation gate: passed\n");
+    // The summary on stdout is the usual one.
+    expect(first.stdout).toContain("Gate passed against baseline");
+    expect(first.stdout).not.toContain("###");
+  });
+
+  it("names the failing checks and keeps 18 when the summary can't be written", () => {
+    const candidate = syntheticRun("python");
+    Object.assign(scoreOf(candidate, PASSWORD, "quality"), { value: 0.5, passed: false });
+    gatedProject(candidate);
+    mkdirSync(join(project, "folder"));
+
+    const written = evalsRun(
+      "x_eval.py",
+      "--gate",
+      "--baseline",
+      BASELINE,
+      "--summary-file",
+      "summary.md",
+    );
+    const unwritten = evalsRun(
+      "x_eval.py",
+      "--gate",
+      "--baseline",
+      BASELINE,
+      "--summary-file",
+      "folder",
+    );
+
+    expect(written.status).toBe(18);
+    expect(summaryText()).toContain("| tc\\_password | quality | quality | fails: 0\\.5 |\n");
+    expect(unwritten.status).toBe(18);
+    expect(unwritten.stderr).toContain(
+      `error: couldn't write the summary to ${join(project, "folder")}: EISDIR`,
+    );
+  });
+
+  it("exits 17 when the summary can't be written, keeps the run, and says why in --json", () => {
+    gatedProject();
+
+    const human = evalsRun(
+      "x_eval.py",
+      "--gate",
+      "--baseline",
+      BASELINE,
+      "--summary-file",
+      join("missing", "summary.md"),
+    );
+    const machine = evalsRun(
+      "x_eval.py",
+      "--gate",
+      "--baseline",
+      BASELINE,
+      "--summary-file",
+      join("missing", "summary.md"),
+      "--json",
+    );
+
+    expect(human.status).toBe(17);
+    expect(human.stdout).toContain("Gate passed against baseline");
+    expect(human.stderr).toContain(
+      `error: couldn't write the summary to ${join(project, "missing", "summary.md")}: ENOENT`,
+    );
+    expect(machine.status).toBe(17);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "ok",
+      gate: { decision: "pass" },
+      summary_file: {
+        path: join(project, "missing", "summary.md"),
+        error: expect.stringContaining("ENOENT"),
+      },
+    });
+    expect(existsSync(join(project, ".traceroot", "eval", "runs", "run_second.json"))).toBe(true);
+  });
+
+  it("writes a short non-pass summary when the gate refuses before the evaluation runs", () => {
+    gatedProject();
+
+    const run = evalsRun(
+      "x_eval.py",
+      "--gate",
+      "--baseline",
+      "run_first",
+      "--summary-file",
+      "summary.md",
+    );
+
+    expect(run.status).toBe(2);
+    expect(summaryText()).toBe(
+      "### Evaluation gate: refused\n\nx\\_eval\\.py exited 2 before there was a run to judge: \\`\\-\\-gate\\` takes the path of the baseline's run file, &lt;run id&gt;\\.json, not a run id: run\\_first\n",
+    );
+    expect(runnerStarted()).toBe(false);
+  });
+
+  it("keeps the exit code of a refusal before the run when the summary can't be written either", () => {
+    gatedProject();
+
+    const run = evalsRun(
+      "x_eval.py",
+      "--gate",
+      "--baseline",
+      "latest",
+      "--summary-file",
+      join("missing", "s.md"),
+    );
+
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain("never picks the latest run");
+  });
+
+  it("writes a summary of an ordinary run too, and adds summary_file to --json only when given", () => {
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_first" });
+
+    const run = evalsRun("x_eval.py", "--summary-file", "summary.md", "--json");
+    const plain = evalsRun("x_eval.py", "--json");
+
+    expect(run.status).toBe(0);
+    expect(summaryText()).toContain(
+      "### Evaluation run: done\n\nx\\_eval\\.py exited 0.\n\n| Evaluation | Run | Cases | Errored | On TraceRoot |\n",
+    );
+    expect(json(run.stdout)).toMatchObject({
+      summary_file: { path: join(project, "summary.md"), error: null },
+    });
+    expect(json(plain.stdout)).not.toHaveProperty("summary_file");
+  });
+});
+
 describe("evals run's escaping", () => {
   /** Sets the terminal's title, then clears the screen. */
   const ESCAPE = "\u001b]0;pwned\u0007\u001b[2J";

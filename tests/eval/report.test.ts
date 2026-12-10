@@ -498,6 +498,7 @@ describe("the gate's part of the report", () => {
         decision: "fail",
         reasons: [{ effect: "failed", code: "failing_checks", message: "12 required checks fail" }],
         failing,
+        required: ["quality"],
         notes: [],
         baseline: baselineRun,
         candidate: { ...baselineRun, local_run_id: "run_a" },

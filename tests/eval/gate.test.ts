@@ -88,6 +88,7 @@ describe("the synthetic baseline", () => {
       decision: "pass",
       reasons: [],
       failing: [],
+      required: ["args_valid", "quality", "route_ok", "tool_called"],
       notes: [],
       baseline: { ...run, path: BASELINE_PATH },
       candidate: { ...run, path: NEW_PATH },
@@ -1062,6 +1063,7 @@ describe("refusedGate", () => {
         { effect: "refused", code: "evaluation_scope", message: "the file ran 2 evaluations" },
       ],
       failing: [],
+      required: [],
       notes: [],
       baseline: {
         local_run_id: SYNTHETIC_RUN_ID,

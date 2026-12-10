@@ -172,7 +172,7 @@ project-scoped and need none of this.
 | `evals list` | List the project's evaluations, newest first: how many runs each has and how its latest one ended. The `EVALUATION ID` column is what `evals runs list --evaluation-id` takes. `--limit <n>`, `--cursor <cursor>`, `--name <substring>` |
 | `evals runs list` | List evaluation runs, newest first, with the id each is read by. The row is identity and outcome only — counts and scores come from `evals runs get`. `--limit <n>`, `--cursor <cursor>`, `--evaluation-id <id>`, `--status <status>` |
 | `evals runs get <run-id>` | Show one run: the dataset version it pinned, how its cases came out, its per-scorer means and per-case cost and duration, and a link to open it. |
-| `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--gate`, accept the run only if every check passes against a reviewed baseline run file, as a required CI check. With `--upload`, also send the run and its traces to TraceRoot. `--baseline <run id or path>`, `--gate`, `--upload` |
+| `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--gate`, accept the run only if every check passes against a reviewed baseline run file, as a required CI check. With `--upload`, also send the run and its traces to TraceRoot. With `--summary-file`, also append a Markdown summary for a CI job. `--baseline <run id or path>`, `--gate`, `--upload`, `--summary-file <path>` |
 | `skills list` | List first-party traceroot skills and install status across supported agents. |
 | `skills install [skill]` | Copy a bundled skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
 | `instrument` | Generate an agent-ready prompt to add traceroot tracing to this repo. Prompts for missing agent/output path in an interactive terminal. `--agent <agent>`, `--print`, `--output <path>`, `--force` |
@@ -526,7 +526,8 @@ that recorded each run. Under `--json`, `gate` holds the `decision` (`pass`,
 `failed`, a `code` and a `message`), the `failing` checks (each with its
 `case_id`, `scorer`, `metric`, `reason`, `value` and `error`), the `notes`, and
 the `baseline` and `candidate` runs, each with its own `local_run_id`, its
-`path` and its `sdk` (`language` and `version`). It's null for an interrupted
+`path` and its `sdk` (`language` and `version`), and the `required` checks: the
+baseline's metrics, which every case has to give. It's null for an interrupted
 run. `outcome` is `ok` only when the gate passed, `regressed` when it failed and
 `refused` when it couldn't judge the run.
 
@@ -540,6 +541,44 @@ run. `outcome` is `ok` only when the gate passed, `regressed` when it failed and
 
 `18` outranks `17`, which outranks `2`, and every reason is still reported.
 Cancellation exits `130`, `143` or `129`, as without `--gate`.
+
+### A summary for the CI job
+
+`--summary-file <path>` appends a Markdown summary of the run to a file, apart
+from what the command prints. GitHub Actions shows what a step appends to
+`$GITHUB_STEP_SUMMARY` on the run's page:
+
+```sh
+traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triage.json \
+  --summary-file "$GITHUB_STEP_SUMMARY"
+```
+
+- **It appends**, after a blank line, so a job that runs two evaluation files
+  keeps both summaries. It never creates a folder.
+- **Under `--gate`** it gives the decision, both runs side by side (run id, run
+  file, evaluation, the SDK and version that recorded each, cases, and where
+  TraceRoot shows each), the required checks, the failing checks case by case,
+  the reasons for a failure or a refusal, and the notes, an SDK mismatch among
+  them. Without `--gate` it lists each evaluation and the comparison with
+  `--baseline`, when one was given.
+- **What stopped the run is kept apart** from what the checks came to: a runner
+  failure, an interrupt, and anything that kept a run from TraceRoot, such as a
+  run saved on this machine because TraceRoot didn't confirm completing it.
+- **Links come only from the run files.** A run that wasn't uploaded, or that
+  TraceRoot gave no link, says so; a link is never built from an id, and one
+  that isn't `http` or `https` is left out.
+- **It leaves out what a run may hold that the job's readers shouldn't see**:
+  case inputs, outputs and expected values, the messages of what a task or a
+  scorer raised (the case file has them), and the API key. Every value from a
+  run is escaped for Markdown and HTML, and each list stops after ten rows or
+  twenty reasons, so the summary stays far below GitHub's 1 MiB limit for a step.
+- **A run that stops before there is a run to judge**, such as a refused
+  baseline, appends a short summary with the error's first line, when the file
+  can be written, and exits as it would without `--summary-file`.
+- **A summary that can't be written exits `17`**, with `error: couldn't write
+  the summary …`, unless a check failed (`18`) or the run was interrupted. The
+  run is still saved. Under `--json` the document has `summary_file`: its
+  `path`, and the `error`, null when the summary was written.
 
 ### Exit codes
 
