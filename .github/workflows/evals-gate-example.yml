@@ -1,0 +1,194 @@
+name: Evals gate example
+
+# `traceroot evals run --gate` as a required check, on the two example projects in
+# tests/smoke/evals/gate: one job per language, each gating one evaluation file against the
+# reviewed baseline pair committed beside it.
+#
+# Trust model. On pull_request, this workflow, the evaluation file, its scorers and the install
+# steps all come from the pull request, so the gate catches an accidental regression, not an author
+# who edits the gate. The control is required review: CODEOWNERS on .github/workflows/**, the
+# evaluation and scorer files and the baseline pairs, enforced by branch protection or a ruleset
+# with no admin bypass. The baseline pair is read from a checkout of the base commit, and a pull
+# request that changes it is gated against its own new pair, which that review approves.
+#
+# It needs no secret, so a pull request from a fork runs the same way. A project whose task needs a
+# model key has to fail when the key isn't there, never skip; and candidate code never runs under
+# pull_request_target.
+#
+# It runs in merge queues too: without the merge_group trigger, a required check never reports
+# there.
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The first releases that record what the gate reads in their run files. Until they are
+  # published, installing them fails and so does the job: blocked, never skipped.
+  TRACEROOT_PYTHON_SDK: "0.5.3"
+  TRACEROOT_TYPESCRIPT_SDK: "0.8.4"
+  TSX_VERSION: "4.23.15"
+
+jobs:
+  gate:
+    name: Evals gate (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: python
+            project: tests/smoke/evals/gate/python
+            file: evals/routing_eval.py
+          - language: typescript
+            project: tests/smoke/evals/gate/typescript
+            file: evals/routing.eval.ts
+    env:
+      PROJECT: ${{ matrix.project }}
+      EVAL_FILE: ${{ matrix.file }}
+      # The reviewed baseline pair, relative to the project: this run file and its .cases.jsonl.
+      BASELINE: baselines/routing.json
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: candidate
+          persist-credentials: false
+
+      - name: Find the base commit
+        id: base
+        env:
+          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          base="${PULL_REQUEST_BASE:-$MERGE_GROUP_BASE}"
+          if [ -z "$base" ]; then
+            echo "::error::This event names no base commit, so there is no reviewed baseline to gate against."
+            exit 1
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the base commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.base.outputs.sha }}
+          path: base
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: candidate/package-lock.json
+
+      - if: matrix.language == 'python'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Build the CLI from the pull request
+        working-directory: candidate
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install the pinned traceroot
+        if: matrix.language == 'python'
+        working-directory: candidate/${{ matrix.project }}
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --quiet --disable-pip-version-check \
+            "traceroot==$TRACEROOT_PYTHON_SDK"
+
+      - name: Install the pinned @traceroot-ai/traceroot
+        if: matrix.language == 'typescript'
+        working-directory: candidate/${{ matrix.project }}
+        run: |
+          npm install --no-save --no-audit --no-fund --ignore-scripts \
+            "@traceroot-ai/traceroot@$TRACEROOT_TYPESCRIPT_SDK" "tsx@$TSX_VERSION"
+
+      - name: Choose the baseline pair
+        id: baseline
+        run: |
+          candidate_run="$GITHUB_WORKSPACE/candidate/$PROJECT/$BASELINE"
+          base_run="$GITHUB_WORKSPACE/base/$PROJECT/$BASELINE"
+          candidate_cases="${candidate_run%.json}.cases.jsonl"
+          base_cases="${base_run%.json}.cases.jsonl"
+          if cmp -s "$candidate_run" "$base_run" && cmp -s "$candidate_cases" "$base_cases"; then
+            echo "Gating against the base commit's baseline pair."
+            run="$base_run"
+          else
+            # The pull request adds or replaces the pair: it is gated against its own new pair,
+            # which its required review approves. A pair that is gone fails the gate (exit 4).
+            echo "::notice::This change replaces the baseline pair, so it is gated against its own pair."
+            run="$candidate_run"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "cases=${run%.json}.cases.jsonl" >> "$GITHUB_OUTPUT"
+
+      - name: Run the gate
+        working-directory: candidate/${{ matrix.project }}
+        env:
+          BASELINE_RUN: ${{ steps.baseline.outputs.run }}
+        run: |
+          mkdir -p .traceroot/eval
+          node "$GITHUB_WORKSPACE/candidate/bin/traceroot.mjs" evals run "$EVAL_FILE" \
+            --gate --baseline "$BASELINE_RUN" \
+            --summary-file "$GITHUB_STEP_SUMMARY" \
+            --json | tee .traceroot/eval/gate.json
+
+      - name: Check that both run files exist
+        if: always()
+        working-directory: candidate/${{ matrix.project }}
+        env:
+          BASELINE_RUN: ${{ steps.baseline.outputs.run }}
+          BASELINE_CASES: ${{ steps.baseline.outputs.cases }}
+        run: |
+          new_run=$(node -e '
+            const fs = require("node:fs");
+            try {
+              const document = JSON.parse(fs.readFileSync(".traceroot/eval/gate.json", "utf8"));
+              console.log(document.runs?.[0]?.path ?? "");
+            } catch {
+              console.log("");
+            }')
+          missing=0
+          files=("$BASELINE_RUN" "$BASELINE_CASES")
+          if [ -n "$new_run" ]; then
+            files+=("$new_run" "${new_run%.json}.cases.jsonl")
+          else
+            echo "::error::The gate saved no new run."
+            missing=1
+          fi
+          for file in "${files[@]}"; do
+            if [ -z "$file" ] || [ ! -f "$file" ]; then
+              echo "::error::A run file is missing: ${file:-the baseline pair}"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Keep the run files
+        # Kept whatever the gate decided. When the gate refused before the evaluation ran, there is
+        # no new run, and this step's own error is expected. The files hold every case's input,
+        # output and expected value: the artifact is visible to whoever can read this repository's
+        # runs.
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: evals-gate-${{ matrix.language }}
+          path: |
+            candidate/${{ matrix.project }}/.traceroot/eval/
+            ${{ steps.baseline.outputs.run }}
+            ${{ steps.baseline.outputs.cases }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14

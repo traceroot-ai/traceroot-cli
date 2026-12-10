@@ -542,6 +542,13 @@ run. `outcome` is `ok` only when the gate passed, `regressed` when it failed and
 `18` outranks `17`, which outranks `2`, and every reason is still reported.
 Cancellation exits `130`, `143` or `129`, as without `--gate`.
 
+`.github/workflows/evals-gate-example.yml` runs the gate as a required check on
+the two example projects in `tests/smoke/evals/gate`, one job per language, on
+pull requests and in merge queues. It reads the baseline pair from a checkout of
+the base commit, gates a change that replaces the pair against its own new pair,
+appends each job's summary with `--summary-file "$GITHUB_STEP_SUMMARY"`, and
+keeps both runs as an artifact.
+
 ### A summary for the CI job
 
 `--summary-file <path>` appends a Markdown summary of the run to a file, apart
