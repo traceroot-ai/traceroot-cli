@@ -2626,15 +2626,92 @@ describe("evals run --summary-file", () => {
       `error: couldn't write the summary to ${join(project, "missing", "summary.md")}: ENOENT`,
     );
     expect(machine.status).toBe(17);
+    // The outcome says what the exit code says: a gate that passed, then a failure of the harness.
     expect(json(machine.stdout)).toMatchObject({
-      outcome: "ok",
+      outcome: "failed",
       gate: { decision: "pass" },
+      failure: {
+        kind: "summary_file",
+        message: expect.stringContaining(
+          `couldn't write the summary to ${join(project, "missing", "summary.md")}: ENOENT`,
+        ),
+      },
       summary_file: {
         path: join(project, "missing", "summary.md"),
         error: expect.stringContaining("ENOENT"),
       },
     });
     expect(existsSync(join(project, ".traceroot", "eval", "runs", "run_second.json"))).toBe(true);
+  });
+
+  it("exits 17 with outcome failed for a refused gate whose summary can't be written", () => {
+    const candidate = syntheticRun("python");
+    candidate.file.scorer_specs[2].threshold = 0.5;
+    gatedProject(candidate);
+
+    const run = evalsRun(
+      "x_eval.py",
+      "--gate",
+      "--baseline",
+      BASELINE,
+      "--summary-file",
+      join("missing", "summary.md"),
+      "--json",
+    );
+
+    expect(run.status).toBe(17);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "failed",
+      gate: { decision: "refused" },
+      failure: { kind: "summary_file" },
+      summary_file: { error: expect.stringContaining("ENOENT") },
+    });
+  });
+
+  it("exits 18 with outcome regressed for a failing gate whose summary can't be written", () => {
+    const candidate = syntheticRun("python");
+    Object.assign(scoreOf(candidate, PASSWORD, "quality"), { value: 0.5, passed: false });
+    gatedProject(candidate);
+
+    const run = evalsRun(
+      "x_eval.py",
+      "--gate",
+      "--baseline",
+      BASELINE,
+      "--summary-file",
+      join("missing", "summary.md"),
+      "--json",
+    );
+
+    expect(run.status).toBe(18);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "regressed",
+      gate: { decision: "fail" },
+      failure: null,
+      summary_file: { error: expect.stringContaining("ENOENT") },
+    });
+  });
+
+  it("keeps a runner failure as the failure when the summary can't be written either", () => {
+    gatedProject();
+    syntheticFile("x_eval.py", syntheticRun("python"), { exit: 1 });
+
+    const run = evalsRun(
+      "x_eval.py",
+      "--gate",
+      "--baseline",
+      BASELINE,
+      "--summary-file",
+      join("missing", "summary.md"),
+      "--json",
+    );
+
+    expect(run.status).toBe(17);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "failed",
+      failure: { kind: "crashed" },
+      summary_file: { error: expect.stringContaining("ENOENT") },
+    });
   });
 
   it("writes a short non-pass summary when the gate refuses before the evaluation runs", () => {
@@ -2656,21 +2733,38 @@ describe("evals run --summary-file", () => {
     expect(runnerStarted()).toBe(false);
   });
 
-  it("keeps the exit code of a refusal before the run when the summary can't be written either", () => {
-    gatedProject();
+  it.each([
+    {
+      refusal: "latest as the baseline",
+      baseline: "latest",
+      status: 2,
+      says: "never picks the latest run",
+    },
+    {
+      refusal: "a baseline path with nothing at it",
+      baseline: join("baselines", "nope.json"),
+      status: 4,
+      says: "no baseline run file at",
+    },
+  ])(
+    "keeps the exit code of $refusal, before any run, when the summary can't be written either",
+    ({ baseline, status, says }) => {
+      gatedProject();
 
-    const run = evalsRun(
-      "x_eval.py",
-      "--gate",
-      "--baseline",
-      "latest",
-      "--summary-file",
-      join("missing", "s.md"),
-    );
+      const run = evalsRun(
+        "x_eval.py",
+        "--gate",
+        "--baseline",
+        baseline,
+        "--summary-file",
+        join("missing", "s.md"),
+      );
 
-    expect(run.status).toBe(2);
-    expect(run.stderr).toContain("never picks the latest run");
-  });
+      expect(run.status).toBe(status);
+      expect(run.stderr).toContain(says);
+      expect(runnerStarted()).toBe(false);
+    },
+  );
 
   it("writes a summary of an ordinary run too, and adds summary_file to --json only when given", () => {
     pythonProject();

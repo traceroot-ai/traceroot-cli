@@ -445,7 +445,8 @@ record it), the baseline, a `verdict`
 with `newly_failing` (each with its `reason`), `newly_errored`, `changed`,
 `not_comparable_reason` and `payloads`, and `failure`. `failure` is null unless
 the runner failed after some evaluations finished; then it holds the failure's
-`kind` (the runner's own, or `crashed`) and `message`, the text of the `error:`
+`kind` (the runner's own, `crashed`, or `summary_file` for a `--summary-file`
+that couldn't be written) and `message`, the text of the `error:`
 line human mode prints, plus `local_run_id` when the evaluation that failed kept
 its run, and `outcome` is `failed`, or `regressed` when one of the evaluations
 that finished regressed. Under `--gate` the document also has `gate` (see
@@ -585,7 +586,10 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
 - **A summary that can't be written exits `17`**, with `error: couldn't write
   the summary …`, unless a check failed (`18`) or the run was interrupted. The
   run is still saved. Under `--json` the document has `summary_file`: its
-  `path`, and the `error`, null when the summary was written.
+  `path`, and the `error`, null when the summary was written. When the write
+  failure makes the exit `17`, `outcome` is `failed` and, unless the runner
+  failed too, `failure` has `kind` `summary_file`; a gate that failed keeps
+  `regressed` and `18`.
 
 ### Exit codes
 

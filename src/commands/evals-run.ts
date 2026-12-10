@@ -83,6 +83,9 @@ const RUNS_DIR = join(".traceroot", "eval", "runs");
 /** The `kind` of `fatal` both runners report an evaluation that failed partway with. */
 const HARNESS_ERROR = "harness_error";
 
+/** The `kind` of the failure that is a `--summary-file` the CLI couldn't write. */
+const SUMMARY_FILE_FAILURE = "summary_file";
+
 /**
  * What both runners' message says when an uploaded run's cases aren't a `Dataset`, such as a plain
  * list: they report a run against a dataset TraceRoot has, and publish only a `Dataset` to it.
@@ -428,11 +431,17 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
     const error = appendSummaryFile(path, markdownSummary(printed, { cwd, exitCode: code }));
     printed.summary_file = { path, error };
     if (error !== null) {
-      unwritten = harness(`couldn't write the summary to ${clean(path)}: ${clean(error)}`);
+      const message = `couldn't write the summary to ${path}: ${error}`;
+      unwritten = harness(cleanLines(message));
       // A summary that can't be written is a failure of the harness, which a regression and an
-      // interrupt outrank, and which outranks everything else.
+      // interrupt outrank, and which outranks everything else. The outcome says the same as the
+      // exit code, and the failure names the summary when nothing else failed.
       if (code !== EVALS_RUN_EXIT_CODES.regressed && report.outcome !== "interrupted") {
         code = EVALS_RUN_EXIT_CODES.harness;
+        if (printed.outcome !== "not_uploaded") {
+          printed.outcome = "failed";
+        }
+        printed.failure ??= { kind: SUMMARY_FILE_FAILURE, message };
       }
     }
   }
