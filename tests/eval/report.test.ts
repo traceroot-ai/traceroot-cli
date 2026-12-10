@@ -35,7 +35,6 @@ const NOTHING_RECORDED: RecordedFields = {
   emitted_metrics: undefined,
   sdk_language: undefined,
   sdk_version: undefined,
-  metadata: undefined,
 };
 
 function sink(): Sink & { text: string } {
@@ -419,19 +418,25 @@ describe("renderSummary for an uploaded run", () => {
     return { ...base, runs, outcome: "failed", failure };
   }
 
-  it("says a kept run was saved here and not uploaded, never that its registration went unanswered", () => {
-    for (const [registered, there] of [
-      ["evr_1", " it registered as evr_1, so that run may still show as running there"],
-      [null, ""],
+  it("says a kept run was saved here and may be on TraceRoot already, never that its registration went unanswered", () => {
+    for (const [registered, run] of [
+      ["evr_1", "the run it registered as evr_1"],
+      [null, "the run"],
     ] as const) {
       const report = kept(registered);
 
       const text = summary(report);
 
       expect(text).toContain(
-        `Saved "agent" on this machine as run_a, but it wasn't uploaded: TraceRoot didn't confirm completing the run${there}.\n`,
+        `Saved "agent" on this machine as run_a. TraceRoot didn't confirm completing ${run}: its results may already be there, shown as running (or completed, if only the reply was lost).\n`,
       );
-      for (const wrong of ["Uploaded", "registering", "Not uploaded", "local=True"]) {
+      for (const wrong of [
+        "Uploaded",
+        "registering",
+        "Not uploaded",
+        "local=True",
+        "wasn't uploaded",
+      ]) {
         expect(text).not.toContain(wrong);
       }
       expect((toDocument(report) as { runs: unknown[] }).runs[0]).toMatchObject({
@@ -447,9 +452,26 @@ describe("renderSummary for an uploaded run", () => {
 
     const text = summary(report);
 
-    expect(text).toContain('Saved "agent" on this machine as run_a, but it wasn\'t uploaded');
+    expect(text).toContain(
+      'Saved "agent" on this machine as run_a. TraceRoot didn\'t confirm completing the run it registered as evr_1',
+    );
     expect(text).not.toContain("registering");
     expect(text).not.toContain("Not uploaded");
+  });
+
+  it("takes the run the failure names as kept even when its event has a TraceRoot run id", () => {
+    const base = kept("evr_1");
+    const report = {
+      ...base,
+      runs: base.runs.map((saved) => ({ ...saved, event: { ...saved.event, run_id: "evr_1" } })),
+    };
+
+    const text = summary(report);
+
+    expect(text).toContain(
+      'Saved "agent" on this machine as run_a. TraceRoot didn\'t confirm completing the run it registered as evr_1',
+    );
+    expect(text).not.toContain("Uploaded");
   });
 
   it("says nothing more when every result reached TraceRoot, and has no counts for a local run", () => {
@@ -481,6 +503,56 @@ describe("the gate's part of the report", () => {
       "gate",
     );
     expect(toDocument(gated(null))).toMatchObject({ gate: null });
+  });
+
+  it("escapes a reason and a note, which can quote a name or a version from the run", () => {
+    const text = rawSummary(
+      gated({
+        decision: "refused",
+        reasons: [
+          {
+            effect: "refused",
+            code: "builder_judge",
+            message: "its derived version (cfg_\u001b[2Jx) doesn't cover the builder",
+          },
+        ],
+        failing: [],
+        notes: [{ code: "unknown_field", message: "\u001b]0;pwned\u0007 differs" }],
+        baseline: baselineRun,
+        candidate: { ...baselineRun, local_run_id: "run_a" },
+      }),
+    );
+
+    expect(text).toContain("  - its derived version (cfg_\\u001b[2Jx) doesn't cover the builder\n");
+    expect(text).toContain("  - \\u001b]0;pwned\\u0007 differs\n");
+    expect(text).not.toContain("\u001b[2J");
+    expect(text).not.toContain("\u0007");
+  });
+
+  it("prints a refusal that names no baseline run, as for a baseline file that isn't a run file", () => {
+    const refusal: Report = {
+      ...gated({
+        decision: "refused",
+        reasons: [{ effect: "refused", code: "baseline_unreadable", message: "not a run file" }],
+        failing: [],
+        notes: [],
+        baseline: null,
+        candidate: null,
+      }),
+      runs: [],
+      runner: null,
+      outcome: "refused",
+    };
+
+    expect(summary(refusal)).toBe(
+      "Gate refused against the baseline, so there is no quality verdict:\n  - not a run file\n",
+    );
+    expect(toDocument(refusal)).toMatchObject({
+      outcome: "refused",
+      sdk: null,
+      runs: [],
+      gate: { decision: "refused", baseline: null, candidate: null },
+    });
   });
 
   it("lists the first ten failing checks and counts the rest, leaving them to --json", () => {

@@ -390,9 +390,10 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
   either.** The command exits `17` with the runner's message; rerun without
   `--upload` to check the evaluation locally. When every case ran and only
   completing the run on TraceRoot failed, an SDK that keeps such a run saves it
-  here: the summary and the error say it was saved on this machine and not
-  uploaded, and name the run TraceRoot registered, which may still show as
-  running there. The command still exits `17`. An older SDK keeps no run then.
+  here: the summary and the error say it was saved on this machine, and that
+  TraceRoot didn't confirm completing the run it registered, whose results may
+  already be there, shown as running (or completed, if only the reply was lost).
+  The command still exits `17`. An older SDK keeps no run then.
 - **The evaluations that finished before a failure keep their runs.** In a file
   with several evaluations, a later one failing doesn't undo an earlier one: its
   run stays saved here, and uploaded unless it finished without a TraceRoot run
@@ -471,14 +472,23 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
 ```
 
 - **`--baseline` is the path of the run file**, `<run id>.json`, with its
-  `.cases.jsonl` beside it. A run id, `latest`, or `--gate` without `--baseline`
-  exits `2`, and a path with nothing at it exits `4`, before anything runs. The
-  file may be renamed: the gate names the baseline by the id its file records.
+  `.cases.jsonl` beside it. A run id, `latest`, a path that isn't a `.json` run
+  file, or `--gate` without `--baseline` exits `2`, and a path with nothing at it
+  exits `4`, before anything runs. The file may be renamed: the gate names the
+  baseline by the id its file records.
 - **It needs an SDK that records what the gate reads** in its run files: each
   scorer's policy, the metrics each scorer gave, and the SDK's language and
   version. That is traceroot 0.5.3 or @traceroot-ai/traceroot 0.8.4 or later, for
-  the baseline and the new run. An older SDK is refused with exit `2` before the
-  evaluation runs.
+  the baseline and the new run. An older SDK, or a pre-release of one of these
+  (`0.5.3rc1`, `0.5.3.dev0`, `0.8.4-beta.1`), is refused with exit `2` before the
+  evaluation runs. A local build labelled with the release and a local label
+  (`0.5.3+local.abc`, `0.8.4+abc`) counts as the release.
+- **The cases have to be a `Dataset` for @traceroot-ai/traceroot.** It records
+  cases given as a plain list under a revision that counts them (`local-3`), so
+  a case edited in place, such as in its metadata, can't be told from the
+  reviewed one. A run with such a revision, the baseline's or the new one's, is
+  refused with exit `2`. traceroot's revision for a plain list hashes the cases,
+  so it is accepted.
 - **The baseline must be one every check passes.** It ran every case
   (`run_mode` `full`), stores its payloads in full, no case raised, every scorer
   declares a version, every check is on every case, and each passes. Anything
@@ -494,7 +504,9 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
   verdict for can't be gated: in the baseline it exits `2` with the fix (name the
   metric after its scorer, or give it a scorer of its own), and in the new run
   it's a missing check. A NaN or infinite value is a missing check in the new
-  run, whatever verdict was recorded with it.
+  run, whatever verdict was recorded with it, and so is a value that is
+  true/false where the baseline's is a number on that case, or the other way
+  round.
 - **The checks and the grader can't change under the same baseline.** The new
   run must have the baseline's scorers, each giving the same metrics, with the
   same policy: `key`, `name`, `scorer_type`, `version`, `value_type`,
@@ -517,7 +529,8 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
   too, since its cases can't be matched to the baseline's in full.
 - **With `--upload`**, a run with results whose delivery the SDK couldn't
   confirm, or whose close TraceRoot didn't confirm, exits `17`. `--gate` never
-  uploads on its own.
+  uploads on its own. The gate quotes names and values from both runs, so it
+  reads them scrubbed of the upload key, as the rest of the summary is.
 
 The summary says whether the gate passed, failed or refused, with each reason,
 the checks that don't pass case by case (the first ten), the notes, and the SDK
@@ -528,13 +541,26 @@ that recorded each run. Under `--json`, `gate` holds the `decision` (`pass`,
 the `baseline` and `candidate` runs, each with its own `local_run_id`, its
 `path` and its `sdk` (`language` and `version`). It's null for an interrupted
 run. `outcome` is `ok` only when the gate passed, `regressed` when it failed and
-`refused` when it couldn't judge the run.
+`refused` when it couldn't judge the run. Only the exit code and `outcome` say
+whether the run is accepted: `gate.decision` is the quality verdict, and can be
+`pass` while the command exits `17`, as for a run that passed the gate but
+wasn't uploaded in full.
+
+A refusal before the evaluation runs, of a baseline that can't be one or of an
+SDK too old, prints the same document under `--json`, and exits `2`: `outcome`
+`refused`, no `runs`, `sdk` null when the runner wasn't looked up yet, and a
+`gate` block with the reasons (`baseline_unreadable` for a file that isn't a run
+file, whose `gate.baseline` is then null; `sdk_too_old`; or each reason the
+baseline can't be one), no `failing` checks and a null `candidate`. A wrong
+argument stays a usage error, with the `--json` error document on stderr and
+nothing on stdout: `--gate` without `--baseline`, a run id, `latest`, a path
+that isn't a `.json` run file (`2`), or nothing at the path (`4`).
 
 | Code | Meaning under `--gate` |
 | ---- | ---- |
 | `0` | Every required check passes. |
-| `2` | Refused, with no quality verdict: `--gate` without `--baseline`, a run id or `latest`, an SDK too old, a baseline that isn't one every check passes, or a new run the gate can't judge against it, such as one whose checks or scorer policy changed. |
-| `4` | Nothing at the baseline's path. |
+| `2` | Refused, with no quality verdict: `--gate` without `--baseline`, a run id or `latest`, an SDK too old, a baseline that isn't one every check passes, cases given as a plain list to @traceroot-ai/traceroot, or a new run the gate can't judge against it, such as one whose checks or scorer policy changed. |
+| `4` | Nothing at the baseline's path. With `--upload`, also a 404 from TraceRoot's key check. |
 | `17` | The evaluation couldn't run, or with `--upload` wasn't uploaded in full. |
 | `18` | A required check fails, errors or is missing in the new run. |
 
