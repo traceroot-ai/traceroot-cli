@@ -172,7 +172,7 @@ project-scoped and need none of this.
 | `evals list` | List the project's evaluations, newest first: how many runs each has and how its latest one ended. The `EVALUATION ID` column is what `evals runs list --evaluation-id` takes. `--limit <n>`, `--cursor <cursor>`, `--name <substring>` |
 | `evals runs list` | List evaluation runs, newest first, with the id each is read by. The row is identity and outcome only — counts and scores come from `evals runs get`. `--limit <n>`, `--cursor <cursor>`, `--evaluation-id <id>`, `--status <status>` |
 | `evals runs get <run-id>` | Show one run: the dataset version it pinned, how its cases came out, its per-scorer means and per-case cost and duration, and a link to open it. |
-| `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--upload`, also send the run and its traces to TraceRoot. `--baseline <run id or path>`, `--upload` |
+| `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--gate`, accept the run only if every check passes against a reviewed baseline run file, as a required CI check. With `--upload`, also send the run and its traces to TraceRoot. `--baseline <run id or path>`, `--gate`, `--upload` |
 | `skills list` | List first-party traceroot skills and install status across supported agents. |
 | `skills install [skill]` | Copy a bundled skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
 | `instrument` | Generate an agent-ready prompt to add traceroot tracing to this repo. Prompts for missing agent/output path in an interactive terminal. `--agent <agent>`, `--print`, `--output <path>`, `--force` |
@@ -427,7 +427,7 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
 The summary goes to stdout and the runner's own output to stderr. Under `--json`,
 stdout holds one document whenever the evaluation ran: `schema_version`,
 `outcome` (`ok`, `regressed`, `not_comparable`, `not_uploaded`, `interrupted` or
-`failed`), the file, the SDK, `project_id` (the key's project under `--upload`,
+`failed`, and under `--gate` also `refused`), the file, the SDK, `project_id` (the key's project under `--upload`,
 otherwise null), each run with its `path` and `cases_path` (its run file and
 case file), its counts, `duration_ms` (the mean time a case took, and how many
 cases were timed), its `scores` (each with its `mean`, how many values it got as
@@ -448,7 +448,8 @@ the runner failed after some evaluations finished; then it holds the failure's
 `kind` (the runner's own, or `crashed`) and `message`, the text of the `error:`
 line human mode prints, plus `local_run_id` when the evaluation that failed kept
 its run, and `outcome` is `failed`, or `regressed` when one of the evaluations
-that finished regressed. When `outcome` is `interrupted`, the
+that finished regressed. Under `--gate` the document also has `gate` (see
+below). When `outcome` is `interrupted`, the
 document also has `signal`: `SIGINT`, `SIGTERM` or `SIGHUP`, or null when only
 the runner saw the interrupt. Case ids, scorer names and the runner's messages
 print with control characters escaped, as the evaluation reads' text does.
@@ -458,6 +459,84 @@ pair's `baseline` and `current`), a value that is an integer past 2^53, which a
 JavaScript number can't hold exactly, comes with `exact_value` beside it: its
 digits as a string. `value` is then the nearest number. The summary prints the
 exact digits.
+
+### Gating CI on a reviewed baseline
+
+`--gate` turns `evals run` into a strict acceptance check that a repository can
+make a required CI check. It judges the new run against one reviewed baseline
+run, whose run file and case file are committed to the repository:
+
+```sh
+traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triage.json
+```
+
+- **`--baseline` is the path of the run file**, `<run id>.json`, with its
+  `.cases.jsonl` beside it. A run id, `latest`, or `--gate` without `--baseline`
+  exits `2`, and a path with nothing at it exits `4`, before anything runs. The
+  file may be renamed: the gate names the baseline by the id its file records.
+- **It needs an SDK that records what the gate reads** in its run files: each
+  scorer's policy, the metrics each scorer gave, and the SDK's language and
+  version. That is traceroot 0.5.3 or @traceroot-ai/traceroot 0.8.4 or later, for
+  the baseline and the new run. An older SDK is refused with exit `2` before the
+  evaluation runs.
+- **The baseline must be one every check passes.** It ran every case
+  (`run_mode` `full`), stores its payloads in full, no case raised, every scorer
+  declares a version, every check is on every case, and each passes. Anything
+  else exits `2` before the evaluation runs, with each reason.
+- **The file must run one evaluation**, and every check in it is required. A
+  metric whose scorer has no threshold, or direction `none`, gives no pass or
+  fail, so it isn't a check; the summary notes it.
+- **Each verdict is recomputed.** A true/false metric passes when it is true. A
+  number passes when it meets its scorer's threshold in its scorer's direction,
+  and the run's recorded verdict has to agree. A number the run recorded no
+  verdict for can't be gated: in the baseline it exits `2` with the fix (name the
+  metric after its scorer, or give it a scorer of its own), and in the new run
+  it's a missing check. A NaN or infinite value is a missing check in the new
+  run, whatever verdict was recorded with it.
+- **The checks and the grader can't change under the same baseline.** The new
+  run must have the baseline's scorers, each giving the same metrics, with the
+  same policy: `key`, `name`, `scorer_type`, `version`, `value_type`,
+  `direction`, `threshold`, `output_type` and `required_inputs`, and a judge's
+  `model` and `messages`. A scorer or metric the baseline doesn't have, a changed
+  policy, or a score recorded under another version exits `2`, even when it
+  passes: adding or changing a check takes a pull request that replaces the
+  baseline pair. A scorer or metric only the baseline has is a missing check. A
+  judge built by a builder function has to declare its version. Which scorer gave
+  each metric comes from the run file, and a metric named after another declared
+  scorer, or given by two, exits `2`.
+- **Some differences are only noted:** a scorer's `source` that differs under an
+  unchanged version (a reformat or a comment changes it too), a policy field this
+  CLI doesn't know, and runs recorded by different SDKs or SDK versions. The gate
+  compares recorded policy, so a scorer edited without a new version, or a
+  dependency it calls, isn't detected: require review of the scorer files.
+- **Counts and ids are checked.** The run file's counts must match its case
+  lines, and the new run's file must match what the runner reported, so a case
+  file cut short can't pass.
+- **With `--upload`**, a run with results whose delivery the SDK couldn't
+  confirm, or whose close TraceRoot didn't confirm, exits `17`. `--gate` never
+  uploads on its own.
+
+The summary says whether the gate passed, failed or refused, with each reason,
+the checks that don't pass case by case (the first ten), the notes, and the SDK
+that recorded each run. Under `--json`, `gate` holds the `decision` (`pass`,
+`fail` or `refused`), the `reasons` (each with its `effect`, `refused` or
+`failed`, a `code` and a `message`), the `failing` checks (each with its
+`case_id`, `scorer`, `metric`, `reason`, `value` and `error`), the `notes`, and
+the `baseline` and `candidate` runs, each with its own `local_run_id`, its
+`path` and its `sdk` (`language` and `version`). It's null for an interrupted
+run. `outcome` is `ok` only when the gate passed, `regressed` when it failed and
+`refused` when it couldn't judge the run.
+
+| Code | Meaning under `--gate` |
+| ---- | ---- |
+| `0` | Every required check passes. |
+| `2` | Refused, with no quality verdict: `--gate` without `--baseline`, a run id or `latest`, an SDK too old, a baseline that isn't one every check passes, or a new run the gate can't judge against it, such as one whose checks or scorer policy changed. |
+| `4` | Nothing at the baseline's path. |
+| `17` | The evaluation couldn't run, or with `--upload` wasn't uploaded in full. |
+| `18` | A required check fails, errors or is missing in the new run. |
+
+`18` outranks `17`, which outranks `2`, and every reason is still reported.
+Cancellation exits `130`, `143` or `129`, as without `--gate`.
 
 ### Exit codes
 
