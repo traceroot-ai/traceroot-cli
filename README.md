@@ -82,7 +82,8 @@ directly). The credential resolves in this priority order:
 The host resolves independently (`--host` > env file > `TRACEROOT_HOST_URL` >
 config > `./.env`) and defaults to `https://app.traceroot.ai`. Split dev setups
 (web app and API on different ports) can point login/token-mint at the web app
-with `--auth-host` / `TRACEROOT_AUTH_URL`.
+with `--auth-host` / `TRACEROOT_AUTH_URL`. Each request times out after 30 seconds
+unless `--timeout <ms>` or `TRACEROOT_TIMEOUT_MS` sets another limit.
 
 `traceroot login` runs the browser device flow by default and stores the session
 credential (`0600`) in your home config directory; with `--api-key` it validates
@@ -134,7 +135,7 @@ project-scoped and need none of this.
 | `loops update <id>` | Edit a Loop. Fields left out are untouched; a sent schedule replaces the whole schedule. `--from-file <path>`, plus a flag per field |
 | `loops status <id>` | Pause or resume a Loop without touching its settings. `--status <active\|paused>` |
 | `loops delete <id>` | Permanently delete a Loop and its runs; its signals stay. `--reason <text>` (3–500 characters, recorded on the audit row) |
-| `loops run <id>` | Queue a run now, outside the schedule. Spends model budget; once a project has run 24 times in 24 hours, the run is skipped. |
+| `loops run <id>` | Queue a run now, outside the schedule. Spends model budget. |
 | `loops runs list <loop-id>` | List a Loop's runs, newest first. Ends by naming `loops runs get` for the newest one with a summary. `--status <status>`, `--signal-id <id>`, `--limit <n>`, `--page <n>` |
 | `loops runs get <loop-id> <run-id>` | Show one run: status, summary, finding keys, trace reads, model and cost, or its error. |
 | `loops memory` | List the memory notes the project's Loops share, newest first. `--include-expired`, `--limit <n>` |
@@ -151,13 +152,13 @@ project-scoped and need none of this.
 | `dashboards delete <id>` | Permanently delete a dashboard and its widgets. `--reason <text>` |
 | `widgets get <id>` | Show one saved widget: its title, type and the query spec exactly as stored. |
 | `widgets data <id>` | Answer a saved widget for a window, without re-sending its spec. `--range <preset>`, `--start-time`/`--end-time` |
-| `widgets create` | Add a widget to a dashboard. `--from-file <path>`, `--dashboard-id`, `--title`, `--type`, `--spec` |
+| `widgets create` | Add a widget to a dashboard. `--from-file <path>`, `--dashboard-id`, `--title`, `--type`, `--spec`, `--display-config` |
 | `widgets update <id>` | Edit a widget's title, spec or display config. A sent spec replaces the whole spec. `--from-file <path>`, `--title`, `--spec`, `--display-config` |
 | `widgets delete <id>` | Permanently delete one widget from its dashboard. `--reason <text>` |
 | `detectors create` | Create a detector. `--from-file <path>`, `--name`, `--template`, `--prompt` |
 | `detectors update <id>` | Edit a detector: prompt, enabled, sampling, RCA, output schema or trigger conditions. `--from-file <path>`, `--name`, `--prompt`, `--enabled`, `--sample-rate`, … |
 | `detectors delete <id>` | Permanently delete a detector; its findings stay readable. `--reason <text>` |
-| `projects create` | Create a project in a workspace. `--from-file <path>`, `--name`, `--workspace-id` |
+| `projects create` | Create a project in a workspace. `--from-file <path>`, `--name`, `--workspace-id`, `--trace-ttl-days` |
 | `projects update <id>` | Rename a project or set its trace retention. Requires ADMIN. `--from-file <path>`, `--name`, `--trace-ttl-days` |
 | `projects delete <id>` | Delete a project; its API keys stop authenticating. Requires ADMIN. `--reason <text>` |
 | `workspaces create` | Create a workspace. `--from-file <path>`, `--name` |
