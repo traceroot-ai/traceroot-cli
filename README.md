@@ -552,3 +552,11 @@ traceroot doctor                                                   # check crede
 `skills install` and `instrument` refuse to overwrite an existing target without
 `--force` (in a terminal they ask first); `--dry-run` reports what `skills install`
 would write without touching disk.
+
+## Documentation
+
+- [CLI guide](https://traceroot.ai/docs/cli/get-started)
+- [MCP server](https://traceroot.ai/docs/mcp/get-started)
+- [Tracing setup](https://traceroot.ai/docs/tracing/get-started)
+- [Python SDK reference](https://traceroot.ai/docs/tracing/python-sdk)
+- [TypeScript SDK reference](https://traceroot.ai/docs/tracing/typescript-sdk)
