@@ -62,16 +62,6 @@ const TYPESCRIPT_NEWEST = "0.8.4";
 const PYTHON_SDK_VERSIONS = [PYTHON_SDK_FLOOR, PYTHON_NEWEST];
 const TYPESCRIPT_SDK_VERSIONS = [TS_SDK_FLOOR, TYPESCRIPT_NEWEST];
 
-/** What pip installs for a traceroot release. */
-function pythonPackage(version: string): string {
-  return `traceroot==${version}`;
-}
-
-/** What npm installs for an @traceroot-ai/traceroot release. */
-function typescriptPackage(version: string): string {
-  return `@traceroot-ai/traceroot@${version}`;
-}
-
 const BIN = fileURLToPath(new URL("../../../bin/traceroot.mjs", import.meta.url));
 const FIXTURES = fileURLToPath(new URL(".", import.meta.url));
 
@@ -119,7 +109,7 @@ describe.each(PYTHON_SDK_VERSIONS)("traceroot %s", (version) => {
       "install",
       "--quiet",
       "--disable-pip-version-check",
-      pythonPackage(version),
+      `traceroot==${version}`,
     ]);
   });
 
@@ -149,7 +139,7 @@ describe.each(TYPESCRIPT_SDK_VERSIONS)(
           "--no-fund",
           "--ignore-scripts",
           "--loglevel=error",
-          typescriptPackage(version),
+          `@traceroot-ai/traceroot@${version}`,
           `tsx@${TSX_FLOOR}`,
         ],
         join(root(), "packages", "app"),
@@ -181,36 +171,24 @@ interface Edit {
   to: string;
 }
 
-interface GateExample {
-  language: "python" | "typescript";
-  version: string;
-  /** The evaluation file, relative to the project. */
-  file: string;
-  /** Sends the password ticket to the wrong queue. */
-  misroute: Edit;
-  /** Relaxes `reply_quality`'s threshold under the same version. */
-  relax: Edit;
-  /** Drops the `reply_quality` scorer. */
-  drop: Edit;
-  /** Gives `tool_call` one more metric under the same version. */
-  addMetric: Edit;
-  /** Makes `reply_quality` give a map of numbers, which its one threshold can't judge. */
-  numericMap: Edit;
-}
+/**
+ * A misrouted password ticket; `reply_quality`'s threshold relaxed, or the scorer dropped; one more
+ * `tool_call` metric; `reply_quality` giving a map of numbers, which its one threshold can't judge.
+ */
+type Variant = "misroute" | "relax" | "drop" | "addMetric" | "numericMap";
 
 const GATE_FIXTURES = join(FIXTURES, "gate");
 
 /** The example projects' changes, shared with scripts/record-eval-fixtures.sh. */
 const VARIANTS = JSON.parse(readFileSync(join(GATE_FIXTURES, "variants.json"), "utf8")) as Record<
   "python" | "typescript",
-  { file: string; edits: Record<"misroute" | "relax" | "drop" | "addMetric" | "numericMap", Edit> }
+  { file: string; edits: Record<Variant, Edit> }
 >;
 
-const GATE_EXAMPLES: GateExample[] = (["python", "typescript"] as const).map((language) => ({
+const GATE_EXAMPLES = (["python", "typescript"] as const).map((language) => ({
   language,
   version: language === "python" ? PYTHON_NEWEST : TYPESCRIPT_NEWEST,
-  file: VARIANTS[language].file,
-  ...VARIANTS[language].edits,
+  ...VARIANTS[language],
 }));
 
 /** Where the examples keep their reviewed baseline pair. */
@@ -231,7 +209,7 @@ describe.each(GATE_EXAMPLES)("--gate on $language $version", (example) => {
         "install",
         "--quiet",
         "--disable-pip-version-check",
-        pythonPackage(example.version),
+        `traceroot==${example.version}`,
       ]);
     } else {
       install(
@@ -243,7 +221,7 @@ describe.each(GATE_EXAMPLES)("--gate on $language $version", (example) => {
           "--no-fund",
           "--ignore-scripts",
           "--loglevel=error",
-          typescriptPackage(example.version),
+          `@traceroot-ai/traceroot@${example.version}`,
           `tsx@${TSX_FLOOR}`,
         ],
         project(),
@@ -277,11 +255,12 @@ describe.each(GATE_EXAMPLES)("--gate on $language $version", (example) => {
     );
   }
 
-  /** A copy of the example's file beside it, changed by `edit`, named after `name`. */
-  function changed(name: string, edit: Edit): string {
+  /** A copy of the example's file beside it, with the `variant` change made, named after it. */
+  function changed(variant: Variant): string {
+    const edit = example.edits[variant];
     const source = readFileSync(join(project(), example.file), "utf8");
     expect(source.split(edit.from)).toHaveLength(2);
-    const file = example.file.replace(/(\.eval\.ts|_eval\.py)$/, `_${name}$1`);
+    const file = example.file.replace(/(\.eval\.ts|_eval\.py)$/, `_${variant}$1`);
     writeFileSync(join(project(), file), source.replace(edit.from, edit.to));
     return file;
   }
@@ -320,7 +299,7 @@ describe.each(GATE_EXAMPLES)("--gate on $language $version", (example) => {
   });
 
   it("exits 18 for a change that misroutes a ticket, naming the checks it fails", async () => {
-    const run = await gate(changed("misroute", example.misroute));
+    const run = await gate(changed("misroute"));
 
     expect(run.status, run.stderr).toBe(18);
     expect(run.document.gate?.decision).toBe("fail");
@@ -332,17 +311,17 @@ describe.each(GATE_EXAMPLES)("--gate on $language $version", (example) => {
   });
 
   it("exits 18 for a change that drops a scorer, as a missing check", async () => {
-    const run = await gate(changed("drop", example.drop));
+    const run = await gate(changed("drop"));
 
     expect(run.status, run.stderr).toBe(18);
     expect(run.document.gate?.reasons.map((reason) => reason.code)).toContain("missing_scorer");
   });
 
   it.each([
-    { change: "relaxes a threshold", edit: () => example.relax, code: "policy_changed" },
-    { change: "adds a metric", edit: () => example.addMetric, code: "added_metric" },
-  ])("exits 2 for a change that $change under the same version", async ({ change, edit, code }) => {
-    const run = await gate(changed(change.replaceAll(" ", "_"), edit()));
+    { change: "relaxes a threshold", variant: "relax" as const, code: "policy_changed" },
+    { change: "adds a metric", variant: "addMetric" as const, code: "added_metric" },
+  ])("exits 2 for a change that $change under the same version", async ({ variant, code }) => {
+    const run = await gate(changed(variant));
 
     expect(run.status, run.stderr).toBe(2);
     expect(run.document).toMatchObject({ outcome: "refused", gate: { decision: "refused" } });
@@ -350,7 +329,7 @@ describe.each(GATE_EXAMPLES)("--gate on $language $version", (example) => {
   });
 
   it("refuses a run of a numeric metric map as a baseline, before the evaluation runs", async () => {
-    const file = changed("numeric_map", example.numericMap);
+    const file = changed("numericMap");
     saveBaseline(await savedRunId(file), join("baselines", "numeric-map.json"));
 
     const run = await evalsRun(
@@ -363,8 +342,13 @@ describe.each(GATE_EXAMPLES)("--gate on $language $version", (example) => {
     );
 
     expect(run.status, run.stderr).toBe(2);
-    expect(run.stdout).toBe("");
-    expect(envelope(run.stderr).message).toContain("has no recorded pass or fail");
+    // A refusal before the run prints the document, with no run and the refused gate's reasons.
+    const document = JSON.parse(run.stdout);
+    expect(document).toMatchObject({ outcome: "refused", runs: [], gate: { decision: "refused" } });
+    expect(document.gate.reasons.map((reason: { code: string }) => reason.code)).toContain(
+      "unjudged",
+    );
+    expect(JSON.stringify(document.gate.reasons)).toContain("has no recorded pass or fail");
   });
 
   it("keeps and reports a run whose completion the host fails, end to end", async () => {

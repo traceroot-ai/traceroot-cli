@@ -54,7 +54,7 @@ import {
   toDocument,
 } from "../eval/report.js";
 import { runEvalRunner, runnerEnv } from "../eval/spawn.js";
-import { appendSummaryFile, markdownSummary, preflightSummary } from "../eval/summary.js";
+import { appendSummaryFile, markdownSummary, preflightSummary } from "../eval/job-summary.js";
 import {
   type SavedRun,
   type Verdict,
@@ -101,7 +101,7 @@ export interface EvalsRunOptions {
   baseline?: string;
   /** `--gate`: accept the run only as the gate does (src/eval/gate.ts). */
   gate?: boolean;
-  /** `--summary-file`: where to append a Markdown summary of the run (src/eval/summary.ts). */
+  /** `--summary-file`: where to append a Markdown summary of the run (src/eval/job-summary.ts). */
   summaryFile?: string;
   json: boolean;
   /** `--upload`: what the run is uploaded with. null keeps the run on this machine. */
@@ -193,9 +193,13 @@ const HELP = [
   "",
   "--summary-file appends a Markdown summary of the run to the file, for a CI job's",
   'summary page: in GitHub Actions, pass "$GITHUB_STEP_SUMMARY". It leaves out case',
-  "payloads, error messages and the API key. A run that stops before there is a run",
-  "to judge appends a short one. A summary that can't be written exits",
-  `${EVALS_RUN_EXIT_CODES.harness}, unless a check failed (${EVALS_RUN_EXIT_CODES.regressed}) or the run was interrupted.`,
+  "payloads, the API key, and the message of any error a task, a scorer, the eval",
+  "runner or TraceRoot raised: it names a failure's kind, and the job log or the",
+  "--json document has its message. Values from the run print as code. A run that",
+  "stops before there is a run to judge appends a short one, or for a gate refused",
+  "before the run, the refusal's reasons. A summary that can't be written, or a",
+  `path that isn't a regular file, exits ${EVALS_RUN_EXIT_CODES.harness}, unless a check failed (${EVALS_RUN_EXIT_CODES.regressed}) or the run`,
+  "was interrupted.",
 ].join("\n");
 
 export function registerEvalsRun(evals: Command): void {
@@ -300,17 +304,26 @@ export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
   } catch (error) {
     const scrubbedError = withoutKeyInError(error, options.upload);
     if (options.summaryFile !== undefined && scrubbedError instanceof CliError) {
-      // A short non-pass summary when the file can be written. When it can't, the error that
-      // stopped the run is the one to report, with its own exit code.
-      appendSummaryFile(
-        resolve(options.cwd, options.summaryFile),
-        preflightSummary({
-          file: options.file,
-          gated: options.gate === true,
-          exitCode: scrubbedError.exitCode,
-          message: scrubbedError.message,
-        }),
-      );
+      // A short non-pass summary when the file can be written, or for a gate refused before the
+      // run, the gate's summary with each reason. When it can't be written, the error that stopped
+      // the run is the one to report, with its own exit code.
+      const path = resolve(options.cwd, options.summaryFile);
+      const exitCode = scrubbedError.exitCode;
+      const summary =
+        scrubbedError instanceof RefusedBeforeRun
+          ? markdownSummary(scrubbedError.report, { cwd: options.cwd, exitCode })
+          : preflightSummary({
+              file: options.file,
+              gated: options.gate === true,
+              exitCode,
+              message: scrubbedError.message,
+              kind: scrubbedError instanceof RunnerFailed ? scrubbedError.kind : null,
+              fromTraceRoot: scrubbedError instanceof KeyCheckFailed,
+            });
+      const written = appendSummaryFile(path, summary);
+      if (scrubbedError instanceof RefusedBeforeRun) {
+        scrubbedError.report.summary_file = { path, error: written };
+      }
     }
     if (options.json && scrubbedError instanceof RefusedBeforeRun) {
       // As a gate refused after the run reports it: the document on stdout, and its exit code.
@@ -489,12 +502,12 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
     }
   }
   print(printed, options);
-  if (!options.json) {
-    for (const error of [failed, unwritten]) {
-      if (error !== null) {
-        reportError(error, {}, writers);
-      }
-    }
+  if (!options.json && failed !== null) {
+    reportError(failed, {}, writers);
+  }
+  // Under --json too: the summary is what failed, so the job log is the one place left to say why.
+  if (unwritten !== null) {
+    reportError(unwritten, {}, writers);
   }
   return code;
 }
@@ -763,11 +776,17 @@ function keyCheckFailure(error: unknown, host: string): unknown {
     error.exitCode === ExitCode.auth
       ? `TraceRoot at ${host} rejected the API key`
       : `couldn't check the API key with TraceRoot at ${host}`;
-  return new CliError(
+  return new KeyCheckFailed(
     `${clean(what)}, so the evaluation didn't run: ${clean(error.message)}`,
     error.exitCode,
   );
 }
+
+/**
+ * A key check that failed, whose message quotes what TraceRoot answered: the job summary leaves it
+ * out, as it leaves out a runner's message.
+ */
+class KeyCheckFailed extends CliError {}
 
 /**
  * Finds the runner for the file. The lookup's Python version probe gets a local run's
@@ -813,7 +832,20 @@ function failureOf(
           kind: "crashed",
           message: crashMessage(outcome.exitStatus),
         };
-  return { failure, error: harness(cleanLines(failure.message)) };
+  return { failure, error: new RunnerFailed(cleanLines(failure.message), failure.kind) };
+}
+
+/**
+ * A runner that failed, as the harness error that reports it, with the failure's kind: the job
+ * summary names a runner's failure by its kind only.
+ */
+class RunnerFailed extends CliError {
+  constructor(
+    message: string,
+    readonly kind: string,
+  ) {
+    super(message, EVALS_RUN_EXIT_CODES.harness);
+  }
 }
 
 /**

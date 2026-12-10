@@ -1,7 +1,7 @@
 # Example projects for `traceroot evals run --gate`
 
-Two projects that `.github/workflows/evals-gate-example.yml` gates as a required check, and that
-`tests/smoke/evals/evals-run.smoke.ts` gates against real SDK runners:
+Two projects that `.github/workflows/evals-gate-example.yml` gates as a check a repository can
+require, and that `tests/smoke/evals/evals-run.smoke.ts` gates against real SDK runners:
 
 - `python/evals/routing_eval.py`, with traceroot;
 - `typescript/evals/routing.eval.ts`, with @traceroot-ai/traceroot, through tsx.

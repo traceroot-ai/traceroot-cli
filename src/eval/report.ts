@@ -280,9 +280,10 @@ export function toDocument(report: Report): Record<string, unknown> {
       upload_results:
         report.upload !== null &&
         run !== null &&
+        // Uploaded, kept after TraceRoot didn't confirm completing it, or registered unanswered.
         (event.run_id !== null ||
-          keptRun({ event, path, run }, report.failure?.local_run_id) ||
-          unansweredRegistration({ event, path, run }, report))
+          !run.file.upload_results.close_confirmed ||
+          keptRun({ event, path, run }, report.failure?.local_run_id))
           ? run.file.upload_results
           : null,
     })),

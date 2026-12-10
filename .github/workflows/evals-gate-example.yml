@@ -1,15 +1,31 @@
 name: Evals gate example
 
-# `traceroot evals run --gate` as a required check, on the two example projects in
-# tests/smoke/evals/gate: one job per language, each gating one evaluation file against the
+# `traceroot evals run --gate` as a check a repository can require, on the two example projects
+# in tests/smoke/evals/gate: one job per language, each gating one evaluation file against the
 # reviewed baseline pair committed beside it.
 #
-# Trust model. On pull_request, this workflow, the evaluation file, its scorers and the install
-# steps all come from the pull request, so the gate catches an accidental regression, not an author
-# who edits the gate. The control is required review: CODEOWNERS on .github/workflows/**, the
-# evaluation and scorer files and the baseline pairs, enforced by branch protection or a ruleset
-# with no admin bypass. The baseline pair is read from a checkout of the base commit, and a pull
+# Trust model. On pull_request, this workflow, the evaluation file, its scorers, the install steps
+# and every module the evaluation imports come from the pull request, and all of that code runs
+# inside the scoring process: a pull request that touches only application code can change any
+# score, for instance by patching a scorer when it is imported. So the gate catches an accidental
+# regression, not an author who works around it. The control is required review:
+# - an approving review on every pull request, whatever files it touches, that covers what merges:
+#   turn on "Dismiss stale pull request approvals when new commits are pushed" or "Require approval
+#   of the most recent reviewable push", or a commit pushed after the approval merges unreviewed;
+# - CODEOWNERS on .github/workflows/**, the evaluation and scorer files, the datasets, the baseline
+#   pairs, and the dependency manifests, lockfiles and environment folders (pyproject.toml, uv.lock,
+#   requirements*.txt, package.json, package-lock.json and the other lockfiles, .venv/,
+#   node_modules/): a committed environment, or a requirement that names another traceroot, can
+#   replace the pinned SDK this job installs;
+# - both enforced by branch protection or a ruleset, with no admin bypass.
+# `npm ci` runs the install scripts of the packages in the pull request's lockfile unless
+# ignore-scripts is set, as this repository's .npmrc sets it, and the TypeScript install below
+# passes --ignore-scripts. The baseline pair is read from a checkout of the base commit, and a pull
 # request that changes it is gated against its own new pair, which that review approves.
+#
+# A check that passed stays green when the base branch moves on, as when another pull request
+# replaces the baseline pair. Turn on "Require branches to be up to date before merging", or use a
+# merge queue. The `edited` type reruns the check when a pull request's base branch changes.
 #
 # It needs no secret, so a pull request from a fork runs the same way. A project whose task needs a
 # model key has to fail when the key isn't there, never skip; and candidate code never runs under
@@ -20,6 +36,7 @@ name: Evals gate example
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   merge_group:
 
 permissions:
@@ -65,7 +82,7 @@ jobs:
       BASELINE: baselines/routing.json
     steps:
       - name: Check out the pull request
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: candidate
           persist-credentials: false
@@ -84,20 +101,20 @@ jobs:
           echo "sha=$base" >> "$GITHUB_OUTPUT"
 
       - name: Check out the base commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.base.outputs.sha }}
           path: base
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: candidate/package-lock.json
 
       - if: matrix.language == 'python'
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -159,20 +176,14 @@ jobs:
             --json > .traceroot/eval/gate.json
 
       - name: Check that both run files exist
-        if: always()
+        if: ${{ !cancelled() }}
         working-directory: candidate/${{ matrix.project }}
         env:
           BASELINE_RUN: ${{ steps.baseline.outputs.run }}
           BASELINE_CASES: ${{ steps.baseline.outputs.cases }}
         run: |
-          new_run=$(node -e '
-            const fs = require("node:fs");
-            try {
-              const document = JSON.parse(fs.readFileSync(".traceroot/eval/gate.json", "utf8"));
-              console.log(document.runs?.[0]?.path ?? "");
-            } catch {
-              console.log("");
-            }')
+          # Empty when the gate wrote no document, or one that names no new run.
+          new_run=$(node -p 'require("./.traceroot/eval/gate.json").runs?.[0]?.path ?? ""' 2>/dev/null || true)
           missing=0
           files=("$BASELINE_RUN" "$BASELINE_CASES")
           if [ -n "$new_run" ]; then
@@ -191,11 +202,13 @@ jobs:
 
       - name: Keep the run files
         # Kept whatever the gate decided. When the gate refused before the evaluation ran, there is
-        # no new run, and this step's own error is expected. The files hold every case's input,
-        # output and expected value: the artifact is visible to whoever can read this repository's
-        # runs.
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        # no new run: the step above fails, and this one keeps what there is, gate.json and the
+        # baseline pair. It fails only when there are no files at all, as when the event named no
+        # base commit. The files hold every case's input, output and expected value, and every
+        # error a task or scorer raised: the artifact is visible to whoever can read this
+        # repository's runs.
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evals-gate-${{ matrix.language }}
           path: |

@@ -1,4 +1,9 @@
-import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
+import {
+  type ChildProcessWithoutNullStreams,
+  execFileSync,
+  spawn,
+  spawnSync,
+} from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -2017,6 +2022,27 @@ describe("evals run --upload", () => {
     }
   });
 
+  it("leaves what TraceRoot answered a failed key check out of the job summary", async () => {
+    gatedProject();
+
+    const run = await evalsRunWith(
+      { ...uploadEnv(), TRACEROOT_HOST_URL: `${stub.url}/elsewhere` },
+      "x_eval.py",
+      "--upload",
+      "--summary-file",
+      "summary.md",
+    );
+
+    expect(run.status).toBe(4);
+    expect(run.stderr).toContain("no route for GET /elsewhere/api/v1/public/whoami");
+    const summary = readFileSync(join(project, "summary.md"), "utf8");
+    expect(summary).toBe(
+      "### Evaluation run: not finished\n\n`x_eval.py` exited 4 before there was a run to judge: TraceRoot's check of the API key failed; its message is left out here, and the job log has it\n",
+    );
+    expect(summary).not.toContain("no route");
+    expect(runnerStarted()).toBe(false);
+  });
+
   describe("--gate keeps the upload key out of everything it prints", () => {
     /** A key long enough that a reason quoting it cuts it short, as the gate cuts a long value. */
     const LONG_KEY = "tr-longfakekey-0123456789abcdefghijklmnopqrstuvwxyz";
@@ -2113,7 +2139,7 @@ describe("evals run --upload", () => {
     }
 
     it.each(ROUTES)(
-      "scrubs $route, with the key whole or cut short",
+      "scrubs $route, with the key whole or cut short, from stdout, stderr and the job summary",
       async ({ baseline, candidate, status, at }) => {
         const long = await startTraceRootStub({ apiKey: LONG_KEY });
         try {
@@ -2128,13 +2154,17 @@ describe("evals run --upload", () => {
             const reviewed = syntheticRun("python");
             baseline?.(reviewed, key);
             baselinePair(reviewed);
+            rmSync(join(project, "summary.md"), { force: true });
             const args = ["x_eval.py", "--upload", "--gate", "--baseline", BASELINE];
+            const summary = ["--summary-file", "summary.md"];
 
-            const human = await evalsRunWith(env, ...args);
-            const machine = await evalsRunWith(env, ...args, "--json");
+            const human = await evalsRunWith(env, ...args, ...summary);
+            const machine = await evalsRunWith(env, ...args, ...summary, "--json");
 
             const printed = [human, machine].map((run) => `${run.stdout}${run.stderr}`).join("");
-            expect(printed, key).not.toContain(key.slice(0, 10));
+            const written = readFileSync(join(project, "summary.md"), "utf8");
+            expect(written.match(/^### Evaluation gate: /gm), key).toHaveLength(2);
+            expect(`${printed}${written}`, key).not.toContain(key.slice(0, 10));
             expect([human.status, machine.status], key).toEqual([status, status]);
             expect(JSON.stringify(at(json(machine.stdout))), key).toContain("<redacted>");
           }
@@ -2931,14 +2961,6 @@ describe("evals run --gate", () => {
 });
 
 describe("evals run --summary-file", () => {
-  const BASELINE = join("baselines", "routing.json");
-
-  function gatedProject(candidate = syntheticRun("python")): void {
-    pythonProject("0.5.3");
-    saveRunFiles(syntheticRun("python"), join(project, "baselines"), "routing");
-    syntheticFile("x_eval.py", candidate);
-  }
-
   function summaryText(name = "summary.md"): string {
     return readFileSync(join(project, name), "utf8");
   }
@@ -2946,29 +2968,15 @@ describe("evals run --summary-file", () => {
   it("appends the gate's summary, and a second run's after it", () => {
     gatedProject();
 
-    const first = evalsRun(
-      "x_eval.py",
-      "--gate",
-      "--baseline",
-      BASELINE,
-      "--summary-file",
-      "summary.md",
-    );
-    const second = evalsRun(
-      "x_eval.py",
-      "--gate",
-      "--baseline",
-      BASELINE,
-      "--summary-file",
-      "summary.md",
-    );
+    const first = gated("--summary-file", "summary.md");
+    const second = gated("--summary-file", "summary.md");
 
     expect(first.status).toBe(0);
     expect(second.status).toBe(0);
     const text = summaryText();
     expect(text.match(/^### Evaluation gate: passed$/gm)).toHaveLength(2);
     expect(text).toContain(
-      "x\\_eval\\.py exited 0.\n\n**Passed:** every required check passes against the reviewed baseline.\n",
+      "`x_eval.py` exited 0.\n\n**Passed:** every required check passes against the reviewed baseline.\n",
     );
     expect(text).toContain("\n\n### Evaluation gate: passed\n");
     // The summary on stdout is the usual one.
@@ -2982,51 +2990,22 @@ describe("evals run --summary-file", () => {
     gatedProject(candidate);
     mkdirSync(join(project, "folder"));
 
-    const written = evalsRun(
-      "x_eval.py",
-      "--gate",
-      "--baseline",
-      BASELINE,
-      "--summary-file",
-      "summary.md",
-    );
-    const unwritten = evalsRun(
-      "x_eval.py",
-      "--gate",
-      "--baseline",
-      BASELINE,
-      "--summary-file",
-      "folder",
-    );
+    const written = gated("--summary-file", "summary.md");
+    const unwritten = gated("--summary-file", "folder");
 
     expect(written.status).toBe(18);
-    expect(summaryText()).toContain("| tc\\_password | quality | quality | fails: 0\\.5 |\n");
+    expect(summaryText()).toContain("| `tc_password` | `quality` | `quality` | fails: `0.5` |\n");
     expect(unwritten.status).toBe(18);
     expect(unwritten.stderr).toContain(
-      `error: couldn't write the summary to ${join(project, "folder")}: EISDIR`,
+      `error: couldn't write the summary to ${join(project, "folder")}: ${join(project, "folder")} isn't a regular file`,
     );
   });
 
   it("exits 17 when the summary can't be written, keeps the run, and says why in --json", () => {
     gatedProject();
 
-    const human = evalsRun(
-      "x_eval.py",
-      "--gate",
-      "--baseline",
-      BASELINE,
-      "--summary-file",
-      join("missing", "summary.md"),
-    );
-    const machine = evalsRun(
-      "x_eval.py",
-      "--gate",
-      "--baseline",
-      BASELINE,
-      "--summary-file",
-      join("missing", "summary.md"),
-      "--json",
-    );
+    const human = gated("--summary-file", join("missing", "summary.md"));
+    const machine = gated("--summary-file", join("missing", "summary.md"), "--json");
 
     expect(human.status).toBe(17);
     expect(human.stdout).toContain("Gate passed against baseline");
@@ -3057,15 +3036,7 @@ describe("evals run --summary-file", () => {
     candidate.file.scorer_specs[2].threshold = 0.5;
     gatedProject(candidate);
 
-    const run = evalsRun(
-      "x_eval.py",
-      "--gate",
-      "--baseline",
-      BASELINE,
-      "--summary-file",
-      join("missing", "summary.md"),
-      "--json",
-    );
+    const run = gated("--summary-file", join("missing", "summary.md"), "--json");
 
     expect(run.status).toBe(17);
     expect(json(run.stdout)).toMatchObject({
@@ -3081,15 +3052,7 @@ describe("evals run --summary-file", () => {
     Object.assign(scoreOf(candidate, PASSWORD, "quality"), { value: 0.5, passed: false });
     gatedProject(candidate);
 
-    const run = evalsRun(
-      "x_eval.py",
-      "--gate",
-      "--baseline",
-      BASELINE,
-      "--summary-file",
-      join("missing", "summary.md"),
-      "--json",
-    );
+    const run = gated("--summary-file", join("missing", "summary.md"), "--json");
 
     expect(run.status).toBe(18);
     expect(json(run.stdout)).toMatchObject({
@@ -3101,18 +3064,9 @@ describe("evals run --summary-file", () => {
   });
 
   it("keeps a runner failure as the failure when the summary can't be written either", () => {
-    gatedProject();
-    syntheticFile("x_eval.py", syntheticRun("python"), { exit: 1 });
+    gatedProject(syntheticRun("python"), { exit: 1 });
 
-    const run = evalsRun(
-      "x_eval.py",
-      "--gate",
-      "--baseline",
-      BASELINE,
-      "--summary-file",
-      join("missing", "summary.md"),
-      "--json",
-    );
+    const run = gated("--summary-file", join("missing", "summary.md"), "--json");
 
     expect(run.status).toBe(17);
     expect(json(run.stdout)).toMatchObject({
@@ -3136,7 +3090,7 @@ describe("evals run --summary-file", () => {
 
     expect(run.status).toBe(2);
     expect(summaryText()).toBe(
-      "### Evaluation gate: refused\n\nx\\_eval\\.py exited 2 before there was a run to judge: \\`\\-\\-gate\\` takes the path of the baseline's run file, &lt;run id&gt;\\.json: run\\_first is not a \\`\\.json\\` run file\n",
+      "### Evaluation gate: refused\n\n`x_eval.py` exited 2 before there was a run to judge: `` `--gate` takes the path of the baseline's run file, <run id>.json: run_first is not a `.json` run file ``\n",
     );
     expect(runnerStarted()).toBe(false);
   });
@@ -3183,12 +3137,91 @@ describe("evals run --summary-file", () => {
 
     expect(run.status).toBe(0);
     expect(summaryText()).toContain(
-      "### Evaluation run: done\n\nx\\_eval\\.py exited 0.\n\n| Evaluation | Run | Cases | Errored | On TraceRoot |\n",
+      "### Evaluation run: done\n\n`x_eval.py` exited 0.\n\n| Evaluation | Run | Cases | Errored | On TraceRoot |\n",
     );
     expect(json(run.stdout)).toMatchObject({
       summary_file: { path: join(project, "summary.md"), error: null },
     });
     expect(json(plain.stdout)).not.toHaveProperty("summary_file");
+  });
+
+  it("writes the gate's refusal, each reason, when it refuses the baseline before the run", () => {
+    gatedProject();
+    const failing = syntheticRun("python");
+    Object.assign(scoreOf(failing, PASSWORD, "quality"), { value: 0.7, passed: false });
+    baselinePair(failing);
+
+    const run = gated("--summary-file", "summary.md", "--json");
+
+    expect(run.status).toBe(2);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "refused",
+      gate: { decision: "refused", reasons: [{ code: "baseline_fails" }] },
+      summary_file: { path: join(project, "summary.md"), error: null },
+    });
+    const text = summaryText();
+    expect(text).toContain("### Evaluation gate: refused\n\n`x_eval.py` exited 2.\n");
+    expect(text).toContain(
+      `#### Why the gate refused\n\n- \`"quality" of "quality" fails on case "${PASSWORD}" of the baseline run: a baseline passes every required check\`\n`,
+    );
+    expect(text).toContain("| Run | `run_00000000000000000000000001` | — |");
+    expect(runnerStarted()).toBe(false);
+  });
+
+  it("names a runner that failed before any evaluation finished by its kind, never its message", () => {
+    pythonProject();
+    const message = 'ValueError: could not load dataset row {"q": "PAYLOAD-INPUT-0"}';
+    evalFile("x_eval.py", { events: [{ type: "fatal", kind: "import_error", message }], exit: 1 });
+
+    const run = evalsRun("x_eval.py", "--summary-file", "summary.md");
+
+    expect(run.status).toBe(17);
+    expect(run.stderr).toContain("PAYLOAD-INPUT-0");
+    expect(summaryText()).toBe(
+      "### Evaluation run: not finished\n\n`x_eval.py` exited 17 before there was a run to judge: the eval runner failed with `import_error`; its message is left out here, and the job log has it\n",
+    );
+  });
+
+  it("writes on stderr why the summary couldn't be written, under --json too", () => {
+    gatedProject();
+    mkdirSync(join(project, "folder"));
+
+    const run = gated("--summary-file", "folder", "--json");
+
+    expect(run.status).toBe(17);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "failed",
+      failure: { kind: "summary_file" },
+    });
+    expect(run.stderr).toContain(
+      `error: couldn't write the summary to ${join(project, "folder")}: ${join(project, "folder")} isn't a regular file\n`,
+    );
+  });
+
+  it("refuses a FIFO as the summary file after the run, instead of blocking on it", () => {
+    gatedProject();
+    execFileSync("mkfifo", [join(project, "summary.fifo")]);
+
+    const run = spawnSync(
+      process.execPath,
+      [
+        BIN,
+        "evals",
+        "run",
+        "x_eval.py",
+        "--gate",
+        "--baseline",
+        BASELINE,
+        "--summary-file",
+        "summary.fifo",
+      ],
+      { cwd: project, encoding: "utf8", env: cliEnv(), timeout: 15_000 },
+    );
+
+    expect(run.signal).toBeNull();
+    expect(run.status).toBe(17);
+    expect(run.stderr).toContain("summary.fifo isn't a regular file");
+    expect(existsSync(join(project, ".traceroot", "eval", "runs", "run_second.json"))).toBe(true);
   });
 });
 

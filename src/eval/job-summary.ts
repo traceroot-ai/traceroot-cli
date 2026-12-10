@@ -4,13 +4,17 @@
  *
  * It is built from the same report as the summary on stdout, after the upload key is scrubbed from
  * it. It says what the run came to, kept apart from why it didn't finish or upload, and leaves out
- * every case payload and every task or scorer error message: a job summary can be read by anyone
- * who can read the repository's runs, so those stay in the run files the job keeps. Every value
- * from a run is escaped for Markdown and HTML, and the rows it lists are capped, so the summary
- * stays far below GitHub's 1 MiB limit for a step.
+ * every case payload and the message of every error a task, a scorer, the eval runner or TraceRoot
+ * raised, naming only its kind: a job summary can be read by anyone who can read the repository's
+ * runs, and such a message can quote a case's payload or a response body, so those stay in the job
+ * log, the `--json` document and the run files the job keeps. Every value from a run is printed as
+ * code, so none of it is Markdown, HTML or a link, and the rows it lists are capped, each kind on
+ * its own, so the summary stays far below GitHub's 1 MiB limit for a step.
  */
 
 import { appendFileSync, closeSync, openSync, readSync, statSync } from "node:fs";
+import { ExitCode } from "../output.js";
+import { EVALS_RUN_EXIT_CODES, INTERRUPTED_EXIT_CODES } from "./exit-codes.js";
 import type { FailingCheck, Gate } from "./gate.js";
 import {
   LISTED_ERRORS,
@@ -18,6 +22,7 @@ import {
   type SavedEvaluation,
   displayPath,
   keptRun,
+  notCompleted,
   notUploaded,
   sdkText,
   unansweredRegistration,
@@ -59,23 +64,50 @@ export function markdownSummary(report: Report, context: MarkdownContext): strin
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
-/** What a run that stopped before there was a run to judge writes: the error's first line. */
+/**
+ * What a run that stopped before there was a run to judge writes. For a wrong argument or a
+ * baseline that isn't there (exit 2 or 4), the error's first line, which is the CLI's own; for
+ * anything else, and for a key check whose message quotes TraceRoot's answer, only what failed:
+ * the eval runner's failure kind (`kind`), whose message can quote a dataset row, or TraceRoot's
+ * key check, whose answer can echo a request.
+ */
 export function preflightSummary(input: {
   file: string;
   gated: boolean;
   exitCode: number;
   message: string;
+  /** The eval runner's `fatal` kind, or `crashed`, when the runner failed; otherwise null. */
+  kind: string | null;
+  /** Whether the error is TraceRoot's answer to the key check. */
+  fromTraceRoot: boolean;
 }): string {
   const [first = "", ...rest] = input.message.split(/\r?\n/);
+  const own =
+    !input.fromTraceRoot &&
+    (input.exitCode === ExitCode.usage || input.exitCode === ExitCode.notFound);
+  const failed =
+    input.kind !== null
+      ? runnerFailure(input.kind)
+      : input.fromTraceRoot
+        ? "TraceRoot's check of the API key failed"
+        : "the command failed";
+  const why = own ? md(first) : `${failed}; its message is left out here, and the job log has it`;
+  // A 404 from the key check is no missing baseline.
+  const outcome = input.fromTraceRoot ? "not finished" : headline(input.exitCode, input.gated);
   const lines = [
-    `### ${input.gated ? "Evaluation gate" : "Evaluation run"}: ${headline(input.exitCode, input.gated)}`,
+    `### ${input.gated ? "Evaluation gate" : "Evaluation run"}: ${outcome}`,
     "",
-    `${md(input.file)} exited ${input.exitCode} before there was a run to judge: ${md(first)}`,
-    ...(rest.some((line) => line.trim() !== "")
+    `${md(input.file)} exited ${input.exitCode} before there was a run to judge: ${why}`,
+    ...(own && rest.some((line) => line.trim() !== "")
       ? ["", "The command's error output has every reason."]
       : []),
   ];
   return `${lines.join("\n")}\n`;
+}
+
+/** An eval runner's failure, named by its kind only. */
+function runnerFailure(kind: string): string {
+  return kind === "crashed" ? "the eval runner crashed" : `the eval runner failed with ${md(kind)}`;
 }
 
 /**
@@ -87,6 +119,11 @@ export function preflightSummary(input: {
 export function appendSummaryFile(path: string, text: string): string | null {
   try {
     const size = sizeOf(path);
+    if (size === null) {
+      // A FIFO would block the command once the run is over, and a device would take the summary
+      // somewhere else, such as into the --json document on stdout.
+      return `${path} isn't a regular file`;
+    }
     const separator = size === 0 ? "" : lastByte(path, size) === "\n" ? "\n" : "\n\n";
     appendFileSync(path, `${separator}${text}`);
     return null;
@@ -98,9 +135,11 @@ export function appendSummaryFile(path: string, text: string): string | null {
   }
 }
 
-function sizeOf(path: string): number {
+/** The file's size, 0 when there is none yet, or null when the path is there and isn't a file. */
+function sizeOf(path: string): number | null {
   try {
-    return statSync(path).size;
+    const stats = statSync(path);
+    return stats.isFile() ? stats.size : null;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return 0;
@@ -125,15 +164,15 @@ function headline(exitCode: number, gated: boolean): string {
   switch (exitCode) {
     case 0:
       return gated ? "passed" : "done";
-    case 2:
+    case ExitCode.usage:
       return gated ? "refused" : "not compared";
-    case 4:
+    case ExitCode.notFound:
       return "baseline not found";
-    case 18:
+    case EVALS_RUN_EXIT_CODES.regressed:
       return gated ? "failed" : "regressed";
-    case 129:
-    case 130:
-    case 143:
+    case INTERRUPTED_EXIT_CODES.SIGHUP:
+    case INTERRUPTED_EXIT_CODES.SIGINT:
+    case INTERRUPTED_EXIT_CODES.SIGTERM:
       return "interrupted";
     default:
       return "not finished";
@@ -153,7 +192,11 @@ function gateLines(report: Report, gate: Gate | null, context: MarkdownContext):
   lines.push(
     "| | Baseline | New run |",
     "| --- | --- | --- |",
-    cells("Run", md(gate.baseline?.local_run_id ?? "—"), md(gate.candidate?.local_run_id ?? "—")),
+    cells(
+      "Run",
+      orDash(gate.baseline?.local_run_id ?? null),
+      orDash(gate.candidate?.local_run_id ?? null),
+    ),
     cells(
       "Run file",
       gate.baseline === null ? "—" : md(displayPath(gate.baseline.path, context.cwd)),
@@ -213,6 +256,11 @@ function gateLines(report: Report, gate: Gate | null, context: MarkdownContext):
     );
   }
   return lines;
+}
+
+/** A value from a run as code, or a dash when there is none. */
+function orDash(value: string | null): string {
+  return value === null ? "—" : md(value);
 }
 
 const DECISIONS: Readonly<Record<Gate["decision"], string>> = {
@@ -357,16 +405,18 @@ function pairResult(reason: string, value: unknown): string {
 }
 
 /**
- * What stopped the run, or kept a run from TraceRoot: the runner's failure, an interrupt, a run
- * kept here after TraceRoot didn't confirm completing it, a registration it never answered, a run
- * that finished without a TraceRoot run id, and results it may be missing. Kept apart from what the
- * run came to.
+ * What stopped the run, or kept a run from TraceRoot: the runner's failure, by its kind only, an
+ * interrupt, a run kept here after TraceRoot didn't confirm completing it, a registration it never
+ * answered, results it may be missing, a close it didn't confirm, and a run that finished without a
+ * TraceRoot run id. Kept apart from what the run came to. Each kind lists up to
+ * {@link LISTED_ERRORS} evaluations and counts the rest, since a file can run many.
  */
 function executionLines(report: Report): string[] {
   const lines: string[] = [];
   if (report.failure !== null) {
-    const [first = ""] = report.failure.message.split(/\r?\n/);
-    lines.push(`- Error: ${md(first, TEXT_WIDTH * 2)}`);
+    lines.push(
+      `- Error: ${runnerFailure(report.failure.kind)}. Its message is left out here: the job log has it, or with \`--json\`, the document's \`failure\` (\`gate.json\` in the example workflow).`,
+    );
   }
   if (report.outcome === "interrupted") {
     const by = report.signal === null ? "the runner" : md(report.signal);
@@ -375,43 +425,76 @@ function executionLines(report: Report): string[] {
   if (report.upload !== null) {
     const keptId = report.failure?.local_run_id;
     const kept = report.runs.filter((saved) => keptRun(saved, keptId));
-    for (const saved of kept) {
-      lines.push(
-        `- ${md(saved.event.name)} was saved on this machine and not uploaded: TraceRoot didn't confirm completing the run.`,
-      );
-    }
-    for (const saved of report.runs) {
-      if (unansweredRegistration(saved, report)) {
-        lines.push(
-          `- TraceRoot didn't confirm registering the run of ${md(saved.event.name)}, so a run may exist there that was never closed.`,
-        );
-      }
-      const results = saved.run?.file.upload_results;
-      if (saved.event.run_id !== null && results !== undefined) {
-        const missing = results.failed + results.unconfirmed;
-        if (missing > 0) {
-          lines.push(
-            `- TraceRoot may be missing ${missing} ${missing === 1 ? "result" : "results"} of ${md(saved.event.name)}.`,
-          );
-        }
-        if (!results.close_confirmed) {
-          lines.push(
-            `- TraceRoot didn't confirm closing the run of ${md(saved.event.name)}, so it may still show as running there.`,
-          );
-        }
-      }
-    }
+    lines.push(
+      ...capped(
+        kept.map((saved) => {
+          const registered = saved.run?.file.run_id ?? null;
+          return `- ${md(saved.event.name)} was saved on this machine. ${notCompleted(registered === null ? null : md(registered))}`;
+        }),
+        "kept runs",
+      ),
+      ...capped(
+        report.runs
+          .filter((saved) => unansweredRegistration(saved, report))
+          .map(
+            (saved) =>
+              `- TraceRoot didn't confirm registering the run of ${md(saved.event.name)}, so a run may exist there that was never closed.`,
+          ),
+        "unanswered registrations",
+      ),
+    );
+    const uploaded = report.runs.filter(
+      (saved) => saved.event.run_id !== null && saved.run !== null && !kept.includes(saved),
+    );
+    lines.push(
+      ...capped(
+        uploaded.flatMap(({ event, run }) => {
+          const results = run?.file.upload_results;
+          const missing = results === undefined ? 0 : results.failed + results.unconfirmed;
+          return missing > 0
+            ? [
+                `- TraceRoot may be missing ${missing} ${missing === 1 ? "result" : "results"} of ${md(event.name)}.`,
+              ]
+            : [];
+        }),
+        "runs that may be missing results",
+      ),
+      ...capped(
+        uploaded
+          .filter(({ run }) => run?.file.upload_results.close_confirmed === false)
+          .map(
+            ({ event }) =>
+              `- TraceRoot didn't confirm closing the run of ${md(event.name)}, so it may still show as running there.`,
+          ),
+        "runs whose close TraceRoot didn't confirm",
+      ),
+    );
     if (report.outcome !== "interrupted") {
-      for (const saved of notUploaded(report.runs).filter((run) => !kept.includes(run))) {
-        if (!unansweredRegistration(saved, report)) {
-          lines.push(
-            `- ${md(saved.event.name)} finished without a TraceRoot run id, so it wasn't uploaded.`,
-          );
-        }
-      }
+      lines.push(
+        ...capped(
+          notUploaded(report.runs)
+            .filter((saved) => !kept.includes(saved) && !unansweredRegistration(saved, report))
+            .map(
+              (saved) =>
+                `- ${md(saved.event.name)} finished without a TraceRoot run id, so it wasn't uploaded.`,
+            ),
+          "evaluations without a TraceRoot run id",
+        ),
+      );
     }
   }
   return lines.length === 0 ? [] : ["#### Execution and upload", "", ...lines, ""];
+}
+
+/** The first {@link LISTED_ERRORS} lines of one kind, then how many more `what` there are. */
+function capped(lines: string[], what: string): string[] {
+  const more = lines.length - LISTED_ERRORS;
+  return more > 0
+    ? [
+        ...lines.slice(0, LISTED_ERRORS),
+        `- and ${more} more ${what}; the \`--json\` document lists every one.`,
+      ]
+    : lines;
 }
 
 /** Where TraceRoot shows an evaluation's new run, or why it doesn't. */
@@ -420,7 +503,7 @@ function runLink(saved: SavedEvaluation, report: Report): string {
     return "not uploaded";
   }
   if (keptRun(saved, report.failure?.local_run_id)) {
-    return "saved here, not uploaded";
+    return "saved here; TraceRoot didn't confirm completing it";
   }
   if (saved.event.run_id === null) {
     return "not uploaded";
@@ -473,17 +556,37 @@ function listed(items: string[]): string[] {
 }
 
 /**
- * Text from a run, or a path, made inert in Markdown and HTML: on one line, cut short past `width`
- * characters, with `&`, `<` and `>` as entities and every character Markdown reads specially
- * escaped with a backslash, `|` included, so it can't end a table cell.
+ * Text from a run, or a path, as an inline code span, so none of it is Markdown, HTML, a link, an
+ * autolink (`https://…`, `www.…`, `mailto:`, a bare email address) or a mention: GitHub reads none of
+ * those inside code. It is put on one line and cut short past `width` characters, with each control,
+ * bidirectional or zero-width character written as its `\u` escape, so it can't break a table row
+ * or reorder what follows it when shown. Its `|` is escaped, so it can't end a table cell, and the
+ * span's backtick fence is longer than any run of backticks in it.
  */
 export function md(text: string, width = TEXT_WIDTH): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the intent.
-  const oneLine = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
-  const clipped = oneLine.length > width ? `${oneLine.slice(0, width - 1)}…` : oneLine;
-  return clipped
-    .replace(/[&<>]/g, (char) => ENTITIES[char] ?? char)
-    .replace(/[\\`*_{}[\]()#+\-.!|~@]/g, "\\$&");
+  const visible = text.replace(
+    INVISIBLE,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  const clipped = visible.length > width ? `${visible.slice(0, width - 1)}…` : visible;
+  if (clipped === "") {
+    return "";
+  }
+  // A table cell ends at a `|` that no backslash escapes, and `\\` is an escaped backslash: so a
+  // run of backslashes before a `|` is doubled, then the `|` escaped.
+  const body = clipped.replace(/(\\*)\|/g, (_, slashes: string) => `${slashes}${slashes}\\|`);
+  const fence = "`".repeat(Math.max(0, ...(body.match(/`+/g) ?? []).map((run) => run.length)) + 1);
+  // A span that starts or ends with a backtick, or with a space at both ends, needs a space inside
+  // each end, which Markdown takes off again.
+  const pad = /^`|`$|^ .* $/.test(body) ? " " : "";
+  return `${fence}${pad}${body}${pad}${fence}`;
 }
 
-const ENTITIES: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
+/**
+ * The characters a value shows as their `\u` escapes: control characters, which could end a table
+ * row; bidirectional marks, embeddings, overrides and isolates, which reorder the text after them
+ * when shown; and zero-width characters, which hide inside a name.
+ */
+const INVISIBLE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the intent.
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;

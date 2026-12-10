@@ -569,12 +569,21 @@ that isn't a `.json` run file (`2`), or nothing at the path (`4`).
 `18` outranks `17`, which outranks `2`, and every reason is still reported.
 Cancellation exits `130`, `143` or `129`, as without `--gate`.
 
-`.github/workflows/evals-gate-example.yml` runs the gate as a required check on
-the two example projects in `tests/smoke/evals/gate`, one job per language, on
-pull requests and in merge queues. It reads the baseline pair from a checkout of
-the base commit, gates a change that replaces the pair against its own new pair,
-appends each job's summary with `--summary-file "$GITHUB_STEP_SUMMARY"`, and
-keeps both runs as an artifact.
+`.github/workflows/evals-gate-example.yml` runs the gate as a check a repository
+can require on the two example projects in `tests/smoke/evals/gate`, one job per
+language, on pull requests (opened, synchronized, reopened, or retargeted to
+another base branch) and in merge queues. It reads the baseline pair from a
+checkout of the base commit, gates a change that replaces the pair against its
+own new pair, appends each job's summary with `--summary-file
+"$GITHUB_STEP_SUMMARY"`, and keeps both runs as an artifact. Its header comment
+says what it protects against: every module the evaluation imports runs in the
+scoring process, so the control is an approving review on every pull request
+that covers what merges ("Dismiss stale pull request approvals when new commits
+are pushed" or "Require approval of the most recent reviewable push"), plus code
+owners for the evaluation, its data, the baseline pairs and the dependency
+manifests, lockfiles and environment folders; and a passed check stays green
+when the base moves on, so turn on "Require branches to be up to date before
+merging" or use a merge queue.
 
 ### A summary for the CI job
 
@@ -596,26 +605,39 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
   them. Without `--gate` it lists each evaluation and the comparison with
   `--baseline`, when one was given.
 - **What stopped the run is kept apart** from what the checks came to: a runner
-  failure, an interrupt, and anything that kept a run from TraceRoot, such as a
-  run saved on this machine because TraceRoot didn't confirm completing it.
+  failure, named by its kind, an interrupt, and anything that kept a run from
+  TraceRoot, such as a run saved on this machine because TraceRoot didn't
+  confirm completing the run it registered, whose results may already be there.
 - **Links come only from the run files.** A run that wasn't uploaded, or that
   TraceRoot gave no link, says so; a link is never built from an id, and one
   that isn't `http` or `https` is left out.
 - **It leaves out what a run may hold that the job's readers shouldn't see**:
-  case inputs, outputs and expected values, the messages of what a task or a
-  scorer raised (the case file has them), and the API key. Every value from a
-  run is escaped for Markdown and HTML, and each list stops after ten rows or
-  twenty reasons, so the summary stays far below GitHub's 1 MiB limit for a step.
-- **A run that stops before there is a run to judge**, such as a refused
-  baseline, appends a short summary with the error's first line, when the file
-  can be written, and exits as it would without `--summary-file`.
+  case inputs, outputs and expected values, the API key, and the message of
+  any error a task, a scorer, the eval runner or TraceRoot raised, which can
+  quote a dataset row or a response body. It names a runner's failure by its
+  kind (`import_error`, `harness_error`, `crashed`) and leaves the message to
+  the job log and the `--json` document's `failure`, and the case file has
+  what each case raised.
+- **Every value from a run prints as code**, such as `` `tc_password` ``, so
+  none of it reads as Markdown, HTML, a link or a mention, and `|` can't end a
+  table cell. A control, bidirectional or zero-width character prints as its
+  `\u` escape.
+- **Every list is capped**: ten failing checks, ten evaluations, and ten lines of
+  each kind under "Execution and upload", then how many more; twenty reasons
+  or notes. So the summary stays far below GitHub's 1 MiB limit for a step.
+- **A run that stops before there is a run to judge** appends a short summary,
+  when the file can be written, and exits as it would without
+  `--summary-file`: the error's first line for a wrong argument or a missing
+  baseline, and only the kind of failure otherwise. A gate refused before the
+  run, of its baseline or its SDK, appends the gate's summary with each reason.
 - **A summary that can't be written exits `17`**, with `error: couldn't write
-  the summary …`, unless a check failed (`18`) or the run was interrupted. The
-  run is still saved. Under `--json` the document has `summary_file`: its
-  `path`, and the `error`, null when the summary was written. When the write
-  failure makes the exit `17`, `outcome` is `failed` and, unless the runner
-  failed too, `failure` has `kind` `summary_file`; a gate that failed keeps
-  `regressed` and `18`.
+  the summary …` on stderr, under `--json` too, unless a check failed (`18`) or
+  the run was interrupted. So does a path that isn't a regular file, such as a
+  FIFO or a device, which is never written. The run is still saved. Under
+  `--json` the document has `summary_file`: its `path`, and the `error`, null
+  when the summary was written. When the write failure makes the exit `17`,
+  `outcome` is `failed` and, unless the runner failed too, `failure` has `kind`
+  `summary_file`; a gate that failed keeps `regressed` and `18`.
 
 ### Exit codes
 
