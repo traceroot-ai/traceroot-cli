@@ -1,7 +1,12 @@
 import { stripVTControlCharacters } from "node:util";
 import { describe, expect, it } from "vitest";
 import type { Sink } from "../../src/output.js";
-import type { CaseLine, CaseScore, EvaluationCompletedEvent } from "../../src/eval/protocol.js";
+import type {
+  CaseLine,
+  CaseScore,
+  EvaluationCompletedEvent,
+  RecordedFields,
+} from "../../src/eval/protocol.js";
 import {
   type Report,
   type SavedEvaluation,
@@ -16,6 +21,21 @@ import { makeSecret } from "../../src/setup/secret.js";
  */
 
 const CWD = "/work/project";
+
+/** What a run file from an SDK that records nothing for the gate holds for it. */
+const NOTHING_RECORDED: RecordedFields = {
+  schema_version: "1",
+  kind: "eval_run",
+  local_run_id: undefined,
+  case_count: undefined,
+  counts: undefined,
+  scores: undefined,
+  scorer_specs: undefined,
+  emitted_metrics: undefined,
+  sdk_language: undefined,
+  sdk_version: undefined,
+  metadata: undefined,
+};
 
 function sink(): Sink & { text: string } {
   return {
@@ -75,6 +95,8 @@ function evaluation(name: string, id: string, cases: CaseLine[]): SavedEvaluatio
         artifact: { payloads: "complete" },
         dashboard_url: null,
         upload_results: { failed: 0, unconfirmed: 0, close_confirmed: true },
+        run_id: null,
+        recorded: NOTHING_RECORDED,
       },
       cases,
     },

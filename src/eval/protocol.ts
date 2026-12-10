@@ -108,6 +108,12 @@ export interface FatalEvent {
   type: "fatal";
   kind: string;
   message: string;
+  /**
+   * The run the evaluation that failed kept on this machine, from an SDK that keeps a run whose
+   * cases all ran when TraceRoot didn't confirm completing it. Its `evaluation_completed` comes
+   * first. Absent from every older runner's event, and when nothing was kept.
+   */
+  local_run_id?: string;
 }
 
 export type RunnerEvent =
@@ -173,6 +179,45 @@ export interface RunFile {
    * running. A missing value means true, as the SDKs define it.
    */
   upload_results: { failed: number; unconfirmed: number; close_confirmed: boolean };
+  /**
+   * The TraceRoot run id the run file records, or null. Unlike the event's `run_id`, it is kept for
+   * a run TraceRoot registered and didn't confirm closing, so it says that TraceRoot has the run,
+   * not that the upload finished.
+   */
+  run_id: string | null;
+  /** What the run file records for `evals run --gate`, read as written ({@link RecordedFields}). */
+  recorded: RecordedFields;
+}
+
+/**
+ * The run-file fields only `evals run --gate` reads, each as the runner wrote it, and undefined
+ * when the file has no such key, so a field an older SDK doesn't write differs from one written as
+ * null. They are read without any check: a run with a field missing or malformed still loads for
+ * every other use, and the gate says what is wrong with it (src/eval/gate.ts).
+ */
+export interface RecordedFields {
+  /** `"1"` for both SDKs' runs. */
+  schema_version: unknown;
+  /** `"eval_run"`. */
+  kind: unknown;
+  /** The id the run file records for itself, which a renamed baseline file keeps. */
+  local_run_id: unknown;
+  /** `dataset.case_count`: how many cases the run ran. */
+  case_count: unknown;
+  /** The run's counts, as the runner reports them in `evaluation_completed` too. */
+  counts: unknown;
+  /** Each score name's summary, `{ <name>: { name, mean, count } }`. */
+  scores: unknown;
+  /** The declared policy of each scorer. */
+  scorer_specs: unknown;
+  /** Which metric names each scorer gave, `{ <scorer name>: [<metric>, ...] }`. */
+  emitted_metrics: unknown;
+  /** `"python"` or `"typescript"`: the SDK that wrote the run. */
+  sdk_language: unknown;
+  /** The version of the SDK that wrote the run, as its `hello` event gives it. */
+  sdk_version: unknown;
+  /** The run's own metadata, such as the branch or the model it ran with. */
+  metadata: unknown;
 }
 
 export interface CaseScore {
@@ -275,6 +320,7 @@ export function parseRunFile(text: string): RunFile {
   const dataset = file.nullableObject("dataset");
   const artifact = file.object("artifact");
   const upload = file.nullableObject("upload");
+  const runId = file.raw("run_id");
   return {
     evaluation_name: file.string("evaluation_name"),
     status: file.oneOf("status", RUN_STATUSES),
@@ -291,6 +337,20 @@ export function parseRunFile(text: string): RunFile {
       failed: resultCount(upload?.value("failed_result_count")),
       unconfirmed: resultCount(upload?.value("unconfirmed_result_count")),
       close_confirmed: upload?.value("close_confirmed") !== false,
+    },
+    run_id: typeof runId === "string" ? runId : null,
+    recorded: {
+      schema_version: file.raw("schema_version"),
+      kind: file.raw("kind"),
+      local_run_id: file.raw("local_run_id"),
+      case_count: dataset?.raw("case_count"),
+      counts: file.raw("counts"),
+      scores: file.raw("scores"),
+      scorer_specs: file.raw("scorer_specs"),
+      emitted_metrics: file.raw("emitted_metrics"),
+      sdk_language: file.raw("sdk_language"),
+      sdk_version: file.raw("sdk_version"),
+      metadata: file.raw("metadata"),
     },
   };
 }
@@ -410,8 +470,15 @@ function readEvent(raw: Record<string, unknown>, lineNumber: number): RunnerEven
         evaluations: event.number("evaluations"),
         cancelled: event.boolean("cancelled"),
       };
-    case "fatal":
-      return { type, kind: event.string("kind"), message: event.string("message") };
+    case "fatal": {
+      const local = event.raw("local_run_id");
+      return {
+        type,
+        kind: event.string("kind"),
+        message: event.string("message"),
+        ...(typeof local === "string" ? { local_run_id: local } : {}),
+      };
+    }
     default:
       return null;
   }
@@ -542,17 +609,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 class Fields {
   constructor(
-    private readonly raw: Record<string, unknown>,
+    private readonly fields: Record<string, unknown>,
     private readonly where: string,
   ) {}
 
   /** Any JSON value. */
   value(key: string): unknown {
-    return this.raw[key] ?? null;
+    return this.fields[key] ?? null;
+  }
+
+  /** The value as written, or undefined when the object has no such key. */
+  raw(key: string): unknown {
+    return Object.hasOwn(this.fields, key) ? this.fields[key] : undefined;
   }
 
   string(key: string): string {
-    const value = this.raw[key];
+    const value = this.fields[key];
     if (typeof value !== "string") {
       throw this.wrong(key, "a string");
     }
@@ -560,7 +632,7 @@ class Fields {
   }
 
   nullableString(key: string): string | null {
-    const value = this.raw[key] ?? null;
+    const value = this.fields[key] ?? null;
     if (value !== null && typeof value !== "string") {
       throw this.wrong(key, "a string or null");
     }
@@ -569,7 +641,7 @@ class Fields {
 
   /** A string or null, or a finite number, which reads as its string form. */
   scorerVersion(key: string): string | null {
-    const value = this.raw[key] ?? null;
+    const value = this.fields[key] ?? null;
     if (typeof value === "number" && Number.isFinite(value)) {
       return String(value);
     }
@@ -580,7 +652,7 @@ class Fields {
   }
 
   number(key: string): number {
-    const value = this.raw[key];
+    const value = this.fields[key];
     if (typeof value !== "number") {
       throw this.wrong(key, "a number");
     }
@@ -588,7 +660,7 @@ class Fields {
   }
 
   nullableNumber(key: string): number | null {
-    const value = this.raw[key] ?? null;
+    const value = this.fields[key] ?? null;
     if (value !== null && typeof value !== "number") {
       throw this.wrong(key, "a number or null");
     }
@@ -596,7 +668,7 @@ class Fields {
   }
 
   boolean(key: string): boolean {
-    const value = this.raw[key];
+    const value = this.fields[key];
     if (typeof value !== "boolean") {
       throw this.wrong(key, "true or false");
     }
@@ -604,7 +676,7 @@ class Fields {
   }
 
   nullableBoolean(key: string): boolean | null {
-    const value = this.raw[key] ?? null;
+    const value = this.fields[key] ?? null;
     if (value !== null && typeof value !== "boolean") {
       throw this.wrong(key, "true, false or null");
     }
@@ -612,7 +684,7 @@ class Fields {
   }
 
   oneOf<T extends string>(key: string, allowed: readonly T[]): T {
-    const value = this.raw[key];
+    const value = this.fields[key];
     if (!allowed.includes(value as T)) {
       throw this.wrong(key, `one of ${allowed.join(", ")}`);
     }
@@ -620,7 +692,7 @@ class Fields {
   }
 
   object(key: string): Fields {
-    const value = this.raw[key];
+    const value = this.fields[key];
     if (!isRecord(value)) {
       throw this.wrong(key, "an object");
     }
@@ -628,11 +700,11 @@ class Fields {
   }
 
   nullableObject(key: string): Fields | null {
-    return (this.raw[key] ?? null) === null ? null : this.object(key);
+    return (this.fields[key] ?? null) === null ? null : this.object(key);
   }
 
   objects(key: string): Fields[] {
-    const value = this.raw[key];
+    const value = this.fields[key];
     if (!Array.isArray(value)) {
       throw this.wrong(key, "a list");
     }
@@ -646,7 +718,7 @@ class Fields {
   }
 
   private wrong(key: string, expected: string): ProtocolError {
-    const value = this.raw[key];
+    const value = this.fields[key];
     if (value === undefined) {
       return new ProtocolError(`${this.where}: "${key}" is missing`);
     }
