@@ -845,6 +845,41 @@ describe("policy", () => {
     ]);
   });
 
+  it("reads a threshold one spec leaves out as the same as one written as null", () => {
+    // traceroot leaves out a field the scorer didn't declare; @traceroot-ai/traceroot writes null.
+    const after = changed("python", (run) => {
+      specOf(run, "route_ok").threshold = null;
+    });
+
+    expect(specOf(syntheticRun("python"), "route_ok")).not.toHaveProperty("threshold");
+    expect(gate(syntheticRun("python"), after)).toMatchObject({
+      decision: "pass",
+      reasons: [],
+      notes: [],
+    });
+  });
+
+  it.each([
+    { what: "left out in the baseline and null in the new run", before: false, after: true },
+    { what: "null in the baseline and left out in the new run", before: true, after: false },
+  ])("refuses and notes nothing for undeclared fields $what", ({ before, after }) => {
+    // Every field the Python spec of route_ok leaves out, a field this CLI doesn't know included.
+    const nulls = {
+      threshold: null,
+      description: null,
+      metadata: null,
+      required_inputs: null,
+      model: null,
+      messages: null,
+      sampling: null,
+    };
+    const withNulls = (run: SyntheticRun) => Object.assign(specOf(run, "route_ok"), nulls);
+    const baseline = changed("python", (run) => (before ? withNulls(run) : undefined));
+    const current = changed("python", (run) => (after ? withNulls(run) : undefined));
+
+    expect(gate(baseline, current)).toMatchObject({ decision: "pass", reasons: [], notes: [] });
+  });
+
   it("never fails on language, description or metadata", () => {
     const after = changed("typescript", (run) => {
       Object.assign(specOf(run, "quality"), {
