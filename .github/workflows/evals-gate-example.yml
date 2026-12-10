@@ -114,6 +114,9 @@ jobs:
           python -m venv .venv
           .venv/bin/python -m pip install --quiet --disable-pip-version-check \
             "traceroot==$TRACEROOT_PYTHON_SDK"
+          # The checkout is a git repository, so evals run looks for a venv beside the evaluation
+          # file and at the repository root, then in $VIRTUAL_ENV: name this one.
+          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
 
       - name: Install the pinned @traceroot-ai/traceroot
         if: matrix.language == 'typescript'

@@ -25,6 +25,15 @@ describe("the example gate workflow", () => {
     expect(shells).toEqual(["bash"]);
   });
 
+  it("points VIRTUAL_ENV at the venv it installs traceroot into, for the steps after it", () => {
+    // `actions/checkout` makes the checkout a git repository, so the CLI looks for a venv beside
+    // the evaluation file and at the repository root, neither of which is the project's .venv,
+    // and then for $VIRTUAL_ENV.
+    expect(text).toMatch(
+      /python -m venv \.venv\n(?: {10}.*\n)*? {10}echo "VIRTUAL_ENV=\$PWD\/\.venv" >> "\$GITHUB_ENV"\n/,
+    );
+  });
+
   it("pipes the gate through tee, which only that shell makes safe", () => {
     // The reason for the test above: if the pipe goes, the shell guard is still right, but this
     // says why it matters.
