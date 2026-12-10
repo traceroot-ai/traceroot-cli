@@ -19,6 +19,13 @@ import { type CaseLine, parseCaseLines } from "../../src/eval/protocol.js";
 import { meanDuration, scoreMeans } from "../../src/eval/report.js";
 import { getVersion } from "../../src/version.js";
 import {
+  type Json,
+  type SyntheticRun,
+  eventsOf,
+  syntheticRun,
+  writeScenario,
+} from "../helpers/gateRuns.js";
+import {
   STUB_API_KEY,
   STUB_PROJECT_ID,
   type TraceRootStub,
@@ -82,13 +89,13 @@ function pythonProject(traceroot = "0.5.1"): void {
 }
 
 /** A project with @traceroot-ai/traceroot, whose runner is the stub, and tsx unless left out. */
-function nodeProject(options: { tsx?: boolean } = {}): void {
+function nodeProject(options: { tsx?: boolean; version?: string } = {}): void {
   const sdk = join(project, "node_modules", "@traceroot-ai", "traceroot");
   write(
     join(sdk, "package.json"),
     JSON.stringify({
       name: "@traceroot-ai/traceroot",
-      version: "0.8.1",
+      version: options.version ?? "0.8.1",
       exports: { ".": "./dist/index.js" },
     }),
   );
@@ -119,6 +126,23 @@ interface RunSpec {
 function evalFile(name: string, spec: RunSpec): string {
   const replay = spec.replay === undefined ? {} : { replay: join(FIXTURES, spec.replay) };
   write(join(project, name), JSON.stringify({ ...spec, ...replay }));
+  return name;
+}
+
+/**
+ * An evaluation file whose run the stub replays from a synthetic run (tests/helpers/gateRuns.ts),
+ * saved as `run_second`. `events` replaces the stream the run file implies.
+ */
+function syntheticFile(
+  name: string,
+  run: SyntheticRun,
+  options: { events?: Json[]; exit?: number; spec?: RunSpec } = {},
+): string {
+  const scenario = writeScenario(run, join(project, "scenario"), options);
+  write(
+    join(project, name),
+    JSON.stringify({ run_id: "run_second", ...options.spec, replay: scenario }),
+  );
   return name;
 }
 
@@ -1745,6 +1769,127 @@ describe("evals run --upload", () => {
     expect(run.stderr).toContain(
       'None of that evaluation\'s cases ran. "uppercase" finished before it, and was saved on this machine as run_first but not uploaded.\n',
     );
+  });
+
+  /**
+   * A run every case of which ran, whose close TraceRoot didn't confirm, kept the way an SDK that
+   * keeps it saves it: the run file holds the id TraceRoot registered it under and an unconfirmed
+   * close, `evaluation_completed` has no TraceRoot run id, and `fatal` names the kept run.
+   */
+  function retainedRun(sdk: "python" | "typescript", registered: string | null = "evr_stub_1") {
+    const run = syntheticRun(sdk);
+    run.file.run_id = registered;
+    run.file.upload = {
+      status: "uploaded",
+      dashboard_url: null,
+      failed_result_count: 0,
+      unconfirmed_result_count: 0,
+      close_confirmed: false,
+    };
+    const message = `EvalCompletionError: the evaluation ran but the run could not be finalized on the platform: RuntimeError: POST ${stub.url}/api/v1/public/evaluation-runs/evr_stub_1/complete -> HTTP 500: {"detail":"the stub fails every completion"}. The run stays 'running' until a retry completes it.`;
+    const events = [
+      ...eventsOf(run).filter((event) => event.type !== "suite_completed"),
+      { type: "fatal", kind: "harness_error", message, local_run_id: run.file.local_run_id },
+    ];
+    return { run, events, message };
+  }
+
+  /** What CLI 0.10.0 printed about a kept run, each of which is wrong for it. */
+  const RETAINED_MISREPORTS = [
+    "Uploaded",
+    "saved no run",
+    "didn't confirm registering",
+    "defined with `local=True`",
+    "defined with `local: true`",
+    "finished before it",
+  ];
+
+  it.each(["python", "typescript"] as const)(
+    "says a %s run whose close TraceRoot didn't confirm was saved here and not uploaded, and exits 17",
+    async (sdk) => {
+      if (sdk === "python") {
+        pythonProject("0.5.3");
+      } else {
+        nodeProject({ version: "0.8.4" });
+      }
+      const file = sdk === "python" ? "x_eval.py" : "x_eval.ts";
+      const { run, events, message } = retainedRun(sdk);
+      syntheticFile(file, run, { events });
+
+      const human = await evalsRunWith(uploadEnv(), file, "--upload");
+      const machine = await evalsRunWith(uploadEnv(), file, "--upload", "--json");
+
+      expect(human.status).toBe(17);
+      expect(human.stdout).toContain("routing · run_second · completed\n");
+      expect(human.stdout).toContain(
+        "Saved \"routing\" on this machine as run_second, but it wasn't uploaded: TraceRoot didn't confirm completing the run it registered as evr_stub_1, so that run may still show as running there.\n",
+      );
+      const error = `the eval runner failed with harness_error: ${message}\n\nThe evaluation that failed, "routing", ran every case and was saved on this machine as run_second, but it wasn't uploaded: TraceRoot didn't confirm completing the run it registered as evr_stub_1.`;
+      expect(human.stderr).toContain(`error: ${error}\n`);
+      for (const wrong of RETAINED_MISREPORTS) {
+        expect(`${human.stdout}${human.stderr}`).not.toContain(wrong);
+      }
+      expect(machine.status).toBe(17);
+      expect(json(machine.stdout)).toMatchObject({
+        outcome: "failed",
+        runs: [
+          {
+            local_run_id: "run_second",
+            uploaded_run_id: null,
+            uploaded_run_url: null,
+            upload_results: { failed: 0, unconfirmed: 0, close_confirmed: false },
+          },
+        ],
+        failure: { kind: "harness_error", message: error },
+      });
+    },
+  );
+
+  it("says a kept run TraceRoot never registered was saved here and not uploaded, from the fatal event alone", async () => {
+    pythonProject("0.5.3");
+    const { run, events } = retainedRun("python", null);
+    syntheticFile("x_eval.py", run, { events });
+
+    const human = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
+
+    expect(human.status).toBe(17);
+    expect(human.stdout).toContain(
+      "Saved \"routing\" on this machine as run_second, but it wasn't uploaded: TraceRoot didn't confirm completing the run.\n",
+    );
+    expect(human.stderr).toContain(
+      "The evaluation that failed, \"routing\", ran every case and was saved on this machine as run_second, but it wasn't uploaded: TraceRoot didn't confirm completing the run.",
+    );
+    for (const wrong of RETAINED_MISREPORTS) {
+      expect(`${human.stdout}${human.stderr}`).not.toContain(wrong);
+    }
+  });
+
+  it("names an earlier evaluation as finished before a kept one, and the kept one apart", async () => {
+    pythonProject("0.5.3");
+    const { run, events } = retainedRun("python");
+    // An earlier evaluation of the file finished and uploaded, then the second one was kept.
+    const earlier = {
+      type: "evaluation_completed",
+      name: "uppercase",
+      status: "completed",
+      local_run_id: "run_first",
+      run_id: "evr_stub_0",
+      counts: { cases: 3, errored: 0, task_errors: 0, scorer_errors: 0, not_scored: 3 },
+    };
+    saveRun(`${PYTHON}/all-pass`, "run_first", uploadedAs("evr_stub_0"));
+    const [hello, ...rest] = events;
+    syntheticFile("x_eval.py", run, { events: [hello, earlier, ...rest] });
+
+    const human = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
+
+    expect(human.status).toBe(17);
+    expect(human.stderr).toContain(
+      "but it wasn't uploaded: TraceRoot didn't confirm completing the run it registered as evr_stub_1. \"uppercase\" finished before it, and was saved on this machine as run_first and uploaded to TraceRoot as evr_stub_0.\n",
+    );
+    expect(human.stdout).toContain('Uploaded "uppercase" to TraceRoot as run evr_stub_0.');
+    expect(human.stdout).not.toContain('Uploaded "routing"');
+    expect(human.stdout).not.toContain("didn't confirm registering");
+    expect(human.stdout).not.toContain("Not uploaded");
   });
 
   it.each([

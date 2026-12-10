@@ -395,6 +395,62 @@ describe("renderSummary for an uploaded run", () => {
     ).toBeNull();
   });
 
+  /**
+   * A run its SDK kept after every case ran and TraceRoot didn't confirm completing it: no
+   * TraceRoot run id in its event, an unconfirmed close, and in its file the id TraceRoot
+   * registered it under, or none when `registered` is null.
+   */
+  function kept(registered: string | null): Report {
+    const base = uploaded(0, 0, false);
+    const runs = base.runs.map((saved) => ({
+      ...saved,
+      event: { ...saved.event, run_id: null, status: "completed" as const },
+      run:
+        saved.run === null
+          ? null
+          : { ...saved.run, file: { ...saved.run.file, run_id: registered } },
+    }));
+    const failure = {
+      kind: "harness_error",
+      message: "the eval runner failed with harness_error: EvalCompletionError",
+      local_run_id: "run_a",
+    };
+    return { ...base, runs, outcome: "failed", failure };
+  }
+
+  it("says a kept run was saved here and not uploaded, never that its registration went unanswered", () => {
+    for (const [registered, there] of [
+      ["evr_1", " it registered as evr_1, so that run may still show as running there"],
+      [null, ""],
+    ] as const) {
+      const report = kept(registered);
+
+      const text = summary(report);
+
+      expect(text).toContain(
+        `Saved "agent" on this machine as run_a, but it wasn't uploaded: TraceRoot didn't confirm completing the run${there}.\n`,
+      );
+      for (const wrong of ["Uploaded", "registering", "Not uploaded", "local=True"]) {
+        expect(text).not.toContain(wrong);
+      }
+      expect((toDocument(report) as { runs: unknown[] }).runs[0]).toMatchObject({
+        uploaded_run_id: null,
+        uploaded_run_url: null,
+        upload_results: { failed: 0, unconfirmed: 0, close_confirmed: false },
+      });
+    }
+  });
+
+  it("tells a kept run by the id its file records even when the failure names none", () => {
+    const report = { ...kept("evr_1"), failure: null, outcome: "not_uploaded" as const };
+
+    const text = summary(report);
+
+    expect(text).toContain('Saved "agent" on this machine as run_a, but it wasn\'t uploaded');
+    expect(text).not.toContain("registering");
+    expect(text).not.toContain("Not uploaded");
+  });
+
   it("says nothing more when every result reached TraceRoot, and has no counts for a local run", () => {
     const text = summary(uploaded(0, 0));
 

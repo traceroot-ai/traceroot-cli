@@ -35,6 +35,7 @@ import {
   SDK_NAMES,
   type SavedEvaluation,
   type Upload,
+  keptRun,
   notUploaded,
   renderSummary,
   toDocument,
@@ -301,7 +302,14 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
   switch (outcome.outcome) {
     case "fatal":
     case "crashed": {
-      const { failure, error } = failureOf(outcome, options.file, runner.language, upload !== null);
+      const kept = outcome.outcome === "fatal" ? keptEvaluation(outcome, cwd) : null;
+      const { failure, error } = failureOf(
+        outcome,
+        options.file,
+        runner.language,
+        upload !== null,
+        kept,
+      );
       if (outcome.evaluations.length === 0) {
         throw error;
       }
@@ -492,10 +500,15 @@ function failureOf(
   file: string,
   language: StackLanguage,
   uploading: boolean,
+  kept: KeptEvaluation | null,
 ): { failure: Failure; error: CliError } {
   const failure: Failure =
     outcome.outcome === "fatal"
-      ? { kind: outcome.kind, message: fatalMessage(outcome, file, language, uploading) }
+      ? {
+          kind: outcome.kind,
+          message: fatalMessage(outcome, file, language, uploading, kept),
+          ...(kept === null ? {} : { local_run_id: kept.event.local_run_id }),
+        }
       : {
           kind: "crashed",
           message: crashMessage(outcome.exitStatus),
@@ -504,23 +517,62 @@ function failureOf(
 }
 
 /**
+ * The evaluation that failed, when it ran every case and its SDK kept its run on this machine,
+ * because TraceRoot didn't confirm completing it: with the TraceRoot run id its file records, null
+ * when TraceRoot never registered it.
+ */
+interface KeptEvaluation {
+  event: EvaluationCompletedEvent;
+  registered: string | null;
+}
+
+/**
+ * Finds the run the evaluation that failed kept: the one the `fatal` event names, or else one
+ * whose event has no TraceRoot run id although its file records the id TraceRoot registered it
+ * under ({@link keptRun}). An older SDK keeps none, and names none.
+ */
+function keptEvaluation(
+  fatal: Extract<RunOutcome, { outcome: "fatal" }>,
+  cwd: string,
+): KeptEvaluation | null {
+  for (const event of fatal.evaluations) {
+    if (event.run_id !== null) {
+      continue;
+    }
+    const saved = readSaved(event, cwd);
+    if (keptRun(saved, fatal.local_run_id)) {
+      return { event, registered: saved.run?.file.run_id ?? null };
+    }
+  }
+  return null;
+}
+
+/**
  * What a `fatal` event exits 17 with: the runner's kind and message, and for an uploaded run's
  * `harness_error`, what to do about it. An evaluation whose cases are a plain list can't be
- * uploaded. Any other failure of an uploaded evaluation leaves no saved run of it behind, whether
- * it happened before its cases ran or after, as when TraceRoot fails to register or complete the
- * run. The evaluations that finished before it keep the runs the runner saved and uploaded, and the
- * message names each one. The text is left unescaped; {@link failureOf} escapes it for the
- * terminal.
+ * uploaded. An SDK that keeps a run whose cases all ran when TraceRoot didn't confirm completing
+ * it (`kept`) has saved that run on this machine, and the message says so. With an older SDK, any
+ * other failure of an uploaded evaluation leaves no saved run of it behind, whether it happened
+ * before its cases ran or after, as when TraceRoot fails to register or complete the run. The
+ * evaluations that finished before it keep the runs the runner saved and uploaded, and the message
+ * names each one. The text is left unescaped; {@link failureOf} escapes it for the terminal.
  */
 function fatalMessage(
   fatal: Extract<RunOutcome, { outcome: "fatal" }>,
   file: string,
   language: StackLanguage,
   uploading: boolean,
+  kept: KeptEvaluation | null,
 ): string {
   const failed = `the eval runner failed with ${fatal.kind}: ${fatal.message}`;
   if (!uploading || fatal.kind !== HARNESS_ERROR) {
     return failed;
+  }
+  if (kept !== null) {
+    const registered = kept.registered === null ? "" : ` it registered as ${kept.registered}`;
+    const before = fatal.evaluations.filter((event) => event !== kept.event).map(finishedBefore);
+    const saved = `The evaluation that failed, ${JSON.stringify(kept.event.name)}, ran every case and was saved on this machine as ${kept.event.local_run_id}, but it wasn't uploaded: TraceRoot didn't confirm completing the run${registered}.`;
+    return `${failed}\n\n${[saved, ...before].join(" ")}`;
   }
   const finished = fatal.evaluations.map(finishedBefore);
   if (fatal.message.includes(NO_SYNCED_DATASET)) {

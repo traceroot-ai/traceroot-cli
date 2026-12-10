@@ -386,10 +386,13 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
   a dataset, and the runner publishes a `Dataset` TraceRoot doesn't have yet
   before the run. An evaluation whose cases are a plain list exits `17` before
   any of its cases run.
-- **An evaluation whose upload fails saves no run here either**, even when it
-  fails after its cases ran, as when TraceRoot can't complete the run. The
-  command exits `17` with the runner's message; rerun without `--upload` to check
-  the evaluation locally.
+- **An evaluation whose upload fails before its cases ran saves no run here
+  either.** The command exits `17` with the runner's message; rerun without
+  `--upload` to check the evaluation locally. When every case ran and only
+  completing the run on TraceRoot failed, an SDK that keeps such a run saves it
+  here: the summary and the error say it was saved on this machine and not
+  uploaded, and name the run TraceRoot registered, which may still show as
+  running there. The command still exits `17`. An older SDK keeps no run then.
 - **The evaluations that finished before a failure keep their runs.** In a file
   with several evaluations, a later one failing doesn't undo an earlier one: its
   run stays saved here, and uploaded unless it finished without a TraceRoot run
@@ -432,8 +435,9 @@ cases were timed), its `scores` (each with its `mean`, how many values it got as
 it one of those, each case once, as `scored_cases` (the summary's `SCORED`), and
 how many `passed`, `failed` and neither as `unjudged`), `uploaded_run_id` and
 `uploaded_run_url` (null unless it was uploaded, and the link null too when
-TraceRoot gave none), `upload_results` (null unless it was uploaded, or its
-registration went unanswered: how many
+TraceRoot gave none), `upload_results` (null unless it was uploaded, its
+registration went unanswered, or it was kept after TraceRoot didn't confirm
+completing it: how many
 results the SDK couldn't confirm it delivered as `failed` and how many were
 `unconfirmed`, 0 when the SDK doesn't record it, and `close_confirmed`, false
 when TraceRoot didn't confirm closing the run and true when the SDK doesn't
@@ -442,8 +446,9 @@ with `newly_failing` (each with its `reason`), `newly_errored`, `changed`,
 `not_comparable_reason` and `payloads`, and `failure`. `failure` is null unless
 the runner failed after some evaluations finished; then it holds the failure's
 `kind` (the runner's own, or `crashed`) and `message`, the text of the `error:`
-line human mode prints, and `outcome` is `failed`, or `regressed` when one of
-the evaluations that finished regressed. When `outcome` is `interrupted`, the
+line human mode prints, plus `local_run_id` when the evaluation that failed kept
+its run, and `outcome` is `failed`, or `regressed` when one of the evaluations
+that finished regressed. When `outcome` is `interrupted`, the
 document also has `signal`: `SIGINT`, `SIGTERM` or `SIGHUP`, or null when only
 the runner saw the interrupt. Case ids, scorer names and the runner's messages
 print with control characters escaped, as the evaluation reads' text does.

@@ -110,6 +110,11 @@ export interface Failure {
    * without its escaping: the runner's kind and message, or what the crash was.
    */
   message: string;
+  /**
+   * The run the evaluation that failed kept on this machine although TraceRoot didn't confirm
+   * completing it ({@link keptRun}). Absent when it kept none.
+   */
+  local_run_id?: string;
 }
 
 /** What a run that the runner saved came to, for the summary and the `--json` document. */
@@ -137,6 +142,21 @@ export interface Report {
 /** The evaluations that finished without a TraceRoot run id. */
 export function notUploaded(runs: SavedEvaluation[]): SavedEvaluation[] {
   return runs.filter((saved) => saved.event.run_id === null);
+}
+
+/**
+ * Whether an evaluation's run is one its SDK kept on this machine after every case ran and
+ * TraceRoot didn't confirm completing the run. The run has no TraceRoot run id in its event, since
+ * the upload didn't finish. It is the run the runner's failure names (`keptId`), or one whose file
+ * records the TraceRoot run id it was registered under although its event has none, which no other
+ * run that finishes does: a run uploaded in full has the id in its event too, and a local run or
+ * one whose registration got no answer has none in its file.
+ */
+export function keptRun(saved: SavedEvaluation, keptId: string | null | undefined): boolean {
+  return (
+    saved.event.run_id === null &&
+    (saved.event.local_run_id === keptId || (saved.run?.file.run_id ?? null) !== null)
+  );
 }
 
 /**
@@ -230,7 +250,9 @@ export function toDocument(report: Report): Record<string, unknown> {
       upload_results:
         report.upload !== null &&
         run !== null &&
-        (event.run_id !== null || unansweredRegistration(event, run))
+        (event.run_id !== null ||
+          keptRun({ event, path, run }, report.failure?.local_run_id) ||
+          unansweredRegistration({ event, path, run }, report))
           ? run.file.upload_results
           : null,
     })),
@@ -563,7 +585,8 @@ function noBaselineLines(report: Report, { env, cwd }: SummaryContext): string[]
  * the command go the results TraceRoot may be missing ({@link missingResults}), and a close
  * TraceRoot didn't confirm, which can leave the run showing as running there.
  */
-function uploadLines({ upload, runs, outcome, runner }: Report, env: NodeJS.ProcessEnv): string[] {
+function uploadLines(report: Report, env: NodeJS.ProcessEnv): string[] {
+  const { upload, runs, outcome, runner } = report;
   if (upload === null) {
     return [];
   }
@@ -594,18 +617,34 @@ function uploadLines({ upload, runs, outcome, runner }: Report, env: NodeJS.Proc
   if (lines.length > 0) {
     lines.push("TraceRoot adds cost and token use once it has processed the traces.");
   }
+  // A run kept after TraceRoot didn't confirm completing it is on this machine in full, and
+  // TraceRoot may show the run it registered as still running.
+  const kept = runs.filter((saved) => keptRun(saved, report.failure?.local_run_id));
+  for (const { event, run } of kept) {
+    const registered = run?.file.run_id ?? null;
+    const there =
+      registered === null
+        ? ""
+        : ` it registered as ${clean(registered)}, so that run may still show as running there`;
+    lines.push(
+      ...(lines.length > 0 ? [""] : []),
+      `Saved ${clean(JSON.stringify(event.name))} on this machine as ${clean(event.local_run_id)}, but it wasn't uploaded: TraceRoot didn't confirm completing the run${there}.`,
+    );
+  }
   // A run whose registration TraceRoot never answered has no TraceRoot run id, yet TraceRoot may
   // have made the run, and nothing closed it.
-  for (const { event, run } of runs) {
-    if (unansweredRegistration(event, run)) {
+  for (const saved of runs) {
+    if (unansweredRegistration(saved, report)) {
       lines.push(
         ...(lines.length > 0 ? [""] : []),
-        `TraceRoot didn't confirm registering the run of ${clean(JSON.stringify(event.name))}, so a run may exist there that was never closed.`,
+        `TraceRoot didn't confirm registering the run of ${clean(JSON.stringify(saved.event.name))}, so a run may exist there that was never closed.`,
       );
     }
   }
   // An interrupted run's evaluations stopped short, which says why they have no TraceRoot run id.
-  const missing = outcome === "interrupted" ? [] : notUploaded(runs);
+  // A kept run was meant to be uploaded, and says so above.
+  const missing =
+    outcome === "interrupted" ? [] : notUploaded(runs).filter((saved) => !kept.includes(saved));
   if (missing.length > 0) {
     const names = missing.map(({ event }) => clean(JSON.stringify(event.name))).join(", ");
     const local =
@@ -645,10 +684,17 @@ function missingResults(run: SavedRun | null): string[] {
 /**
  * Whether an evaluation without a TraceRoot run id may still have a run on TraceRoot: the runner
  * sent its registration and had no answer, which the SDK records as no run id and an unconfirmed
- * close (`close_confirmed` false).
+ * close (`close_confirmed` false). A kept run looks the same in its event, and is told apart by
+ * {@link keptRun}.
  */
-function unansweredRegistration(event: EvaluationCompletedEvent, run: SavedRun | null): boolean {
-  return event.run_id === null && run !== null && !run.file.upload_results.close_confirmed;
+function unansweredRegistration(saved: SavedEvaluation, report: Report): boolean {
+  const { event, run } = saved;
+  return (
+    event.run_id === null &&
+    run !== null &&
+    !run.file.upload_results.close_confirmed &&
+    !keptRun(saved, report.failure?.local_run_id)
+  );
 }
 
 /** The link TraceRoot gave an uploaded run, or null for a run it never registered. */
