@@ -33,7 +33,9 @@ function documentedCommands(readme: string): string[] {
 }
 
 describe("the README's Commands table", () => {
-  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  // A Windows checkout may have CRLF line endings.
+  const raw = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const readme = raw.replace(/\r\n/g, "\n");
   const documented = documentedCommands(readme);
   const commands = runnableCommands(buildProgram());
 
