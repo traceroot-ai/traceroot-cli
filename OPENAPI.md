@@ -5,7 +5,7 @@ OpenAPI schema. `openapi.json` is the ONLY cross-repo artifact; nothing in the
 build graph imports the backend.
 
 - Backend source: `backend/rest/openapi/public.json`
-- Backend commit: [`3d453cb5677d248406df62f28e1e5b412c2efa6c`](https://github.com/traceroot-ai/traceroot/commit/3d453cb5677d248406df62f28e1e5b412c2efa6c)
+- Backend commit: [`68dd3f4d27143d15c3ce1faddd144f58db262b40`](https://github.com/traceroot-ai/traceroot/commit/68dd3f4d27143d15c3ce1faddd144f58db262b40) (branch `main`, merge of #3797)
 - sha256(openapi.json): `ed3e30a54232b6d6da85eb6c71c7b4acd0312be6b6e8dd1baf556868c6791322`
 - Vendored on: 2026-12-11
 
