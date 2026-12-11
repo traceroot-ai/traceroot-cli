@@ -8482,6 +8482,7 @@
             "type": "string"
           },
           "integrations_url": {
+            "description": "Public UI link to the authenticated key's workspace Integrations page.",
             "title": "Integrations Url",
             "type": "string"
           },
