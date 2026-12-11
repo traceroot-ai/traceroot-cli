@@ -195,6 +195,7 @@ export interface SetupCheckpoint {
   completedStages: SetupStage[];
   host?: string;
   uiBaseUrl?: string;
+  integrationsUrl?: string;
   workspaceId?: string;
   projectId?: string;
   projectName?: string;

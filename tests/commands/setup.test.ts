@@ -51,6 +51,7 @@ import {
   makeDeps,
   makeWriters,
   traceRow,
+  whoami,
 } from "../setup/helpers.js";
 
 let dir: string;
@@ -394,6 +395,7 @@ describe("runSetup", () => {
     // One sentence written bare to stdout would put the single most important
     // line of the run visibly outside the box around it.
     expect(err.data).toContain("https://app.example.test/trace/t_1");
+    expect(err.data).not.toContain("/settings/integrations");
     expect(out.data).toBe("");
     expect(readCheckpoint(dir)?.completedStages).toContain("complete");
   });
@@ -411,6 +413,11 @@ describe("runSetup", () => {
       canPrompt: false,
       setupDeps: makeDeps({
         auth: authWithKey(),
+        client: fakeApiClient({
+          whoamiResult: whoami({
+            integrations_url: "https://app.example.test/workspaces/w_1/settings/integrations",
+          }),
+        }),
         traces: [traceRow()],
         runProcess: fakeRunProcess({ gitStatus: ["", " M main.py"] }).run,
       }),
@@ -418,6 +425,10 @@ describe("runSetup", () => {
 
     const said = plain(err.data);
     expect(said).toContain("◇  Your first trace:\n│  https://app.example.test/trace/t_1\n");
+    const integrations = "https://app.example.test/workspaces/w_1/settings/integrations";
+    expect(said.split(integrations)).toHaveLength(2);
+    expect(said.indexOf(integrations)).toBeGreaterThan(said.indexOf("/trace/t_1"));
+    expect(said.indexOf(integrations)).toBeLessThan(said.indexOf("production"));
     // The trace is the proof the application sends traces. Telling the user to
     // run it, that traces "will appear", or where to look if they do not, is
     // all about a state this run is already past.

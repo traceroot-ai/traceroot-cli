@@ -5,13 +5,11 @@ OpenAPI schema. `openapi.json` is the ONLY cross-repo artifact; nothing in the
 build graph imports the backend.
 
 - Backend source: `backend/rest/openapi/public.json`
-- Backend commit: `7f71b35a6` (branch `main`, the commit that published `@traceroot-ai/tools` 0.8.0)
-- sha256(openapi.json): `32012eef6f49d2968fe929a4b21a534c3fc80dbabe0f2ff54745d92d6b4f73b9`
-- Vendored on: 2026-12-08
+- Backend commit: [`68dd3f4d27143d15c3ce1faddd144f58db262b40`](https://github.com/traceroot-ai/traceroot/commit/68dd3f4d27143d15c3ce1faddd144f58db262b40) (branch `main`, merge of #3797)
+- sha256(openapi.json): `ed3e30a54232b6d6da85eb6c71c7b4acd0312be6b6e8dd1baf556868c6791322`
+- Vendored on: 2026-12-11
 
-A straight copy of backend `main` at the commit `@traceroot-ai/tools@0.8.0` is published from. It has
-the five Loop write paths (create, update, status, delete, run) on top of the Loop reads, and the
-registry this matches is the published 0.8.0 with its 63 tools.
+This snapshot includes the server-owned `integrations_url` for `GET /api/v1/public/whoami` from [backend PR #3797](https://github.com/traceroot-ai/traceroot/pull/3797).
 
 ## Refresh
 
