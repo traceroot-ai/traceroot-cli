@@ -898,7 +898,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     expect(text).toContain(
       [
         "Priced by TraceRoot so far: task $0.0035, scorers $0.0012, total $0.0047.",
-        "1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+        "1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
         "",
       ].join("\n"),
     );
@@ -916,8 +916,9 @@ describe("renderSummary's priced cost for an uploaded run", () => {
         "Priced by TraceRoot so far: task",
         "  $0.0035, scorers $0.0012, total",
         "  $0.0047.",
-        "1 of 7 cases has no trace in TraceRoot,",
-        "  so its calls aren't counted.",
+        "1 of 7 cases has no cost breakdown in",
+        "  TraceRoot, so its calls aren't",
+        "  counted.",
         "",
       ].join("\n"),
     );
@@ -946,7 +947,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     expect(text).toContain(
       [
         "TraceRoot hasn't priced any of the run's LLM calls so far: task unknown (0 of 20 calls priced), scorers no LLM calls recorded, total unknown (0 of 20 calls priced).",
-        "1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+        "1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
         "",
       ].join("\n"),
     );
@@ -962,7 +963,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     expect(text).toContain(
       [
         "TraceRoot has recorded no LLM calls for the run so far.",
-        "1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+        "1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
         "",
       ].join("\n"),
     );
@@ -1066,7 +1067,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
       [
         "Priced by TraceRoot so far:",
         "  agent: task $0.0035, scorers $0.0012, total $0.0047",
-        "    1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+        "    1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
         "  judge: task $0.0035, scorers $0.0012, total $0.0047",
         "",
       ].join("\n"),
@@ -1378,7 +1379,7 @@ describe.each(LANGUAGES)(
           "estimated cost  pending  pending",
           "  estimated total: pending",
           "  Pending costs show in evals runs get once TraceRoot has priced the run.",
-          "  1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+          "  1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
           "",
         ].join("\n"),
       );
@@ -1407,7 +1408,7 @@ describe.each(LANGUAGES)(
           "\n",
         ),
       );
-      expect(text).not.toContain("cases have no trace in TraceRoot");
+      expect(text).not.toContain("cases have no cost breakdown in TraceRoot");
       expect(text).not.toContain("priced so far");
       expect(text).not.toContain("can't price");
       expect(text.endsWith(READ_ONE)).toBe(true);
@@ -1429,7 +1430,7 @@ describe.each(LANGUAGES)(
           "estimated cost  $0.00351  $0.000463",
           "  estimated total: $0.00398",
           SO_FAR,
-          "  1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+          "  1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
           "",
         ].join("\n"),
       );
@@ -1454,7 +1455,7 @@ describe.each(LANGUAGES)(
           "  estimated total: $0.00398 (24 of 26 calls)",
           LOWER_BOUND.trimEnd(),
           SO_FAR,
-          "  1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+          "  1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
           "",
         ].join("\n"),
       );
