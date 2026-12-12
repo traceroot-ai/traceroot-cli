@@ -16,7 +16,8 @@
  * 5. the comparison;
  * 6. for an uploaded run, one read of the cost TraceRoot priced it at, after the runner has exited
  *    and the report is built, bounded at 3 seconds, and cut short by Ctrl+C (see
- *    {@link readPriced}).
+ *    {@link readPriced}). The command then exits as soon as its output is written, since a read cut
+ *    off while it connects would keep the process open for seconds more.
  *
  * Everything that comes from the run or the lookup is printed through `clean()`, so an escape
  * sequence in an evaluation name, a case id or a runner's message can't act on the terminal.
@@ -66,6 +67,7 @@ import {
   ExitCode,
   type Writers,
   defaultWriters,
+  exitOnceWritten,
   logProgress,
   reportError,
   writeJson,
@@ -185,7 +187,7 @@ export function registerEvalsRun(evals: Command): void {
     .addHelpText("after", HELP)
     .action(
       async (file: string, opts: { baseline?: string; upload?: boolean }, command: Command) => {
-        process.exitCode = await runEvalsRun({
+        const code = await runEvalsRun({
           file,
           baseline: opts.baseline,
           json: command.optsWithGlobals().json === true,
@@ -194,6 +196,10 @@ export function registerEvalsRun(evals: Command): void {
           env: process.env,
           writers: defaultWriters,
         });
+        process.exitCode = code;
+        if (opts.upload === true) {
+          exitOnceWritten(code);
+        }
       },
     );
 }

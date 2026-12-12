@@ -1549,7 +1549,7 @@ describe("evals run --upload", () => {
         "  traceroot evals runs get evr_stub_1",
         // The stub's run read has no usage, as an older host's, so the summary says only where the
         // cost shows.
-        "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them.",
+        "TraceRoot adds cost and token use once it has processed the traces.",
         "",
       ].join("\n"),
     );
@@ -2096,7 +2096,7 @@ describe("evals run --upload", () => {
 
     expect(human.status).toBe(0);
     expect(human.stdout).toContain(
-      `  traceroot evals runs get evr_stub_1\nTraceRoot priced the run's LLM calls: task $0.0035, scorers $0.0012, total $0.0047.\n`,
+      "  traceroot evals runs get evr_stub_1\nPriced by TraceRoot so far: task $0.0035, scorers $0.0012, total $0.0047.\n",
     );
     expect(machine.status).toBe(0);
     expect(json(machine.stdout)).toMatchObject({
@@ -2170,7 +2170,7 @@ describe("evals run --upload", () => {
           "",
         ].join("\n"),
       );
-      expect(human.stdout).not.toContain("TraceRoot priced");
+      expect(human.stdout).not.toContain("Priced by TraceRoot");
       expect(human.stdout).not.toContain("A cost is unknown");
       expect(human.stdout.endsWith("  traceroot evals runs get evr_stub_1\n")).toBe(true);
       expect(machine.status).toBe(0);
@@ -2219,7 +2219,7 @@ describe("evals run --upload", () => {
     expect(asked().slice(1).sort()).toEqual([read("evr_stub_1"), read("evr_stub_2")]);
     expect(run.stdout).toContain(
       [
-        "TraceRoot priced the runs' LLM calls:",
+        "Priced by TraceRoot so far:",
         "  uppercase: task $0.0035, scorers $0.0012, total $0.0047",
         "  second: task $0.0035, scorers $0.0012, total $0.0047",
         "",
@@ -2240,9 +2240,9 @@ describe("evals run --upload", () => {
     expect(asked()).toEqual([WHOAMI, read("evr_stub_1")]);
     expect(run.stdout).toContain(
       [
-        "TraceRoot priced the runs' LLM calls:",
+        "Priced by TraceRoot so far:",
         "  uppercase: task $0.0035, scorers $0.0012, total $0.0047",
-        "  second: cost not read; its command above shows it",
+        "  second: cost not read",
         "",
       ].join("\n"),
     );
@@ -2283,7 +2283,7 @@ describe("evals run --upload", () => {
     expect(run.status).toBe(0);
     expect(asked()).toEqual([WHOAMI]);
     expect(run.stdout).toContain(
-      "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them.\n",
+      "TraceRoot adds cost and token use once it has processed the traces.\n",
     );
   });
 
@@ -2306,7 +2306,7 @@ describe("evals run --upload", () => {
       "Regression check: failed against baseline run_first. 1 case and scorer pair newly fails.",
     );
     expect(human.stdout).toContain(
-      "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them.\n",
+      "TraceRoot adds cost and token use once it has processed the traces.\n",
     );
     expect(machine.status).toBe(18);
     expect(json(machine.stdout)).toMatchObject({
@@ -2315,6 +2315,29 @@ describe("evals run --upload", () => {
       runs: [{ uploaded_run_id: "evr_stub_2", priced_usage: null }],
     });
     expect(asked()).toEqual([WHOAMI, read("evr_stub_2"), WHOAMI, read("evr_stub_2")]);
+  });
+
+  it("exits at the read's deadline, its output whole, when the read's TLS handshake never finishes", async () => {
+    await restartStub({ stallRunReads: true });
+    pythonProject();
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_first",
+      replace: uploadedAs("evr_stub_1"),
+    });
+
+    const started = Date.now();
+    const run = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--json");
+    const took = Date.now() - started;
+
+    expect(run.status).toBe(0);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "ok",
+      runs: [{ uploaded_run_id: "evr_stub_1", priced_usage: null }],
+    });
+    // 3 seconds for the read, then the exit. The connection itself is held for 10.
+    expect(took).toBeGreaterThan(3000);
+    expect(took).toBeLessThan(8000);
   });
 
   it("lets a signal during the read skip it, and still prints the summary and exits with the run's code", async () => {
@@ -2364,9 +2387,7 @@ describe("evals run --upload", () => {
     expect(text).toContain(
       "Regression check: failed against baseline run_first. 1 case and scorer pair newly fails.",
     );
-    expect(text).toContain(
-      "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them.\n",
-    );
+    expect(text).toContain("TraceRoot adds cost and token use once it has processed the traces.\n");
     expect(listeners()).toEqual(before);
   });
 
