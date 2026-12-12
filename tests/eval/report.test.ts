@@ -8,11 +8,11 @@ import {
   LATEST_FLAG,
   RUN_ID_FLAG,
   type Upload,
-  formatDuration,
+  formatRunDuration,
   renderSummary,
   toDocument,
 } from "../../src/eval/report.js";
-import { type UsageBucket, emptyBucket } from "../../src/eval/usage.js";
+import { type CaseUsage, type UsageBucket, emptyBucket } from "../../src/eval/usage.js";
 import type { Verdict } from "../../src/eval/verdict.js";
 import type { Sink } from "../../src/output.js";
 import { displayWidth } from "../../src/render/wrap.js";
@@ -1227,10 +1227,28 @@ describe("renderSummary's LLM use", () => {
     );
 
     expect(none).toContain(
-      "LLM use: not captured, because the evaluation instrumented no LLM client. Call traceroot.initialize(integrations=[...]) with the evaluation's LLM clients to count their calls.\n",
+      "LLM use: not captured, so this run's LLM calls aren't counted. Check that traceroot.initialize(integrations=[...]) sets up the evaluation's LLM clients, and that nothing sets up another OpenTelemetry tracer provider before it.\n",
     );
     expect(idle).toContain("LLM use: no call through an instrumented LLM client.\n");
     expect(idle).not.toContain("LLM USE");
+  });
+
+  it("says no case finished, not that the SDK counts no calls, for a run with no case lines", () => {
+    const withUsage = (usage: CaseUsage | null | undefined) => {
+      const run = evaluation("agent", "run_a", []);
+      if (run.run !== null) {
+        run.run.file = { ...run.run.file, usage };
+      }
+      return summary({ ...report([run]), outcome: "interrupted", signal: "SIGINT" });
+    };
+
+    expect(withUsage({ task: emptyBucket(), scorers: emptyBucket() })).toContain(
+      "LLM use: none counted, because no case finished.\n",
+    );
+    expect(withUsage(null)).toContain("LLM use: not captured, so");
+    expect(withUsage(undefined)).toContain(
+      "LLM use: not recorded; traceroot 0.5.1 doesn't count a run's LLM calls.\n",
+    );
   });
 
   it("says when the case file's usage can't be read, rather than that none was captured", () => {
@@ -1412,8 +1430,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     scorers: unavailable,
     combined: unavailable,
   });
-  const NEUTRAL_ONE =
-    "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them.\n";
+  const NEUTRAL_ONE = "TraceRoot adds cost and token use once it has processed the traces.\n";
 
   /** One uploaded run per name, `evr_<n>` in order, with what the read found for each. */
   function uploadedRuns(
@@ -1516,9 +1533,9 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     const text = summary(uploadedRuns(["agent"], new Map([["evr_1", usage()]])));
 
     expect(text).toContain(
-      `${READ_ONE}TraceRoot priced the run's LLM calls: task $0.0035, scorers $0.0012, total $0.0047.\n`,
+      `${READ_ONE}Priced by TraceRoot so far: task $0.0035, scorers $0.0012, total $0.0047.\n`,
     );
-    expect(text).not.toContain("Once TraceRoot");
+    expect(text).not.toContain("adds cost and token use");
   });
 
   it("prints each further line of the cost as a sentence of its own", () => {
@@ -1528,7 +1545,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "TraceRoot priced the run's LLM calls: task $0.0035, scorers $0.0012, total $0.0047.",
+        "Priced by TraceRoot so far: task $0.0035, scorers $0.0012, total $0.0047.",
         "1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
         "",
       ].join("\n"),
@@ -1544,8 +1561,8 @@ describe("renderSummary's priced cost for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "TraceRoot priced the run's LLM calls:",
-        "  task $0.0035, scorers $0.0012, total",
+        "Priced by TraceRoot so far: task",
+        "  $0.0035, scorers $0.0012, total",
         "  $0.0047.",
         "1 of 7 cases has no trace in TraceRoot,",
         "  so its calls aren't counted.",
@@ -1560,10 +1577,10 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     expect(text).toContain(
       `${READ_ONE}TraceRoot is still pricing the run's LLM calls; that command shows the cost once it has.\n`,
     );
-    expect(text).not.toContain("TraceRoot priced");
+    expect(text).not.toContain("Priced by TraceRoot");
   });
 
-  it("says TraceRoot couldn't price a run with no priced call, never that it priced them", () => {
+  it("says TraceRoot hasn't priced a run with no priced call, never that it priced them", () => {
     const unpriced = bucket({ cost: null, priced_llm_calls: 0, state: "unpriced" });
     const read = usage({
       results_without_trace: 1,
@@ -1576,15 +1593,15 @@ describe("renderSummary's priced cost for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "TraceRoot couldn't price the run's LLM calls: task unknown (0 of 20 calls priced), scorers no LLM calls recorded, total unknown (0 of 20 calls priced).",
+        "TraceRoot hasn't priced any of the run's LLM calls so far: task unknown (0 of 20 calls priced), scorers no LLM calls recorded, total unknown (0 of 20 calls priced).",
         "1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
         "",
       ].join("\n"),
     );
-    expect(text).not.toContain("TraceRoot priced");
+    expect(text).not.toContain("Priced by TraceRoot");
   });
 
-  it("says TraceRoot recorded no LLM calls for a run that made none, not that it couldn't price them", () => {
+  it("says TraceRoot recorded no LLM calls for a run that made none, not that it hasn't priced them", () => {
     const none = bucket({ cost: null, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" });
     const read = usage({ results_without_trace: 1, task: none, scorers: none, combined: none });
 
@@ -1592,13 +1609,13 @@ describe("renderSummary's priced cost for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "TraceRoot recorded no LLM calls for the run.",
+        "TraceRoot has recorded no LLM calls for the run so far.",
         "1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
         "",
       ].join("\n"),
     );
-    expect(text).not.toContain("couldn't price");
-    expect(text).not.toContain("TraceRoot priced");
+    expect(text).not.toContain("hasn't priced");
+    expect(text).not.toContain("Priced by TraceRoot");
   });
 
   it("says a run recorded no LLM calls among several, and doesn't count it as priced", () => {
@@ -1616,7 +1633,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     );
     expect(only).toContain(
       [
-        "The runs' LLM cost:",
+        "The runs' LLM cost so far:",
         "  agent: no LLM calls recorded",
         "  judge: no trace, so it can't be priced",
         "",
@@ -1632,10 +1649,8 @@ describe("renderSummary's priced cost for an uploaded run", () => {
         ]),
       ),
     );
-    expect(mixed).toContain(
-      "TraceRoot priced the runs' LLM calls:\n  agent: no LLM calls recorded\n",
-    );
-    expect(mixed).not.toContain("couldn't price");
+    expect(mixed).toContain("Priced by TraceRoot so far:\n  agent: no LLM calls recorded\n");
+    expect(mixed).not.toContain("hasn't priced");
   });
 
   it("says TraceRoot can't price a run it has no trace for", () => {
@@ -1673,12 +1688,12 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     expect(text).toContain(
       [
         "  traceroot evals runs get evr_5",
-        "TraceRoot priced the runs' LLM calls:",
+        "Priced by TraceRoot so far:",
         "  agent: task $0.0035, scorers $0.0012, total $0.0047",
         "  judge\\u001b[2J: still being priced",
         "  lookup: no trace, so it can't be priced",
-        "  triage: cost not read; its command above shows it",
-        "  router: cost not read; its command above shows it",
+        "  triage: cost not read",
+        "  router: cost not read",
         "",
       ].join("\n"),
     );
@@ -1697,7 +1712,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "TraceRoot priced the runs' LLM calls:",
+        "Priced by TraceRoot so far:",
         "  agent: task $0.0035, scorers $0.0012, total $0.0047",
         "    1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
         "  judge: task $0.0035, scorers $0.0012, total $0.0047",
@@ -1724,7 +1739,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
         ["evr_1", pricing],
         ["evr_2", null],
       ]),
-      lines: ["  agent: still being priced", "  judge: cost not read; its command above shows it"],
+      lines: ["  agent: still being priced", "  judge: cost not read"],
     },
     {
       found: "a run with no priced call and one still being priced",
@@ -1750,9 +1765,9 @@ describe("renderSummary's priced cost for an uploaded run", () => {
       const text = summary(uploadedRuns(["agent", "judge"], priced));
 
       expect(text).toContain(
-        ["  traceroot evals runs get evr_2", "The runs' LLM cost:", ...lines, ""].join("\n"),
+        ["  traceroot evals runs get evr_2", "The runs' LLM cost so far:", ...lines, ""].join("\n"),
       );
-      expect(text).not.toContain("TraceRoot priced");
+      expect(text).not.toContain("Priced by TraceRoot");
     },
   );
 
@@ -1785,9 +1800,9 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     const text = summary(uploadedRuns(["agent", "judge"], priced));
 
     expect(text).toContain(
-      "  traceroot evals runs get evr_2\nOnce TraceRoot has processed the runs' traces, those commands show the cost it derives from them.\n",
+      "  traceroot evals runs get evr_2\nTraceRoot adds cost and token use once it has processed the traces.\n",
     );
-    expect(text).not.toContain("TraceRoot priced");
+    expect(text).not.toContain("Priced by TraceRoot");
     expect(text).not.toContain("still pricing");
   });
 
@@ -1897,10 +1912,11 @@ describe.each(LANGUAGES)(
 
     const READ_ONE =
       "To read the uploaded run from the terminal:\n  traceroot evals runs get evr_1\n";
-    const NEUTRAL_ONE =
-      "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them.\n";
+    const NEUTRAL_ONE = "TraceRoot adds cost and token use once it has processed the traces.\n";
     const LOWER_BOUND =
       "  A figure followed by (n of m calls) counts only those calls, so it's a lower bound.\n";
+    const SO_FAR =
+      "  The estimated cost is what TraceRoot has priced so far; evals runs get shows the latest.";
 
     it("names the project in every read command only when the read needs it", () => {
       const base = uploaded(["agent", "judge"], null);
@@ -1931,13 +1947,14 @@ describe.each(LANGUAGES)(
           "total tokens    7,292     1,110",
           "estimated cost  $0.00351  $0.000463",
           "  estimated total: $0.00398",
+          SO_FAR,
           "",
           "Run file",
         ].join("\n"),
       );
       expect(text).not.toMatch(/^ *cost /m);
       expect(text).not.toContain("A cost is unknown");
-      expect(text).not.toContain("TraceRoot priced the run's LLM calls");
+      expect(text).not.toContain("Priced by TraceRoot");
       expect(text.endsWith(READ_ONE)).toBe(true);
     });
 
@@ -1975,7 +1992,7 @@ describe.each(LANGUAGES)(
         ].join("\n"),
       );
       expect(text).not.toMatch(/\$0(?![.\d])/);
-      expect(text).not.toContain("couldn't price");
+      expect(text).not.toContain("hasn't priced");
     });
 
     it("says a cost TraceRoot is still pricing is pending, and where it will show", () => {
@@ -2000,6 +2017,7 @@ describe.each(LANGUAGES)(
       );
       expect(text).not.toContain("0.0021");
       expect(text).not.toContain("still pricing");
+      expect(text).not.toContain("priced so far");
       expect(text.endsWith(READ_ONE)).toBe(true);
     });
 
@@ -2051,6 +2069,7 @@ describe.each(LANGUAGES)(
         ),
       );
       expect(text).not.toContain("cases have no trace in TraceRoot");
+      expect(text).not.toContain("priced so far");
       expect(text).not.toContain("can't price");
       expect(text.endsWith(READ_ONE)).toBe(true);
     });
@@ -2070,6 +2089,7 @@ describe.each(LANGUAGES)(
         [
           "estimated cost  $0.00351  $0.000463",
           "  estimated total: $0.00398",
+          SO_FAR,
           "  1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
           "",
         ].join("\n"),
@@ -2094,6 +2114,7 @@ describe.each(LANGUAGES)(
           "estimated cost  $0.00351 (18 of 20 calls)  $0.000463",
           "  estimated total: $0.00398 (24 of 26 calls)",
           LOWER_BOUND.trimEnd(),
+          SO_FAR,
           "  1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
           "",
         ].join("\n"),
@@ -2120,11 +2141,11 @@ describe.each(LANGUAGES)(
           ? "traceroot.initialize(integrations=[...])"
           : "initialize({ instrumentModules })";
       expect(text).toContain(
-        `LLM use: not captured, because the evaluation instrumented no LLM client. Call ${setup} with the evaluation's LLM clients to count their calls.\n`,
+        `LLM use: not captured, so this run's LLM calls aren't counted. Check that ${setup} sets up the evaluation's LLM clients, and that nothing sets up another OpenTelemetry tracer provider before it.\n`,
       );
       expect(text).not.toContain("estimated");
       expect(text).toContain(
-        `${READ_ONE}TraceRoot priced the run's LLM calls: task $0.00351, scorers $0.000463, total $0.00398.\n`,
+        `${READ_ONE}Priced by TraceRoot so far: task $0.00351, scorers $0.000463, total $0.00398.\n`,
       );
     });
 
@@ -2143,8 +2164,8 @@ describe.each(LANGUAGES)(
         text.endsWith(
           [
             "  traceroot evals runs get evr_2",
-            "The runs' LLM cost:",
-            "  second: cost not read; its command above shows it",
+            "The runs' LLM cost so far:",
+            "  second: cost not read",
             "",
           ].join("\n"),
         ),
@@ -2169,6 +2190,7 @@ describe.each(LANGUAGES)(
           "total tokens    7,292     —",
           "estimated cost  $0.00351  $0.000463",
           "  estimated total: $0.00398",
+          SO_FAR,
           "",
         ].join("\n"),
       );
@@ -2205,6 +2227,7 @@ describe.each(LANGUAGES)(
           "output tokens   492",
           "total tokens    7,292",
           "estimated cost  $0",
+          SO_FAR,
           "",
           "Run file",
         ].join("\n"),
@@ -2242,14 +2265,14 @@ describe.each(LANGUAGES)(
   },
 );
 
-describe("formatDuration", () => {
+describe("formatRunDuration", () => {
   it("reads in milliseconds, seconds, then minutes", () => {
-    expect(formatDuration(1.5)).toBe("1.5 ms");
-    expect(formatDuration(403.22)).toBe("403.22 ms");
-    expect(formatDuration(2746)).toBe("2.75 s");
-    expect(formatDuration(14_230)).toBe("14.2 s");
-    expect(formatDuration(59_990)).toBe("1m 0s");
-    expect(formatDuration(184_000)).toBe("3m 4s");
-    expect(formatDuration(7_500_000)).toBe("2h 5m");
+    expect(formatRunDuration(1.5)).toBe("1.5 ms");
+    expect(formatRunDuration(403.22)).toBe("403.22 ms");
+    expect(formatRunDuration(2746)).toBe("2.75 s");
+    expect(formatRunDuration(14_230)).toBe("14.2 s");
+    expect(formatRunDuration(59_990)).toBe("1m 0s");
+    expect(formatRunDuration(184_000)).toBe("3m 4s");
+    expect(formatRunDuration(7_500_000)).toBe("2h 5m");
   });
 });
