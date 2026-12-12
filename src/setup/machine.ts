@@ -955,6 +955,7 @@ function adoptKeySession(
     origin: "from-whoami",
   };
   ctx.checkpoint.uiBaseUrl = who.ui_base_url;
+  ctx.checkpoint.integrationsUrl = who.integrations_url;
   ctx.checkpoint.workspaceId = who.workspace_id;
   recordProject(ctx, now);
 }
@@ -1537,6 +1538,7 @@ async function userCredentialSignIn(
   // credential into the repository or hands one to a child process reads this.
   ctx.credential = application;
   ctx.checkpoint.uiBaseUrl = who.ui_base_url;
+  ctx.checkpoint.integrationsUrl = who.integrations_url;
   ctx.checkpoint.workspaceId = chosen.project.workspaceId;
   // The key the report and the closing notice are about is the one the
   // application carries, so the recorded id and hint are the application's.
