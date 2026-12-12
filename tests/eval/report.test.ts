@@ -655,6 +655,25 @@ describe("renderSummary's regression check", () => {
     );
   });
 
+  it("shows a change in a tiny mean, and hides the rounding noise in a large one", () => {
+    const tiny = check(
+      judged(
+        agent(BASE_ID, [[score("cost", 1e-10, null)]]),
+        agent(NEW_ID, [[score("cost", 9e-10, null)]]),
+      ),
+    );
+    expect(tiny).toContain("cost   0.0000000001  0.0000000009  +0.0000000008");
+
+    // 0.1 + 0.2 and 0.3, a million times over: the same mean but for its last digits.
+    const large = verboseCheck(
+      judged(
+        agent(BASE_ID, [[score("tokens", (0.1 + 0.2) * 1e6, null)]]),
+        agent(NEW_ID, [[score("tokens", 0.3 * 1e6, null)]]),
+      ),
+    );
+    expect(large).toContain("tokens  300,000   300,000  0");
+  });
+
   it("tables every score on a failed check, then the pairs that newly fail", () => {
     const base = agent(BASE_ID, [
       [score("judge", true, true), score("length", 0.8, null)],

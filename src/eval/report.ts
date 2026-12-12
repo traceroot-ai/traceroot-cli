@@ -73,10 +73,11 @@ const LISTED_ERRORS = 10;
 const LISTED_IDS = 3;
 
 /**
- * How far apart two means can be and still read as the same: closer than this is floating-point
- * noise, as between equal means summed in another order.
+ * How far apart two means can be and still read as the same, as a share of the larger one, or of 1
+ * when both are smaller: within this is floating-point noise, as between equal means summed in
+ * another order. A mean can be tiny, as a cost in dollars is, so a change far below 0.001 is real.
  */
-const SAME_MEAN = 1e-9;
+const SAME_MEAN = 1e-12;
 
 /**
  * The `--baseline` that compares with the evaluation's latest earlier run saved here. Only this
@@ -841,7 +842,7 @@ function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
 
 /**
  * Whether a score's row shows a change: the score is in only one run, only one run has a mean for
- * it, its scorer versions differ, or its two means are {@link SAME_MEAN} or more apart. A score in
+ * it, its scorer versions differ, or its two means aren't the same ({@link sameMean}). A score in
  * both runs with no mean in either, under the same versions, is unchanged.
  */
 function isChanged({ before, after, rescored }: MeanRow): boolean {
@@ -851,7 +852,12 @@ function isChanged({ before, after, rescored }: MeanRow): boolean {
   if (before === null || after === null) {
     return before !== after;
   }
-  return Math.abs(after - before) >= SAME_MEAN;
+  return !sameMean(before, after);
+}
+
+/** Whether two means differ by no more than {@link SAME_MEAN} allows. */
+function sameMean(a: number, b: number): boolean {
+  return Math.abs(a - b) <= SAME_MEAN * Math.max(1, Math.abs(a), Math.abs(b));
 }
 
 /**
@@ -900,7 +906,7 @@ function someIds(ids: readonly string[]): string {
  * How a score's mean changed from the baseline: `new version` when the score is in both runs under
  * different scorer versions, whose means then measure different things, even when neither run has
  * a mean for it; `—` when either run has no mean for it, as when the score is missing from one;
- * and otherwise the difference, signed, or `0` for means closer than {@link SAME_MEAN}.
+ * and otherwise the difference, signed, or `0` when they are the same ({@link sameMean}).
  */
 function meanChange({ before, after, rescored }: MeanRow): string {
   if (rescored) {
@@ -909,10 +915,10 @@ function meanChange({ before, after, rescored }: MeanRow): string {
   if (before === null || before === undefined || after === null || after === undefined) {
     return "—";
   }
-  const change = after - before;
-  if (Math.abs(change) < SAME_MEAN) {
+  if (sameMean(before, after)) {
     return "0";
   }
+  const change = after - before;
   return `${change > 0 ? "+" : "-"}${formatMean(Math.abs(change))}`;
 }
 
