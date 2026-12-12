@@ -364,16 +364,18 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   call reported prints `—`, never 0; a cost no call reported is `unknown`; a
   figure only some calls reported is followed by how many, as in
   `8 (1 of 2 calls)`, since it's a lower bound; and a note says when the figures
-  cover only some of the cases, as when some cases' usage can't be read. An SDK
-  release that doesn't record usage, an evaluation that instrumented no LLM
-  client, or a case file in which no case's usage can be read says so instead.
-  Nothing is uploaded to count it.
+  cover only some of the cases, as when some cases' usage can't be read. A run
+  in which no case finished, an SDK release that doesn't record usage, a run
+  whose LLM calls the SDK couldn't see, or a case file in which no case's usage
+  can be read says so instead. Nothing is uploaded to count it.
 - **On a terminal, the summary fits its width.** Prose wraps at word boundaries
   with a hanging indent. A table too wide for the terminal wraps its last column
   within the cell when that column is prose, such as an error, and there's room
-  for it; otherwise it's stacked, each row's values under its first cell. A
-  command, a link, a path or an id is never broken or shortened, so each copies
-  whole. Piped or redirected output keeps every line whole.
+  for it; otherwise it's stacked, each row's values under its first cell. A word
+  of that prose too long for its line is broken, and the case file has it whole.
+  Anywhere else, a command, a link, a path or an id is never broken or
+  shortened, so each copies whole. Piped or redirected output keeps every line
+  whole.
 - **Each score's mean says what it is a mean of.** `SCORED` counts the cases that
   gave the score a number or true/false, out of the run's cases: a case whose task
   or scorer raised has none, and any other value is left out of the mean rather
@@ -387,14 +389,15 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   listed twice.
 - **While the runner runs, a terminal gets a progress line** at the bottom of
   stderr: the evaluation's name, the cases done, how many are running and how
-  many errored, and the time so far. The runner's own output still prints above
-  it, line by line, and the line is gone once the run ends. The cases done show
-  out of a total only where the SDK's count is the number of cases it runs,
-  which traceroot's is; @traceroot-ai/traceroot counts cases an evaluation's
-  `select` leaves out, so for TypeScript and JavaScript files the line shows the
-  cases done alone. There's no progress line under `--json`, a non-empty
-  `NO_COLOR`, `TERM=dumb` or `CI`, or when stderr isn't a terminal: stderr then
-  carries the runner's output as it's written.
+  many errored, and the time so far. Where the terminal is too narrow, the name
+  is shortened, then left out, so it never hides the counts. The runner's own
+  output still prints above it, line by line, and the line is gone once the run
+  ends. The cases done show out of a total only where the SDK's count is the
+  number of cases it runs, which traceroot's is; @traceroot-ai/traceroot counts
+  cases an evaluation's `select` leaves out, so for TypeScript and JavaScript
+  files the line shows the cases done alone. There's no progress line under
+  `--json`, a non-empty `NO_COLOR`, `TERM=dumb` or `CI`, or when stderr isn't a
+  terminal: stderr then carries the runner's output as it's written.
 - **The runner's output prints as the evaluation writes it**, logs and
   tracebacks included, with two exceptions. An uploaded run's API key prints as
   `<redacted>` wherever it appears. And the SDK's own notice that it found no

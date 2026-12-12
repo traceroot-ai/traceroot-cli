@@ -185,7 +185,7 @@ describe("runUsage", () => {
   };
 
   it("sums the cases that recorded usage and counts the ones that didn't", () => {
-    expect(runUsage([usage, usage, null])).toMatchObject({
+    expect(runUsage([usage, usage, null], usage)).toMatchObject({
       status: "reported",
       task: { llm_calls: 4, input_tokens: 20 },
       scorers: { llm_calls: 0 },
@@ -195,20 +195,34 @@ describe("runUsage", () => {
   });
 
   it("says whether the SDK captured none or records none", () => {
-    expect(runUsage([null, null]).status).toBe("not_captured");
-    expect(runUsage([undefined, undefined]).status).toBe("not_recorded");
-    expect(runUsage([]).status).toBe("not_recorded");
+    expect(runUsage([null, null], null).status).toBe("not_captured");
+    expect(runUsage([undefined, undefined], undefined).status).toBe("not_recorded");
+  });
+
+  it("reads the run file's own usage for a run with no case lines, and only then", () => {
+    const none = { task: emptyBucket(), scorers: emptyBucket() };
+
+    expect(runUsage([], none)).toEqual({
+      status: "reported",
+      ...none,
+      cases: 0,
+      cases_with_usage: 0,
+    });
+    expect(runUsage([], null).status).toBe("not_captured");
+    expect(runUsage([], undefined).status).toBe("not_recorded");
+    expect(runUsage([], "unreadable").status).toBe("unreadable");
+    expect(runUsage([usage], none).task).toEqual(usage.task);
   });
 
   it("says usage it can't read is unreadable, not that the SDK captured none", () => {
-    expect(runUsage(["unreadable", null])).toMatchObject({
+    expect(runUsage(["unreadable", null], null)).toMatchObject({
       status: "unreadable",
       task: null,
       scorers: null,
       cases: 2,
       cases_with_usage: 0,
     });
-    expect(runUsage([usage, "unreadable"])).toMatchObject({
+    expect(runUsage([usage, "unreadable"], usage)).toMatchObject({
       status: "reported",
       cases: 2,
       cases_with_usage: 1,
@@ -225,7 +239,7 @@ describe("runUsage", () => {
       ["USD", "EUR", "USD"],
       ["EUR", "USD", "USD"],
     ]) {
-      expect(runUsage(order.map(priced)).task).toMatchObject({
+      expect(runUsage(order.map(priced), null).task).toMatchObject({
         llm_calls: 3,
         cost: null,
         llm_calls_with_cost: 0,

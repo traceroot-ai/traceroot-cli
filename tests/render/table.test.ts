@@ -104,6 +104,32 @@ describe("fitTable", () => {
     ).toEqual(["tc_d2682fce6e8c00532e62", "  KeyError: 'rubric'"]);
   });
 
+  it("breaks a word of a last column that is prose when it's wider than its line, wrapped or stacked", () => {
+    const rows = [["case-1", "quality", `KeyError: ${"x".repeat(50)} in 例外が発生しました`]];
+    const options = { wrapLast: true, labels: [false, true, false] };
+
+    const wrapped = fitTable(["CASE", "SCORER", "ERROR"], rows, { ...options, width: 40 });
+    const stacked = fitTable(["CASE", "SCORER", "ERROR"], rows, { ...options, width: 24 });
+
+    expect(wrapped).toEqual([
+      "CASE    SCORER   ERROR",
+      "case-1  quality  KeyError:",
+      `                 ${"x".repeat(23)}`,
+      `                 ${"x".repeat(23)}`,
+      "                 xxxx in",
+      "                 例外が発生しました",
+    ]);
+    expect(stacked).toEqual([
+      "case-1",
+      "  scorer quality",
+      "    KeyError:",
+      `    ${"x".repeat(20)}`,
+      `    ${"x".repeat(20)}`,
+      "    xxxxxxxxxx in",
+      "    例外が発生しました",
+    ]);
+  });
+
   it("leaves an empty value out of a stacked row, labelled or not", () => {
     expect(
       fitTable(["CASE", "SCORER", "RESULT"], [["tc_d2682fce6e8c00532e62", "", "0 (was 1)"]], {
