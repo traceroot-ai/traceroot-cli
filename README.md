@@ -340,16 +340,22 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   is refused before the runner starts, so a wrong `--baseline` doesn't cost a run.
 - **`--baseline`** takes a run id, read from `.traceroot/eval/runs` under the
   current directory, the path of a run file, or `latest`: the evaluation's
-  latest earlier complete run saved there, picked once the run has finished.
-  `latest` leaves out newer runs that didn't run every case and runs with no
-  readable time, and the summary names them and any saved run file whose
-  evaluation it couldn't read. It compares one evaluation, so when several
-  finish it exits `2` and names each one's latest earlier run id, or says it has
-  none, to give instead. With no earlier complete run it exits `4`, after the
-  run is printed and saved, so the next run compares with this one if it ran
-  every case. A latest run that can't be read or compared is never swapped for
-  an older one. A run id gives a comparison that can be repeated, as in CI.
-  A run file named `latest.json` is given by its path, as in
+  latest earlier complete run saved there, picked once the run has finished. It
+  goes by the evaluation's name: a saved run doesn't record which file made it,
+  so when two files have an evaluation of one name, a run of either can be
+  picked, and the check can fail, or pass, on the other file's results. The
+  summary says what was picked and when it started; give the evaluations
+  different names, or give a run id, to keep them apart. `latest` leaves out
+  newer runs that didn't run every case and runs with no readable time, and the
+  summary names them and any saved run file whose evaluation it couldn't read.
+  It compares one evaluation, so when several finish it exits `2` and names each
+  one's latest earlier run id, or says it has none, to give instead. With no
+  earlier complete run it exits `4`, after the run is printed and saved, so the
+  next run compares with this one if it ran every case. A latest run that can't
+  be read or compared is never swapped for an older one. Nor is one in which
+  every case errored and nothing passed: any run would pass against it, so the
+  command exits `2` and says so. A run id gives a comparison that can be
+  repeated, as in CI. A run file named `latest.json` is given by its path, as in
   `.traceroot/eval/runs/latest.json`.
 - **The summary** puts the results first: each evaluation's local run id, its
   case and error counts, the mean time a case took (its task and its scorers),
@@ -605,7 +611,7 @@ envelope:
 | Code | Meaning |
 | ---- | ------- |
 | `0` | Nothing newly fails or newly errors, or no baseline was given. |
-| `2` | Invalid arguments, or a baseline the new run can't be compared with: sampled, interrupted, of another evaluation or dataset, or with a case that repeats a score name. Also `--baseline latest` when several evaluations finished. The reason is printed. |
+| `2` | Invalid arguments, or a baseline the new run can't be compared with: sampled, interrupted, of another evaluation or dataset, or with a case that repeats a score name. Also `--baseline latest` when several evaluations finished, or when every case errored in the run it picked. The reason is printed. |
 | `3` | `--upload` found no project API key, or TraceRoot rejected it. Nothing ran. |
 | `4` | The baseline run doesn't exist, or `--baseline latest` found no earlier complete run of the evaluation. |
 | `5` | `--upload` couldn't reach TraceRoot. Nothing ran. |

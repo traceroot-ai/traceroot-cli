@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { PricedUsage } from "../../src/eval/priced-cost.js";
 import type { CaseLine, CaseScore, EvaluationCompletedEvent } from "../../src/eval/protocol.js";
 import {
-  type Report,
-  type SavedEvaluation,
   LATEST_FLAG,
   RUN_ID_FLAG,
+  type Report,
+  type SavedEvaluation,
   type Upload,
   formatRunDuration,
   renderSummary,
@@ -816,6 +816,9 @@ describe("renderSummary's regression check", () => {
     };
   }
 
+  /** When the runs built here say they started: a run file gives no time for them. */
+  const STARTED = "—";
+
   it("names the run --baseline latest picked as the latest earlier run, with what it left out under the two runs", () => {
     const base = agent(BASE_ID, [[score("judge", 0.5, null)]]);
     const current = agent(NEW_ID, [[score("judge", 0.75, null)]]);
@@ -828,6 +831,7 @@ describe("renderSummary's regression check", () => {
         "Regression check: passed. Nothing newly fails or newly errors.",
         `Baseline   ${BASE_ID} · latest earlier run`,
         `Current    ${NEW_ID}`,
+        `It's the latest complete run named "agent" from any file, started ${STARTED}.`,
         "Left out newer runs that didn't run every case: run_p1, run_p2, run_p3 and 2 more.",
         "Couldn't read a saved run file: run_broken.",
         "",
@@ -854,6 +858,8 @@ describe("renderSummary's regression check", () => {
         "    latest earlier run",
         "Current",
         `  ${NEW_ID}`,
+        "It's the latest complete run named",
+        `  "agent" from any file, started ${STARTED}.`,
         "Left out a newer run that didn't run",
         "  every case:",
         `  ${partial}.`,
@@ -878,6 +884,7 @@ describe("renderSummary's regression check", () => {
     expect(check(pickedAsLatest(refused, ["run_p1"]))).toBe(
       [
         `Regression check: not run, because the run can't be compared with baseline ${BASE_ID}, the latest earlier run of "agent": the runs used different datasets.`,
+        `It's the latest complete run named "agent" from any file, started ${STARTED}.`,
         "Left out a newer run that didn't run every case: run_p1.",
       ].join("\n"),
     );

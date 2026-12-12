@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type EvalsRunOptions, runEvalsRun } from "../../src/commands/evals-run.js";
 import { type CaseLine, parseCaseLines } from "../../src/eval/protocol.js";
 import { meanDuration, scoreMeans } from "../../src/eval/report.js";
+import { when } from "../../src/registry/enhancers/eval-reads.js";
 import { getVersion } from "../../src/version.js";
 import { CLEAR_LINE, frames, screen } from "../helpers/screen.js";
 import { StringSink } from "../helpers/stringSink.js";
@@ -803,6 +804,59 @@ describe("evals run --baseline latest", () => {
     saveRun(scenario, id, [[RECORDED_CREATED_AT, createdAt], ...replace]);
   }
 
+  /** The line that says what the run created at `createdAt` was picked by. */
+  function pickedLine(createdAt: string): string {
+    return `It's the latest complete run named "uppercase" from any file, started ${when(createdAt)}.`;
+  }
+
+  it("says it picked by evaluation name when the latest earlier run came from another file", () => {
+    pythonProject();
+    const created = "2026-11-02T09:00:00.000000+00:00";
+    evalFile("a_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_of_a",
+      replace: [[RECORDED_CREATED_AT, created]],
+    });
+    evalFile("b_eval.py", { replay: `${PYTHON}/one-fails`, run_id: "run_of_b" });
+
+    const first = evalsRun("a_eval.py");
+    const second = evalsRun("b_eval.py", "--baseline", "latest");
+
+    expect(first.status).toBe(0);
+    expect(second.status).toBe(18);
+    expect(second.stdout).toContain(
+      ["Baseline   run_of_a · latest earlier run", "Current    run_of_b", pickedLine(created)].join(
+        "\n",
+      ),
+    );
+  });
+
+  it("exits 2 when every case errored in the latest earlier run, since any run would pass against it", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_passed", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/task-error`, "run_all_raised", "2026-11-02T09:00:00.000000+00:00", [
+      ['"status": "not_scored"', '"status": "errored"'],
+      ['"passed": true', '"passed": false'],
+    ]);
+    evalFile("x_eval.py", { replay: `${PYTHON}/one-fails`, run_id: "run_now" });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    const reason =
+      "every case errored there and no case and scorer pair passed, so no regression could show";
+    expect(human.status).toBe(2);
+    expect(human.stdout).toContain(
+      `can't be compared with baseline run_all_raised, the latest earlier run of "uppercase": ${reason}.`,
+    );
+    expect(human.stdout).not.toContain("run_passed");
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      verdict: { newly_failing: [], not_comparable_reason: reason },
+    });
+  });
+
   it("compares with the newer of two earlier runs, and names it as the latest earlier run", () => {
     pythonProject();
     // The older run's id sorts after the newer one's, so only created_at picks the newer.
@@ -820,6 +874,7 @@ describe("evals run --baseline latest", () => {
         "Regression check: failed. 1 case and scorer pair newly fails.",
         "Baseline   run_a_newer · latest earlier run",
         "Current    run_c_now",
+        pickedLine("2026-11-02T09:00:00.000000+00:00"),
         "",
         "SCORE        BASELINE  CURRENT  CHANGE",
       ].join("\n"),
@@ -1189,6 +1244,7 @@ describe("evals run --baseline latest", () => {
         "Regression check: failed. 1 case and scorer pair newly fails.",
         "Baseline   run_complete · latest earlier run",
         "Current    run_now",
+        pickedLine("2026-11-01T09:00:00.000000+00:00"),
         "Left out a newer run that didn't run every case: run_sampled.",
         "",
         "SCORE        BASELINE  CURRENT  CHANGE",
@@ -1210,6 +1266,7 @@ describe("evals run --baseline latest", () => {
         "Regression check: passed. Nothing newly fails or newly errors.",
         "Baseline   run_complete · latest earlier run",
         "Current    run_now",
+        pickedLine("2026-11-01T09:00:00.000000+00:00"),
         "Couldn't read a saved run file: run_broken.",
         "",
       ].join("\n"),
@@ -2135,6 +2192,37 @@ describe("evals run --upload", () => {
     expect(clipped.status).toBe(17);
     expect(clipped.stderr).toContain(`found ["${padding}<redacted>...`);
     for (const run of [human, machine, failed, failedJson, clipped]) {
+      expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(STUB_API_KEY.slice(0, 8));
+    }
+  });
+
+  it("keeps the key out of the reason --baseline latest gives for a run it can't read", async () => {
+    pythonProject();
+    // The reason cuts the quoted value short at 57 characters, here 10 characters into the key.
+    const padding = "x".repeat(45);
+    saveRun(`${PYTHON}/all-pass`, "run_first", [
+      ["2000-01-01T00:00:00.000000+00:00", "2026-11-01T09:00:00.000000+00:00"],
+      ['"scorer_version": "2"', `"scorer_version": ["${padding}${STUB_API_KEY}"]`],
+    ]);
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_second",
+      replace: uploadedAs("evr_stub_1"),
+    });
+    const args = ["x_eval.py", "--upload", "--baseline", "latest"];
+
+    const human = await evalsRunWith(uploadEnv(), ...args);
+    const machine = await evalsRunWith(uploadEnv(), ...args, "--json");
+
+    expect(human.status).toBe(2);
+    expect(human.stdout).toContain(`found ["${padding}<redacted>...`);
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      verdict: {
+        not_comparable_reason: expect.stringContaining(`found ["${padding}<redacted>...`),
+      },
+    });
+    for (const run of [human, machine]) {
       expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(STUB_API_KEY.slice(0, 8));
     }
   });

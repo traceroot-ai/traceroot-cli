@@ -335,6 +335,17 @@ export function incomparableRunReason(run: SavedRun, side: RunSide): string | nu
   );
 }
 
+/**
+ * Whether comparing a run with these cases as the baseline could find a regression. One needs a case
+ * and scorer pair that passed there, or a case that didn't error there, so a run in which every case
+ * errored and no pair passed, as when every task raised, would pass any run compared with it.
+ */
+export function canCatchRegression(cases: CaseLine[]): boolean {
+  return cases.some(
+    (item) => item.status !== "errored" || item.scores.some((score) => score.passed === true),
+  );
+}
+
 /** A case of the baseline run and the case with the same id in the new run. */
 interface CasePair {
   baseline: CaseLine;
@@ -706,7 +717,7 @@ function quote(text: string): string {
  * Compares by code unit. Not `localeCompare`: collation follows the runtime's locale data, and the
  * order has to be the same on every machine.
  */
-function byCodeUnit(a: string, b: string): number {
+export function byCodeUnit(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 

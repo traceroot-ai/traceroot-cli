@@ -54,8 +54,8 @@ import {
   type Report,
   SDK_NAMES,
   type SavedEvaluation,
-  displayPath,
   type Upload,
+  displayPath,
   notUploaded,
   renderSummary,
   toDocument,
@@ -65,6 +65,7 @@ import {
   type RunLoad,
   type SavedRun,
   type Verdict,
+  canCatchRegression,
   compareRuns,
   loadRun,
   partialRunReason,
@@ -152,8 +153,9 @@ const HELP = [
   "runs recorded on TraceRoot.",
   "",
   "--baseline latest compares with the evaluation's latest earlier complete run",
-  "saved here, picked once the run has finished. A run id gives a comparison that",
-  "can be repeated, as in CI.",
+  "saved here, picked once the run has finished. It goes by the evaluation's name:",
+  "a run of any file with an evaluation of that name counts. A run id gives a",
+  "comparison that can be repeated, as in CI.",
   "",
   "--upload also sends the run and its traces to TraceRoot. That takes a project",
   "API key, from --api-key, --env-file, TRACEROOT_API_KEY, the config file",
@@ -314,19 +316,19 @@ export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
 function withoutKeyInError(error: unknown, upload: UploadAccess | null): unknown {
   const key = upload?.apiKey;
   if (key !== undefined && error instanceof Error) {
-    error.message = withoutClippedKey(redact(error.message, [makeSecret(key)]), key);
+    error.message = withoutKey(error.message, key);
   }
   return error;
 }
 
 /**
- * `text` with a start of `key` that runs into a `...` clip marker scrubbed too. The run-file error
- * cuts a quoted value short, with `...`, before this sees it, so the key there can be whole but for
- * its last characters, which a scrub of the whole key misses. A start shorter than 8 characters is
- * left, as {@link redact} leaves a key that short.
+ * `text` scrubbed of `key`, and of a start of it that runs into a `...` clip marker. The run-file
+ * error cuts a quoted value short, with `...`, before this sees it, so the key there can be whole
+ * but for its last characters, which a scrub of the whole key misses. A start shorter than 8
+ * characters is left, as {@link redact} leaves a key that short.
  */
-function withoutClippedKey(text: string, key: string): string {
-  let out = text;
+function withoutKey(text: string, key: string): string {
+  let out = redact(text, [makeSecret(key)]);
   for (let length = key.length - 1; length >= 8; length -= 1) {
     out = out.split(`${key.slice(0, length)}...`).join("<redacted>...");
   }
@@ -767,8 +769,10 @@ function compareFinished(
  * when several finished none is picked, and the reason names each one's latest earlier run, or
  * says it has none, to give by id instead. The runs this run saved are never picked, even if one
  * was listed in `earlier`. Only the run picked has its case lines read, and when it or they can't
- * be read, nothing is compared: the run is never swapped for an older one. The run picked goes into
- * the report's `baseline` once it is read, and what the search found into its `latest`.
+ * be read, nothing is compared: the run is never swapped for an older one. Nor is a run in which
+ * every case errored and nothing passed, which any run would pass against: nothing counts as
+ * compared with it ({@link canCatchRegression}). The run picked goes into the report's `baseline`
+ * once it is read, and what the search found into its `latest`.
  */
 function compareWithLatest(report: Report, runs: ReadEvaluation[], earlier: RunSnapshot): Verdict {
   const names = [...new Set(runs.map(({ event }) => event.name))];
@@ -801,7 +805,17 @@ function compareWithLatest(report: Report, runs: ReadEvaluation[], earlier: RunS
     );
   }
   report.baseline = { id: picked.id, path: picked.path, run: load.run };
-  return compareWithBaseline(report.baseline, runs, report.failure !== null);
+  const verdict = compareWithBaseline(report.baseline, runs, report.failure !== null);
+  const { cases } = load.run;
+  // The summary never offers such a run as a baseline, so `latest` doesn't pass a run against one.
+  // A run with no cases is left to the comparison.
+  if (verdict.outcome !== "not_comparable" && cases.length > 0 && !canCatchRegression(cases)) {
+    return notComparable(
+      "every case errored there and no case and scorer pair passed, so no regression could show",
+      load.run.file.artifact.payloads,
+    );
+  }
+  return verdict;
 }
 
 /**
@@ -946,13 +960,22 @@ function withoutUploadKey(report: Report): Report {
   if (report.upload === null) {
     return report;
   }
-  const secrets = [report.upload.target.apiKey];
+  const key = report.upload.target.apiKey;
+  const secrets = [key];
+  const reason = report.verdict?.not_comparable_reason ?? null;
+  const verdict = scrubbed(report.verdict, secrets);
   return {
     ...report,
     runs: scrubbed(report.runs, secrets),
     baseline: scrubbed(report.baseline, secrets),
-    verdict: scrubbed(report.verdict, secrets),
+    // The reason `--baseline latest` gives for a run it can't read is the run-file error, which can
+    // have cut the key short.
+    verdict:
+      verdict === null || reason === null
+        ? verdict
+        : { ...verdict, not_comparable_reason: withoutKey(reason, key.reveal()) },
     failure: scrubbed(report.failure, secrets),
+    latest: scrubbed(report.latest, secrets),
   };
 }
 

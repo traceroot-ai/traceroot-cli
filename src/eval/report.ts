@@ -6,7 +6,7 @@
 
 import { isAbsolute, relative } from "node:path";
 import type { Writers } from "../output.js";
-import { clean, compact, formatMean } from "../registry/enhancers/eval-reads.js";
+import { clean, compact, formatMean, when } from "../registry/enhancers/eval-reads.js";
 import { createStyler } from "../render/style.js";
 import { fitTable } from "../render/table.js";
 import { displayWidth, terminalColumns, wrapItems, wrapLine, wrapLines } from "../render/wrap.js";
@@ -41,6 +41,7 @@ import {
   type NewlyFailingPair,
   type SavedRun,
   type Verdict,
+  canCatchRegression,
   casesPathOf,
   incomparableRunReason,
 } from "./verdict.js";
@@ -581,7 +582,7 @@ function verdictLines(report: Report, view: View): string[] {
     const compared = report.baselineAsked ? ", so nothing was compared" : "";
     return prose(`${what}${saved}${compared}.`);
   }
-  const notes = latestNotes(latest, report.unreadable, view);
+  const notes = latestNotes(report, view);
   if (baseline === null) {
     // A verdict without a baseline is `--baseline latest` that picked no run, or picked one it
     // can't read, and says why. That reason names the run's files, which never split.
@@ -743,14 +744,20 @@ function meanLines(
 }
 
 /**
- * What `--baseline latest` left out on its way to the run it picked, one note for each kind: the
- * newer runs of the evaluation that didn't run every case, all of them when it picked none; the
- * evaluation's runs with no readable time, which can't be ordered; and the saved run files it
- * couldn't read, whose evaluation is unknown. The files it couldn't read are named even when no
- * one evaluation's run was looked for.
+ * What `--baseline latest` went by, then what it left out on its way to the run it picked. It went by
+ * the evaluation's name, so the run can be another file's, which the note says with when the run
+ * started. One note for each kind left out: the newer runs of the evaluation that didn't run every
+ * case, all of them when it picked none; the evaluation's runs with no readable time, which can't be
+ * ordered; and the saved run files it couldn't read, whose evaluation is unknown. The files it
+ * couldn't read are named even when no one evaluation's run was looked for.
  */
-function latestNotes(latest: LatestRun | null, unreadable: string[], view: View): string[] {
+function latestNotes({ baseline, latest, unreadable }: Report, view: View): string[] {
   const notes: string[] = [];
+  if (latest !== null && baseline !== null) {
+    notes.push(
+      `It's the latest complete run named ${clean(JSON.stringify(latest.evaluation))} from any file, started ${when(baseline.run.file.created_at)}.`,
+    );
+  }
   const partial = latest?.partial ?? [];
   if (latest !== null && partial.length > 0) {
     const newer = latest.run === null ? "" : "newer ";
@@ -977,9 +984,7 @@ function baselineHint(report: Report, { env, cwd, width }: View): string[] {
     ({ event, run }) =>
       run !== null &&
       incomparableRunReason(run, "baseline") === null &&
-      run.cases.some(
-        (item) => item.status !== "errored" || item.scores.some((score) => score.passed === true),
-      ) &&
+      canCatchRegression(run.cases) &&
       report.runs.filter((other) => other.event.name === event.name).length === 1,
   );
   const [only] = usable;
