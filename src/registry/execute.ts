@@ -206,6 +206,9 @@ export async function executeTool(
   }
 }
 
+const SQL_NARROW_HINT =
+  "Hint: filter on span_start_time or trace_start_time to scan less data, add a LIMIT, or select fewer columns.";
+
 function translate(err: unknown, transport: Transport, bearer: string, tool: string): unknown {
   if (err instanceof CliError) return err;
   if (err instanceof ApiError) {
@@ -228,8 +231,12 @@ function translate(err: unknown, transport: Transport, bearer: string, tool: str
     }
     // A query stopped by a server cap (time, memory, result size) is fixed by
     // asking for less, which the server's sentence does not say.
-    if (tool === "run_sql" && message.includes("exceeded the maximum")) {
-      message = `${message}\nHint: add a LIMIT, select fewer columns, or filter on span_start_time or trace_start_time to scan less data.`;
+    if (
+      tool === "run_sql" &&
+      (message.includes("exceeded the maximum") ||
+        message.includes("longer than the maximum execution time"))
+    ) {
+      message = `${message}\n${SQL_NARROW_HINT}`;
     }
     if (tool === "run_sql" && message.includes("does not exist in the public schema")) {
       message = `${message}\nHint: run \`traceroot sql schema\` to list the tables and columns a query may use.`;
@@ -237,7 +244,13 @@ function translate(err: unknown, transport: Transport, bearer: string, tool: str
     return new CliError(message, exitCodeForStatus(err.status));
   }
   if (err instanceof Error && err.name === "TimeoutError") {
-    return new CliError(timeoutMessage(transport.base, transport.timeoutMs), ExitCode.network);
+    // The CLI's own timeout usually fires before the server's SQL cap, so a slow
+    // query lands here rather than as the server's message.
+    const message = timeoutMessage(transport.base, transport.timeoutMs);
+    return new CliError(
+      tool === "run_sql" ? `${message}\n${SQL_NARROW_HINT}` : message,
+      ExitCode.network,
+    );
   }
   if (err instanceof SyntaxError) {
     // A 2xx response whose body isn't valid JSON (the registry client parses
