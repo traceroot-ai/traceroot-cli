@@ -856,9 +856,11 @@ function runPricing(usage: PricedUsage | null): RunPricing {
  * for the runs whose LLM use table doesn't show it (see {@link estimateOf}); a run whose table does
  * gets no line here. TraceRoot prices the calls from the runs' traces, which it processes after the
  * runner ends, so a run it hasn't finished pricing is said to be still pricing, never given the cost
- * of the traces processed so far. A run TraceRoot has no trace for can't be priced, and the summary
- * says so rather than print a cost of $0. A run that wasn't read, or whose read failed or found no
- * `usage`, gets only where its cost will show.
+ * of the traces processed so far. Nor is a cost it does have said to be final: more of a trace can
+ * arrive after TraceRoot first priced it. A run TraceRoot has no trace for can't be priced, and the
+ * summary says so rather than print a cost of $0. A run that wasn't read, or whose read failed or
+ * found no `usage`, as an older server's doesn't, gets no promise of a cost: only that TraceRoot
+ * adds cost and token use once it has processed the traces, which every server does.
  */
 function pricedLines(
   uploaded: SavedEvaluation[],
@@ -879,11 +881,7 @@ function pricedLines(
   );
   // These speak for every command above, so they're only for when no run's table has its cost.
   if (listed.length === uploaded.length && runs.every(({ state }) => state === "not_read")) {
-    return prose(
-      one
-        ? "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them."
-        : "Once TraceRoot has processed the runs' traces, those commands show the cost it derives from them.",
-    );
+    return prose("TraceRoot adds cost and token use once it has processed the traces.");
   }
   if (listed.length === uploaded.length && runs.every(({ state }) => state === "processing")) {
     return prose(
@@ -898,7 +896,7 @@ function pricedLines(
     if (only.state === "no_calls") {
       const [, ...notes] = only.lines;
       return [
-        ...prose("TraceRoot recorded no LLM calls for the run."),
+        ...prose("TraceRoot has recorded no LLM calls for the run so far."),
         ...wrapLines(notes, view.width),
       ];
     }
@@ -908,16 +906,16 @@ function pricedLines(
       );
     }
     const [cost = "", ...notes] = only.lines;
-    const priced = only.state === "priced" ? "priced" : "couldn't price";
-    return [
-      ...prose(`TraceRoot ${priced} the run's LLM calls: ${cost}.`),
-      ...wrapLines(notes, view.width),
-    ];
+    const what =
+      only.state === "priced"
+        ? "Priced by TraceRoot so far"
+        : "TraceRoot hasn't priced any of the run's LLM calls so far";
+    return [...prose(`${what}: ${cost}.`), ...wrapLines(notes, view.width)];
   }
   // Said as priced only when at least one of the runs under it was.
   const header = runs.some(({ state }) => state === "priced")
-    ? "TraceRoot priced the runs' LLM calls:"
-    : "The runs' LLM cost:";
+    ? "Priced by TraceRoot so far:"
+    : "The runs' LLM cost so far:";
   return [
     ...prose(header),
     ...wrapLines(
@@ -936,7 +934,7 @@ function pricedLines(
           case "no_trace":
             return [`${name} no trace, so it can't be priced`];
           case "not_read":
-            return [`${name} cost not read; its command above shows it`];
+            return [`${name} cost not read`];
         }
       }),
       view.width,
@@ -1172,6 +1170,11 @@ function evaluationUsage(
   }
   if (estimates.some((bucket) => bucket?.state === "processing")) {
     notes.push("  Pending costs show in evals runs get once TraceRoot has priced the run.");
+  } else if (estimate !== null && (estimate.results_processed ?? 0) > 0) {
+    // Not final: more of a run's traces can arrive after TraceRoot first priced them.
+    notes.push(
+      "  The estimated cost is what TraceRoot has priced so far; evals runs get shows the latest.",
+    );
   }
   const withoutTrace = estimate === null ? null : withoutTraceNote(estimate);
   // Cells that all read `no trace` already say it.

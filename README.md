@@ -467,20 +467,23 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
   LLM use table, as an `estimated cost` row with the task's and the scorers'
   cost, and an `estimated total` under the table when both show. The CLI reads
   each uploaded run once, after the runner has exited, and waits at most 3
-  seconds for all of them. TraceRoot prices the calls from the run's traces,
-  which it processes after the upload, so a cost it's still pricing reads
-  `pending`, and a run it has no trace for reads `no trace`. Calls it couldn't
-  price read `unknown (0 of N calls)`, never `$0`, and a cost that covers only
-  some calls is followed by how many, as in `$0.00351 (18 of 20 calls)`. A bare
-  `unknown` appears only where no cost is available at all, as when the server
-  reports a priced run without a cost. A run with no LLM
-  use table, as when the SDK doesn't record usage, gets the cost after the
-  command that reads it, as `evals runs get` prints it. A run whose read failed,
-  timed out or found no `usage` (the server doesn't report the cost), and a run
-  that wasn't read, such as an interrupted one, say only where the cost will
-  show. Ctrl+C, SIGTERM or SIGHUP during the wait skips it, since the run has
-  already finished, and the exit code stays the run's own, not 130, 143 or 129.
-  The read never changes the regression check or the exit code.
+  seconds for all of them, then exits. TraceRoot prices the calls from the run's
+  traces, which it processes after the upload, so a cost it's still pricing
+  reads `pending`, and a run it has no trace for reads `no trace`. A cost it
+  does print is what TraceRoot has priced so far, as the summary says: more of a
+  trace can arrive later, and `evals runs get` shows the latest. Calls it
+  couldn't price read `unknown (0 of N calls)`, never `$0`, and a cost that
+  covers only some calls is followed by how many, as in
+  `$0.00351 (18 of 20 calls)`. A bare `unknown` appears only where no cost is
+  available at all, as when the server reports a priced run without a cost. A
+  run with no LLM use table, as when the SDK doesn't record usage, gets the cost
+  after the command that reads it, as `evals runs get` prints it. A run whose
+  read failed, timed out or found no `usage` (the server doesn't report the
+  cost), and a run that wasn't read, such as an interrupted one, say only that
+  TraceRoot adds cost and token use once it has processed the traces. Ctrl+C,
+  SIGTERM or SIGHUP during the wait skips it, since the run has already
+  finished, and the exit code stays the run's own, not 130, 143 or 129. The read
+  never changes the regression check or the exit code.
 
 The summary goes to stdout and the runner's own output to stderr. Under `--json`,
 stdout holds one document whenever the evaluation ran: `schema_version`,

@@ -1,4 +1,4 @@
-import { ApiClient, bearerAuth } from "@traceroot-ai/tools";
+import { ApiClient, REGISTRY, bearerAuth, dispatch } from "@traceroot-ai/tools";
 import { type EvaluationRun, normalizeBaseUrl } from "../api/client.js";
 import { type Wire, formatMean } from "../registry/enhancers/eval-reads.js";
 import { getVersion } from "../version.js";
@@ -83,10 +83,17 @@ export function isProcessing(usage: PricedUsage): boolean {
   return (usage.results_pending ?? 0) > 0 || buckets.some((b) => b?.state === "processing");
 }
 
-/** True when the cost is final and at least one result was priced from a trace. */
+/**
+ * True when no result's trace is waiting to be processed and at least one was. That makes the cost
+ * what TraceRoot has priced so far, not a final one: a trace counts as processed from its first
+ * spans, and more of them, such as a scorer's, can still arrive.
+ */
 export function isPriced(usage: PricedUsage): boolean {
   return !isProcessing(usage) && (usage.results_processed ?? 0) > 0;
 }
+
+/** The read `evals runs get` makes, so the route is defined once, in the registry. */
+const GET_RUN = REGISTRY.find(({ name }) => name === "get_evaluation_run");
 
 /** How long the end of an uploaded `evals run` waits for TraceRoot's priced cost, all runs together. */
 export const PRICED_READ_TIMEOUT_MS = 3000;
@@ -99,6 +106,10 @@ export const PRICED_READ_TIMEOUT_MS = 3000;
  * aborted and its run maps to null, and the timer is never what keeps the process alive. `signal`
  * ends the call the same way, at once. A run whose read fails, answers with an error status, or has
  * no `usage` maps to null too. Never throws.
+ *
+ * An abort doesn't close a connection that is still being made: one whose TLS handshake stalls is
+ * left to `fetch`, whose own limit for it is 10 seconds, and holds the process open until then. The
+ * command exits by itself once its output is written, so it isn't held.
  */
 export async function readPricedUsage(
   target: UploadTarget,
@@ -128,9 +139,12 @@ export async function readPricedUsage(
       ...(opts.fetchImpl === undefined ? {} : { fetchImpl: opts.fetchImpl }),
     });
     const read = async (id: string): Promise<PricedUsage | null> => {
+      if (GET_RUN === undefined) {
+        return null;
+      }
       try {
-        const path = `/api/v1/public/evaluation-runs/${encodeURIComponent(id)}`;
-        return usageOf(await client.request("get", path, { signal: deadline.signal }));
+        const args = { run_id: id };
+        return usageOf(await dispatch(GET_RUN, args, client, { signal: deadline.signal }));
       } catch {
         return null;
       }
