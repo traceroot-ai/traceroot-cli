@@ -5,11 +5,11 @@ import type { CaseLine, CaseScore, EvaluationCompletedEvent } from "../../src/ev
 import {
   type Report,
   type SavedEvaluation,
-  formatDuration,
+  formatRunDuration,
   renderSummary,
   toDocument,
 } from "../../src/eval/report.js";
-import { type UsageBucket, emptyBucket } from "../../src/eval/usage.js";
+import { type CaseUsage, type UsageBucket, emptyBucket } from "../../src/eval/usage.js";
 import type { Sink } from "../../src/output.js";
 import { displayWidth } from "../../src/render/wrap.js";
 import { makeSecret } from "../../src/setup/secret.js";
@@ -656,10 +656,28 @@ describe("renderSummary's LLM use", () => {
     );
 
     expect(none).toContain(
-      "LLM use: not captured, because the evaluation instrumented no LLM client. Call traceroot.initialize(integrations=[...]) with the evaluation's LLM clients to count their calls.\n",
+      "LLM use: not captured, so this run's LLM calls aren't counted. Check that traceroot.initialize(integrations=[...]) sets up the evaluation's LLM clients, and that nothing sets up another OpenTelemetry tracer provider before it.\n",
     );
     expect(idle).toContain("LLM use: no call through an instrumented LLM client.\n");
     expect(idle).not.toContain("LLM USE");
+  });
+
+  it("says no case finished, not that the SDK counts no calls, for a run with no case lines", () => {
+    const withUsage = (usage: CaseUsage | null | undefined) => {
+      const run = evaluation("agent", "run_a", []);
+      if (run.run !== null) {
+        run.run.file = { ...run.run.file, usage };
+      }
+      return summary({ ...report([run]), outcome: "interrupted", signal: "SIGINT" });
+    };
+
+    expect(withUsage({ task: emptyBucket(), scorers: emptyBucket() })).toContain(
+      "LLM use: none counted, because no case finished.\n",
+    );
+    expect(withUsage(null)).toContain("LLM use: not captured, so");
+    expect(withUsage(undefined)).toContain(
+      "LLM use: not recorded; traceroot 0.5.1 doesn't count a run's LLM calls.\n",
+    );
   });
 
   it("says when the case file's usage can't be read, rather than that none was captured", () => {
@@ -1459,7 +1477,7 @@ describe.each(LANGUAGES)(
           ? "traceroot.initialize(integrations=[...])"
           : "initialize({ instrumentModules })";
       expect(text).toContain(
-        `LLM use: not captured, because the evaluation instrumented no LLM client. Call ${setup} with the evaluation's LLM clients to count their calls.\n`,
+        `LLM use: not captured, so this run's LLM calls aren't counted. Check that ${setup} sets up the evaluation's LLM clients, and that nothing sets up another OpenTelemetry tracer provider before it.\n`,
       );
       expect(text).not.toContain("estimated");
       expect(text).toContain(
@@ -1581,14 +1599,14 @@ describe.each(LANGUAGES)(
   },
 );
 
-describe("formatDuration", () => {
+describe("formatRunDuration", () => {
   it("reads in milliseconds, seconds, then minutes", () => {
-    expect(formatDuration(1.5)).toBe("1.5 ms");
-    expect(formatDuration(403.22)).toBe("403.22 ms");
-    expect(formatDuration(2746)).toBe("2.75 s");
-    expect(formatDuration(14_230)).toBe("14.2 s");
-    expect(formatDuration(59_990)).toBe("1m 0s");
-    expect(formatDuration(184_000)).toBe("3m 4s");
-    expect(formatDuration(7_500_000)).toBe("2h 5m");
+    expect(formatRunDuration(1.5)).toBe("1.5 ms");
+    expect(formatRunDuration(403.22)).toBe("403.22 ms");
+    expect(formatRunDuration(2746)).toBe("2.75 s");
+    expect(formatRunDuration(14_230)).toBe("14.2 s");
+    expect(formatRunDuration(59_990)).toBe("1m 0s");
+    expect(formatRunDuration(184_000)).toBe("3m 4s");
+    expect(formatRunDuration(7_500_000)).toBe("2h 5m");
   });
 });

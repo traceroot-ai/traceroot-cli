@@ -263,7 +263,13 @@ export function toDocument(report: Report): Record<string, unknown> {
       counts: event.counts,
       duration_ms: run === null ? null : meanDuration(run.cases),
       scores: run === null ? null : scoreMeans(run.cases),
-      usage: run === null ? null : runUsage(run.cases.map((item) => item.usage)),
+      usage:
+        run === null
+          ? null
+          : runUsage(
+              run.cases.map((item) => item.usage),
+              run.file.usage,
+            ),
       upload_results:
         report.upload !== null &&
         run !== null &&
@@ -366,7 +372,7 @@ function evaluationLines(saved: SavedEvaluation, report: Report, view: View): st
       [
         `${counts.cases} ${plural(counts.cases, "case")}`,
         `${counts.errored} errored${errors}`,
-        ...(duration === null ? [] : [`mean ${formatDuration(duration)} per case`]),
+        ...(duration === null ? [] : [`mean ${formatRunDuration(duration)} per case`]),
       ],
       view.width,
       { indent: "  " },
@@ -1026,7 +1032,7 @@ function erroredTable(cases: ErroredCase[], view: View, indent = "  "): string[]
  * A duration as a person reads it: milliseconds under a second, seconds to three significant
  * digits under a minute, then minutes and seconds.
  */
-export function formatDuration(ms: number): string {
+export function formatRunDuration(ms: number): string {
   if (ms < 1000) {
     return `${formatMean(ms)} ms`;
   }
@@ -1058,7 +1064,7 @@ function usageLines(
   const prose = (text: string): string[] => wrapLine(text, view.width);
   const lines: string[] = [];
   if (report.elapsedMs !== null) {
-    lines.push(...prose(`The run took ${formatDuration(report.elapsedMs)} in all.`));
+    lines.push(...prose(`The run took ${formatRunDuration(report.elapsedMs)} in all.`));
   }
   const evaluations = [...usages].map(([saved, usage]) => ({
     name: saved.event.name,
@@ -1201,7 +1207,14 @@ function runUsages(runs: SavedEvaluation[]): ReadonlyMap<SavedEvaluation, RunUsa
   const usages = new Map<SavedEvaluation, RunUsage>();
   for (const saved of runs) {
     if (saved.run !== null) {
-      usages.set(saved, runUsage(saved.run.cases.map((item) => item.usage)));
+      const { cases, file } = saved.run;
+      usages.set(
+        saved,
+        runUsage(
+          cases.map((item) => item.usage),
+          file.usage,
+        ),
+      );
     }
   }
   return usages;
@@ -1239,10 +1252,14 @@ function usageSentence(usage: RunUsage, runner: EvalRunner, view: View): string[
         ? "traceroot.initialize(integrations=[...])"
         : "initialize({ instrumentModules })";
     return prose(
-      `LLM use: not captured, because the evaluation instrumented no LLM client. Call ${setup} with the evaluation's LLM clients to count their calls.`,
+      `LLM use: not captured, so this run's LLM calls aren't counted. Check that ${setup} sets up the evaluation's LLM clients, and that nothing sets up another OpenTelemetry tracer provider before it.`,
     );
   }
-  return prose("LLM use: no call through an instrumented LLM client.");
+  return prose(
+    usage.cases === 0
+      ? "LLM use: none counted, because no case finished."
+      : "LLM use: no call through an instrumented LLM client.",
+  );
 }
 
 /**
