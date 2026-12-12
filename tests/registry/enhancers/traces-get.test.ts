@@ -112,6 +112,17 @@ async function renderAtColumns(trace: TraceDetail, columns: number | undefined):
 }
 
 describe("runGet (human)", () => {
+  it("renders a trace name on one line and preserves the original name in JSON", async () => {
+    const trace = detail({ name: "Checkout\r\nretry" });
+    const opts = { traceId: trace.trace_id, fieldsPassed: true, getFinding: fakeGetFinding() };
+    const human = writers();
+    await runGet(trace, { ...opts, writers: human.writers, json: false });
+    expect(human.out.data).toMatch(/^Trace: +Checkout retry$/m);
+    const json = writers();
+    await runGet(trace, { ...opts, writers: json.writers, json: true });
+    expect(JSON.parse(json.out.data).name).toBe(trace.name);
+  });
+
   it("renders the span tree and the verbatim trace_url", async () => {
     const trace = detail({});
     const { writers: w, out } = writers();

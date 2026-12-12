@@ -198,6 +198,17 @@ describe("parseRunFile", () => {
     });
   });
 
+  it("reads the run's own usage as a case line's is read, undefined when it records none", () => {
+    const usage = { task: { llm_calls: 0 }, scorers: { llm_calls: 0 } };
+    const read = (fields: object) => parseRunFile(JSON.stringify({ ...runFile, ...fields })).usage;
+
+    expect(read({})).toBeUndefined();
+    expect(read({ usage: null })).toBeNull();
+    expect(read({ usage })).toMatchObject(usage);
+    // Nothing fails to load for a value no released SDK writes.
+    expect(read({ usage: "12 calls" })).toBe("unreadable");
+  });
+
   it("reads close_confirmed as false only when the run file says false, true when it's missing", () => {
     const closeConfirmed = (upload: Record<string, unknown> | null): boolean => {
       const { upload: _upload, ...rest } = runFile;

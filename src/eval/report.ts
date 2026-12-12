@@ -247,7 +247,13 @@ export function toDocument(report: Report): Record<string, unknown> {
       counts: event.counts,
       duration_ms: run === null ? null : meanDuration(run.cases),
       scores: run === null ? null : scoreMeans(run.cases),
-      usage: run === null ? null : runUsage(run.cases.map((item) => item.usage)),
+      usage:
+        run === null
+          ? null
+          : runUsage(
+              run.cases.map((item) => item.usage),
+              run.file.usage,
+            ),
       upload_results:
         report.upload !== null &&
         run !== null &&
@@ -347,7 +353,7 @@ function evaluationLines(saved: SavedEvaluation, report: Report, view: View): st
       [
         `${counts.cases} ${plural(counts.cases, "case")}`,
         `${counts.errored} errored${errors}`,
-        ...(duration === null ? [] : [`mean ${formatDuration(duration)} per case`]),
+        ...(duration === null ? [] : [`mean ${formatRunDuration(duration)} per case`]),
       ],
       view.width,
       { indent: "  " },
@@ -887,7 +893,7 @@ function erroredTable(cases: ErroredCase[], view: View, indent = "  "): string[]
  * A duration as a person reads it: milliseconds under a second, seconds to three significant
  * digits under a minute, then minutes and seconds.
  */
-export function formatDuration(ms: number): string {
+export function formatRunDuration(ms: number): string {
   if (ms < 1000) {
     return `${formatMean(ms)} ms`;
   }
@@ -913,12 +919,20 @@ function usageLines(report: Report, view: View): string[] {
   const prose = (text: string): string[] => wrapLine(text, view.width);
   const lines: string[] = [];
   if (report.elapsedMs !== null) {
-    lines.push(...prose(`The run took ${formatDuration(report.elapsedMs)} in all.`));
+    lines.push(...prose(`The run took ${formatRunDuration(report.elapsedMs)} in all.`));
   }
   const usages = report.runs.flatMap(({ event, run }) =>
     run === null
       ? []
-      : [{ name: event.name, usage: runUsage(run.cases.map((item) => item.usage)) }],
+      : [
+          {
+            name: event.name,
+            usage: runUsage(
+              run.cases.map((item) => item.usage),
+              run.file.usage,
+            ),
+          },
+        ],
   );
   // Every evaluation of a file runs under the same SDK, so a run that records no usage, or
   // captured none, says so once rather than once per evaluation.
@@ -953,17 +967,20 @@ function evaluationUsage(usage: RunUsage, runner: EvalRunner, view: View): strin
     );
   }
   if (usage.status === "not_captured" || usage.task === null || usage.scorers === null) {
-    const setup =
+    // Each sentence names its own SDK's setups: only the Python SDK reads OTEL_SDK_DISABLED.
+    const check =
       runner.language === "python"
-        ? "traceroot.initialize(integrations=[...])"
-        : "initialize({ instrumentModules })";
-    return prose(
-      `LLM use: not captured, because the evaluation instrumented no LLM client. Call ${setup} with the evaluation's LLM clients to count their calls.`,
-    );
+        ? "Check that traceroot.initialize(integrations=[...]) instruments the evaluation's LLM clients and supports their installed versions, that the eval module doesn't call it with an API key and tracing turned on in a local run, that nothing sets up another OpenTelemetry tracer provider before or after it, and that OTEL_SDK_DISABLED isn't set."
+        : "Check that initialize({ instrumentModules }) runs before the task, instruments the evaluation's LLM clients and supports their installed versions, that the eval module doesn't call it with enabled: false, or with an API key and tracing turned on in a local run, and that nothing sets up another OpenTelemetry tracer provider or context manager before or after it.";
+    return prose(`LLM use: not captured, so this run's LLM calls aren't counted. ${check}`);
   }
   const { task, scorers } = usage;
   if (task.llm_calls + scorers.llm_calls === 0) {
-    return prose("LLM use: no call through an instrumented LLM client.");
+    return prose(
+      usage.cases === 0
+        ? "LLM use: none counted, because no case finished."
+        : "LLM use: no call through an instrumented LLM client.",
+    );
   }
   const roles: [string, UsageBucket][] = [["TASK", task]];
   if (scorers.llm_calls > 0) {
