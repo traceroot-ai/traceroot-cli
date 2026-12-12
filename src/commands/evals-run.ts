@@ -211,25 +211,35 @@ export function registerEvalsRun(evals: Command): void {
 function uploadAccess(command: Command): UploadAccess {
   const context = contextFromCommand(command);
   const key = apiKeyFromCommand(command);
-  const host = context.auth.hostUrl;
+  const { credential, hostUrl: host } = context.auth;
+  const envFile = command.optsWithGlobals().envFile as string | undefined;
   return {
     apiKey: key.value,
     host: host.value ?? DEFAULT_HOST,
     timeoutMs: context.timeoutMs,
-    readFlags: readFlags(key.source, host, command.optsWithGlobals().envFile as string | undefined),
-    readNeedsProject: readNeedsProject(context.auth.credential),
+    readFlags: readFlags(key.source, host, envFile, readsWithAnotherKey(credential, key)),
+    readNeedsProject: readNeedsProject(credential, key),
   };
 }
 
 /**
  * Whether the command that opens an uploaded run must name the project: it must unless the CLI
- * here would read the run with the upload key. The credential it would read with is the upload key
- * whenever it is an API key, since the CLI ranks the keys alike for both. A browser login or
- * `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and a read
- * under a login needs a project.
+ * here would read the run with the upload key itself. A browser login or `TRACEROOT_TOKEN` outranks
+ * `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and a read under a login needs a
+ * project. The values are compared, not the kinds: `TRACEROOT_TOKEN` can hold an API key, and not
+ * the one the run was uploaded with.
  */
-function readNeedsProject(credential: ResolvedCredential): boolean {
-  return credential.kind !== "api-key";
+function readNeedsProject(credential: ResolvedCredential, uploadKey: ResolvedField): boolean {
+  return credential.value !== uploadKey.value;
+}
+
+/**
+ * Whether the CLI here would read the run with an API key other than the upload key, as when
+ * `TRACEROOT_TOKEN` holds one. Such a key reads its own project whatever `--project` says, so the
+ * command that opens the run has to ask for the upload key.
+ */
+function readsWithAnotherKey(credential: ResolvedCredential, uploadKey: ResolvedField): boolean {
+  return credential.kind === "api-key" && credential.value !== uploadKey.value;
 }
 
 /**
@@ -237,10 +247,16 @@ function readNeedsProject(credential: ResolvedCredential): boolean {
  * Only a flag holds for this command alone, so only the flags that gave the key or the host are
  * repeated: `--host` and `--env-file` as given, and `--api-key <key>` for a key given with
  * `--api-key`, which is never printed. A key or host from the environment, the config file or
- * `./.env` reaches the later command the same way. Whether it also needs `--project` depends on the
- * credential, not on these flags (see {@link readNeedsProject}).
+ * `./.env` reaches the later command the same way, unless another key outranks it there
+ * ({@link readsWithAnotherKey}), which `--api-key <key>` settles too. Whether it also needs
+ * `--project` depends on the credential, not on these flags (see {@link readNeedsProject}).
  */
-function readFlags(key: AuthSource, host: ResolvedField, envFile: string | undefined): string[] {
+function readFlags(
+  key: AuthSource,
+  host: ResolvedField,
+  envFile: string | undefined,
+  anotherKey: boolean,
+): string[] {
   const flags: string[] = [];
   if (host.source === "flag" && host.value !== undefined) {
     flags.push(`--host ${shellWord(host.value)}`);
@@ -248,7 +264,7 @@ function readFlags(key: AuthSource, host: ResolvedField, envFile: string | undef
   if ((key === "env-file" || host.source === "env-file") && envFile !== undefined) {
     flags.push(`--env-file ${shellWord(envFile)}`);
   }
-  if (key === "flag") {
+  if (key === "flag" || anotherKey) {
     flags.push("--api-key <key>");
   }
   return flags;

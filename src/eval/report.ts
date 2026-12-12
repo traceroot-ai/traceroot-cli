@@ -70,7 +70,10 @@ export interface Upload {
   target: UploadTarget;
   /** The project the key belongs to, which the command that opens an uploaded run names. */
   projectId: string;
-  /** The flags that gave the key or the host, which the command that opens an uploaded run repeats. */
+  /**
+   * The flags the command that opens an uploaded run repeats: the ones that gave the key or the host,
+   * and `--api-key <key>` when another API key outranks the upload key here.
+   */
   readFlags: string[];
   /**
    * Whether the command that opens an uploaded run names the project: true unless the CLI that

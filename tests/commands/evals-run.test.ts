@@ -1423,6 +1423,9 @@ describe("evals run --upload", () => {
     ] as [string, string][];
   }
 
+  /** An API key the stub doesn't accept, as one of another project is refused its runs. */
+  const OTHER_KEY = "tr-fake-other-0000";
+
   const RUN_URL = `https://app.example/projects/${STUB_PROJECT_ID}/evaluations/evr_stub_1`;
 
   /** What the stub was asked, without what it was sent. */
@@ -2007,6 +2010,15 @@ describe("evals run --upload", () => {
         flags: "--api-key <key>",
       }),
     },
+    {
+      // The read would use TRACEROOT_TOKEN's key, which reads another project whatever --project says.
+      given: "TRACEROOT_API_KEY, under another API key in TRACEROOT_TOKEN,",
+      access: () => ({
+        env: { ...uploadEnv(), TRACEROOT_TOKEN: OTHER_KEY },
+        args: [],
+        flags: `--project ${STUB_PROJECT_ID} --api-key <key>`,
+      }),
+    },
   ])(
     "prints a command that opens the run when $given gave the key or the host",
     async (scenario) => {
@@ -2023,6 +2035,7 @@ describe("evals run --upload", () => {
       expect(run.status).toBe(0);
       expect(command).toBe(`traceroot evals runs get evr_stub_1 ${flags}`);
       expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(STUB_API_KEY);
+      expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(OTHER_KEY);
       expect(program).toBe("traceroot");
       expect(opened.status).toBe(0);
       expect(asked().at(-1)).toBe(
@@ -2035,6 +2048,7 @@ describe("evals run --upload", () => {
 
   it.each([
     { given: "the environment", key: "env", login: false, read: "" },
+    { given: "the environment, and TRACEROOT_TOKEN", key: "env-token", login: false, read: "" },
     { given: "the environment, under a browser login", key: "env", login: true, read: PROJECT },
     {
       given: "--api-key, under a browser login",
@@ -2070,6 +2084,8 @@ describe("evals run --upload", () => {
         write(join(project, "upload.env"), `${token}TRACEROOT_API_KEY=${STUB_API_KEY}\n`);
         env = uploadEnv(null);
         args.push("--env-file", "upload.env");
+      } else if (key === "env-token") {
+        env = { ...uploadEnv(), TRACEROOT_TOKEN: STUB_API_KEY };
       } else if (key === "config") {
         write(join(project, "cfg.json"), JSON.stringify({ api_key: STUB_API_KEY }));
         env = { ...uploadEnv(null), TRACEROOT_CONFIG_PATH: join(project, "cfg.json") };
