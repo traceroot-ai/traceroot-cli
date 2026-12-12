@@ -971,6 +971,19 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     expect(text).not.toContain("Priced by TraceRoot");
   });
 
+  it("gives a paid tool's cost for a run with no LLM call, not that it recorded none", () => {
+    const tool = bucket({ cost: 0.04, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" });
+    const none = bucket({ cost: null, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" });
+    const read = usage({ task: tool, scorers: none, combined: tool });
+
+    const text = summary(uploadedRuns(["agent"], new Map([["evr_1", read]])));
+
+    expect(text).toContain(
+      "Priced by TraceRoot so far: task $0.04, scorers no LLM calls recorded, total $0.04.\n",
+    );
+    expect(text).not.toContain("recorded no LLM calls for the run");
+  });
+
   it("says a run recorded no LLM calls among several, and doesn't count it as priced", () => {
     const none = bucket({ cost: null, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" });
     const read = usage({ task: none, scorers: none, combined: none });
@@ -1546,6 +1559,26 @@ describe.each(LANGUAGES)(
         ["estimated cost  $0.00351  unknown", "  estimated total: unknown", ""].join("\n"),
       );
       expect(text).not.toContain("estimated total: $");
+    });
+
+    it("gives a paid tool's cost for a role with no LLM call", () => {
+      const tool: Bucket = { cost: 0.04, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" };
+      const text = summary(
+        uploaded(
+          ["agent"],
+          new Map([
+            [
+              "evr_1",
+              read({ scorers: tool, combined: { ...TASK, cost: (TASK?.cost ?? 0) + 0.04 } }),
+            ],
+          ]),
+          { task: SDK_TASK, scorers: emptyBucket() },
+        ),
+      );
+
+      expect(text).toContain(
+        ["estimated cost  $0.00351  $0.04", "  estimated total: $0.0435", ""].join("\n"),
+      );
     });
 
     it("prints no total when the table has only a TASK column, and $0 only for calls that cost 0", () => {
