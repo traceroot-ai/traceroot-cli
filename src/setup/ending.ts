@@ -3,7 +3,7 @@ import { cliCommand, setupCommand } from "./invocation.js";
 import { wizardAside, wizardEmphasis, wizardLink } from "./wizard.js";
 
 /**
- * The first of the two blocks that close a run that received a trace.
+ * The trace block opens the closing output for a run that received a trace.
  *
  * A wizard's last screen is the one a user acts on, so it is not spent on a
  * single sentence printed *outside* the frame — "traceroot is connected, your
@@ -11,11 +11,10 @@ import { wizardAside, wizardEmphasis, wizardLink } from "./wizard.js";
  * — a claim, a caveat and a URL crammed into one line that visibly does not
  * belong to the box the CLI has just drawn.
  *
- * Instead: two settled blocks, and then the frame closes. This block is the
- * local half — the trace this run received — and `productionNotice` is the
- * half about everywhere else.
+ * After this trace block, the wizard prints the workspace Integrations link
+ * when available, followed by the deployment guidance from `productionNotice`.
  *
- * Neither waits for a keypress. The trace is the confirmation an
+ * The notices do not wait for a keypress. The trace is the confirmation an
  * acknowledgement would ask for, and a closing "I have added the key to
  * production" recorded the same claim whatever the user typed.
  *
@@ -61,6 +60,13 @@ export function tracesNotice(input: TracesNoticeInput, sink: Sink = process.stde
   const label =
     input.attributed === false ? "First trace since setup started:" : "Your first trace:";
   return [wizardEmphasis(label, sink), wizardLink(input.traceUrl, undefined, sink)];
+}
+
+export function integrationsNotice(integrationsUrl: string, sink: Sink = process.stderr): string[] {
+  return [
+    "Optional next step. Connect GitHub to link findings to your code and Slack to send alerts to a channel you choose.",
+    wizardLink(integrationsUrl, undefined, sink),
+  ];
 }
 
 export interface SkippedTraceNoticeInput {

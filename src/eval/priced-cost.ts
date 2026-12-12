@@ -33,7 +33,7 @@ function describeBucket(label: string, bucket: Bucket | null | undefined): strin
 }
 
 /**
- * The lines that follow the `cost` label in `evals runs get` (and, later, in the
+ * The lines that follow the `Cost` label in `evals runs get` (and, later, in the
  * upload summary): one line of cost, plus a note when some results have no trace.
  */
 export function pricedCostLines(usage: PricedUsage): string[] {
