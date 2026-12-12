@@ -367,16 +367,18 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   reported a cost, and a role none of whose calls did reads `unknown`; a
   figure only some calls reported is followed by how many, as in
   `8 (1 of 2 calls)`, since it's a lower bound; and a note says when the figures
-  cover only some of the cases, as when some cases' usage can't be read. An SDK
-  release that doesn't record usage, an evaluation that instrumented no LLM
-  client, or a case file in which no case's usage can be read says so instead.
-  Nothing is uploaded to count it.
+  cover only some of the cases, as when some cases' usage can't be read. A run
+  in which no case finished, an SDK release that doesn't record usage, a run
+  whose LLM calls the SDK couldn't see, or a case file in which no case's usage
+  can be read says so instead. Nothing is uploaded to count it.
 - **On a terminal, the summary fits its width.** Prose wraps at word boundaries
   with a hanging indent. A table too wide for the terminal wraps its last column
   within the cell when that column is prose, such as an error, and there's room
-  for it; otherwise it's stacked, each row's values under its first cell. A
-  command, a link, a path or an id is never broken or shortened, so each copies
-  whole. Piped or redirected output keeps every line whole.
+  for it; otherwise it's stacked, each row's values under its first cell. A word
+  of that prose too long for its line is broken, and the case file has it whole.
+  Anywhere else, a command, a link, a path or an id is never broken or
+  shortened, so each copies whole. Piped or redirected output keeps every line
+  whole.
 - **Each score's mean says what it is a mean of.** `SCORED` counts the cases that
   gave the score a number or true/false, out of the run's cases: a case whose task
   or scorer raised has none, and any other value is left out of the mean rather
@@ -390,14 +392,15 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   listed twice.
 - **While the runner runs, a terminal gets a progress line** at the bottom of
   stderr: the evaluation's name, the cases done, how many are running and how
-  many errored, and the time so far. The runner's own output still prints above
-  it, line by line, and the line is gone once the run ends. The cases done show
-  out of a total only where the SDK's count is the number of cases it runs,
-  which traceroot's is; @traceroot-ai/traceroot counts cases an evaluation's
-  `select` leaves out, so for TypeScript and JavaScript files the line shows the
-  cases done alone. There's no progress line under `--json`, a non-empty
-  `NO_COLOR`, `TERM=dumb` or `CI`, or when stderr isn't a terminal: stderr then
-  carries the runner's output as it's written.
+  many errored, and the time so far. Where the terminal is too narrow, the name
+  is shortened, then left out, so it never hides the counts. The runner's own
+  output still prints above it, line by line, and the line is gone once the run
+  ends. The cases done show out of a total only where the SDK's count is the
+  number of cases it runs, which traceroot's is; @traceroot-ai/traceroot counts
+  cases an evaluation's `select` leaves out, so for TypeScript and JavaScript
+  files the line shows the cases done alone. There's no progress line under
+  `--json`, a non-empty `NO_COLOR`, `TERM=dumb` or `CI`, or when stderr isn't a
+  terminal: stderr then carries the runner's output as it's written.
 - **The runner's output prints as the evaluation writes it**, logs and
   tracebacks included, with two exceptions. An uploaded run's API key prints as
   `<redacted>` wherever it appears. And the SDK's own notice that it found no
@@ -455,35 +458,40 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
   summary says a run may exist there that was never closed.
 - **The summary gives each uploaded run's TraceRoot id and link** beside the
   files it saved, and ends with the command that reads it. The link is the one
-  TraceRoot gave the run; a host that gives none gets the id alone. The command is
-  `traceroot evals runs get <id>`. It adds `--project <project id>` unless the
-  read, run in the same shell, would use the key the run was uploaded with, as a
-  read under a browser login or `TRACEROOT_TOKEN` needs a project. A login or
-  `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config file's key and
+  TraceRoot gave the run; a host that gives none gets the id alone. The command
+  is `traceroot evals runs get <id>`. It adds `--project <project id>` unless
+  the read, run in the same shell, would use the key the run was uploaded with,
+  as a read under a browser login or `TRACEROOT_TOKEN` needs a project. A login
+  or `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config file's key and
   `./.env`'s; only `--api-key`, or a key in an `--env-file` with no
   `TRACEROOT_TOKEN` in that file, outranks them. It repeats `--host` and
   `--env-file` when the host or the key came from them, and when the key came
-  from `--api-key` it adds `--api-key <key>`, never the key itself. Like the
-  hint for a missing key, it's spelled the way the CLI was started: under npx,
-  as `npx -y traceroot-cli@<version> …`.
+  from `--api-key` it adds `--api-key <key>`, never the key itself. It adds that
+  too when `TRACEROOT_TOKEN` holds an API key other than the one the run was
+  uploaded with, which the read would use instead. Like the hint for a missing
+  key, it's spelled the way the CLI was started: under npx, as
+  `npx -y traceroot-cli@<version> …`.
 - **The summary shows the cost TraceRoot priced the run's LLM calls at** in the
   LLM use table, as an `estimated cost` row with the task's and the scorers'
   cost, and an `estimated total` under the table when both show. The CLI reads
   each uploaded run once, after the runner has exited, and waits at most 3
-  seconds for all of them. TraceRoot prices the calls from the run's traces,
-  which it processes after the upload, so a cost it's still pricing reads
-  `pending`, and a run it has no trace for reads `no trace`. Calls it couldn't
-  price read `unknown (0 of N calls)`, never `$0`, and a cost that covers only
-  some calls is followed by how many, as in `$0.00351 (18 of 20 calls)`. A bare
-  `unknown` appears only where no cost is available at all, as when the server
-  reports a priced run without a cost. A run with no LLM
-  use table, as when the SDK doesn't record usage, gets the cost after the
-  command that reads it, as `evals runs get` prints it. A run whose read failed,
-  timed out or found no `usage` (the server doesn't report the cost), and a run
-  that wasn't read, such as an interrupted one, say only where the cost will
-  show. Ctrl+C, SIGTERM or SIGHUP during the wait skips it, since the run has
-  already finished, and the exit code stays the run's own, not 130, 143 or 129.
-  The read never changes the regression check or the exit code.
+  seconds for all of them, then exits. TraceRoot prices the calls from the run's
+  traces, which it processes after the upload, so a cost it's still pricing
+  reads `pending`, and a run it has no trace for reads `no trace`. A cost it
+  does print is what TraceRoot has priced so far, as the summary says: more of a
+  trace can arrive later, and `evals runs get` shows the latest. Calls it
+  couldn't price read `unknown (0 of N calls)`, never `$0`, and a cost that
+  covers only some calls is followed by how many, as in
+  `$0.00351 (18 of 20 calls)`. A bare `unknown` appears only where no cost is
+  available at all, as when the server reports a priced run without a cost. A
+  run with no LLM use table, as when the SDK doesn't record usage, gets the cost
+  after the command that reads it, as `evals runs get` prints it. A run whose
+  read failed, timed out or found no `usage` (the server doesn't report the
+  cost), and a run that wasn't read, such as an interrupted one, say only that
+  TraceRoot adds cost and token use once it has processed the traces. Ctrl+C,
+  SIGTERM or SIGHUP during the wait skips it, since the run has already
+  finished, and the exit code stays the run's own, not 130, 143 or 129. The read
+  never changes the regression check or the exit code.
 
 The summary goes to stdout and the runner's own output to stderr. Under `--json`,
 stdout holds one document whenever the evaluation ran: `schema_version`,
