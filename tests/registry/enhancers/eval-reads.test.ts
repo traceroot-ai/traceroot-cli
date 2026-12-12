@@ -117,8 +117,8 @@ describe("datasets list", () => {
       name: `d${i}`,
     }));
     renderDatasetList({ datasets }, { limit: 200 }, w);
-    expect(err.data).toContain("there are more");
-    expect(err.data).not.toContain("raise --limit");
+    expect(err.data).toContain("there may be more");
+    expect(err.data).not.toContain("try --limit");
     expect(err.data).not.toContain("--cursor");
     expect(err.data).toContain("200 is the most a page holds");
   });
@@ -133,7 +133,7 @@ describe("datasets list", () => {
     }));
     renderDatasetList({ datasets, next_cursor: null }, {}, w);
     expect(err.data).toContain("50 datasets");
-    expect(err.data).not.toContain("there are more");
+    expect(err.data).not.toMatch(/there (are|may be) more/);
   });
 
   it("falls back to page size only when the server sends no cursor field", () => {
@@ -143,7 +143,7 @@ describe("datasets list", () => {
       name: `d${i}`,
     }));
     renderDatasetList({ datasets }, {}, w);
-    expect(err.data).toContain("there are more");
+    expect(err.data).toContain("showing 50 datasets and there may be more; try --limit 200");
   });
 
   it("stays quiet when the server reports no next page", () => {
@@ -154,11 +154,37 @@ describe("datasets list", () => {
 });
 
 describe("datasets get", () => {
+  it("prints the dataset as aligned `Label:  value` lines", () => {
+    const { w, out } = sinks();
+    renderDataset(
+      {
+        dataset_id: "ds_1",
+        name: "a",
+        key: "k",
+        description: "d",
+        current_dataset_version_id: "dsv_1",
+        updated_at: "2026-09-01T23:30:00Z",
+      },
+      w,
+      "UTC",
+    );
+    expect(out.data).toBe(
+      [
+        "Dataset ID:       ds_1",
+        "Name:             a",
+        "Key:              k",
+        "Description:      d",
+        "Current version:  dsv_1",
+        "Updated:          2026-09-01 23:30:00 UTC",
+        "",
+      ].join("\n"),
+    );
+  });
+
   it("points at the next step when there is no published version", () => {
     const { w, out, err } = sinks();
     renderDataset({ dataset_id: "ds_9f04", name: "tool-selection" }, w);
-    expect(out.data).toContain("current version");
-    expect(out.data).toContain("(none)");
+    expect(out.data).toMatch(/Current version:\s+\(none\)\n/);
     expect(err.data).toContain("nothing to read yet");
   });
 
@@ -169,10 +195,10 @@ describe("datasets get", () => {
       w,
       "Asia/Tokyo",
     );
-    expect(out.data).toMatch(/updated\s+2026-09-02 08:30:00/);
+    expect(out.data).toMatch(/Updated:\s+2026-09-02 08:30:00/);
     const bare = sinks();
     renderDataset({ dataset_id: "ds_1", name: "a" }, bare.w);
-    expect(bare.out.data).toMatch(/updated\s+—/);
+    expect(bare.out.data).toMatch(/Updated:\s+—/);
   });
 
   it("says nothing extra once a version exists", () => {
@@ -268,9 +294,17 @@ describe("datasets versions get", () => {
       {},
       w,
     );
-    expect(out.data).toContain("v3 (golden)");
+    expect(out.data).toContain(
+      "Version ID:  dsv_1\nVersion:     v3 (golden)\nDataset ID:  ds_2a97\n",
+    );
     expect(out.data).toContain("CASE ID");
     expect(err.data).toContain("2 cases");
+  });
+
+  it("prints a missing version name or dataset id as a dash", () => {
+    const { w, out } = sinks();
+    renderVersion({ dataset_version_id: "dsv_1", items: [], next_cursor: null }, {}, w);
+    expect(out.data).toContain("Version ID:  dsv_1\nVersion:     —\nDataset ID:  —\n");
   });
 
   it("says when a page is not the whole version, and names the --cursor for the next", () => {
@@ -309,6 +343,39 @@ describe("evals runs get", () => {
     not_scored_count: 0,
   };
 
+  it("prints the run's fields as aligned `Label:  value` lines under its heading", () => {
+    const { w, out } = sinks();
+    renderRun(base, w);
+    expect(out.data.split("\n").slice(0, 6)).toEqual([
+      "support-triage · run #12 · completed",
+      "Candidate:    git:9f2a1c",
+      "Environment:  ci",
+      "Dataset ID:   ds_2a97",
+      "Version ID:   dsv_1",
+      `Results:      ${resultsLine(base)}`,
+    ]);
+  });
+
+  it("prints a missing candidate, environment or dataset as a dash", () => {
+    const { w, out } = sinks();
+    renderRun(
+      {
+        ...base,
+        candidate_version: null,
+        environment: null,
+        dataset_id: null,
+        dataset_version_id: null,
+      },
+      w,
+    );
+    expect(out.data.split("\n").slice(1, 5)).toEqual([
+      "Candidate:    —",
+      "Environment:  —",
+      "Dataset ID:   —",
+      "Version ID:   —",
+    ]);
+  });
+
   it("prints the priced cost right after the results line", () => {
     const { w, out } = sinks();
     const done = { cost: 0.0035, llm_calls: 20, priced_llm_calls: 20, state: "complete" as const };
@@ -328,17 +395,17 @@ describe("evals runs get", () => {
       w,
     );
     const lines = out.data.split("\n");
-    const at = lines.findIndex((l) => l.startsWith("results"));
-    expect(lines[at + 1]).toBe("cost       task $0.0035, scorers $0.0012, total $0.0047");
+    const at = lines.findIndex((l) => l.startsWith("Results:"));
+    expect(lines[at + 1]).toBe("Cost:         task $0.0035, scorers $0.0012, total $0.0047");
     expect(lines[at + 2]).toBe(
-      "           1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+      "              1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
     );
   });
 
   it("prints no cost line for a run without usage (an older server)", () => {
     const { w, out } = sinks();
     renderRun(base, w);
-    expect(out.data).not.toMatch(/^cost {7}/m);
+    expect(out.data).not.toMatch(/^Cost:/m);
   });
 
   it("labels derived metrics as per-case means", () => {
@@ -362,14 +429,14 @@ describe("evals runs get", () => {
 
   it("prints an absent count as an em dash, never 0", () => {
     expect(resultsLine({ evaluation_name: "e", status: "running" })).toBe(
-      "— reported · — scored · — task errors · — scorer errors · — errored · — not scored",
+      "— reported · — scored · — task errors · — scorer errors · — errored",
     );
   });
 
   it("counts the cases that errored, separately from the SDK's own error tallies", () => {
     // errored_count is derived from the stored results' statuses, while the task
     // and scorer tallies are what the SDK reported; a run can carry both, and the
-    // errored cases must not vanish into "not scored".
+    // errored cases must not vanish from the line.
     const line = resultsLine({
       evaluation_name: "e",
       status: "completed",
@@ -381,7 +448,20 @@ describe("evals runs get", () => {
       not_scored_count: 0,
     });
     expect(line).toContain("3 errored");
-    expect(line).toContain("0 not scored");
+  });
+
+  it("leaves out the not_scored count, which the SDKs give every case that didn't error, scores and all", () => {
+    const line = resultsLine({
+      evaluation_name: "e",
+      status: "completed",
+      result_count: 6,
+      scored_count: 6,
+      task_error_count: 0,
+      scorer_error_count: 0,
+      errored_count: 0,
+      not_scored_count: 6,
+    });
+    expect(line).toBe("6 reported · 6 scored · 0 task errors · 0 scorer errors · 0 errored");
   });
 
   it("shows passed and failed when results carry them, and leaves them out otherwise", () => {
@@ -430,7 +510,7 @@ describe("evals runs get", () => {
     expect(out.data).not.toMatch(/coverage|NOT FINAL/);
   });
 
-  it("counts every way a case can fail to score", () => {
+  it("counts every way a case can error", () => {
     const { w, out } = sinks();
     renderRun(
       {
@@ -444,7 +524,7 @@ describe("evals runs get", () => {
     );
     expect(out.data).toContain("2 task errors");
     expect(out.data).toContain("1 scorer error");
-    expect(out.data).toContain("3 not scored");
+    expect(out.data).not.toContain("not scored");
   });
 
   it("tells a categorical score apart from one nothing reported", () => {
