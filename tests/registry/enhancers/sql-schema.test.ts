@@ -87,7 +87,6 @@ describe("traceroot sql schema", () => {
       row_count: 1,
       truncated: false,
       elapsed_ms: 1,
-      statistics: {},
     };
     const h = harness(jsonResponse(result));
     await h.run("sql", "SELECT count() AS n FROM spans", "--json");

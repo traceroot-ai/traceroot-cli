@@ -102,7 +102,7 @@ traceroot traces list
 ### Project scoping
 
 A browser login identifies *you*, not a project, so project-scoped reads
-(traces, detectors, findings, signals, datasets, evals) need a project id: `--project <id>` >
+(traces, detectors, findings, signals, loops, datasets, evals) need a project id: `--project <id>` >
 `TRACEROOT_PROJECT_ID` > `project_id` in the config file. Run
 `traceroot projects list` to find one. On a browser login, `traceroot setup`
 saves the project it sets up as `project_id` there. API keys are already
@@ -128,14 +128,24 @@ project-scoped and need none of this.
 | `findings get [id]` | Show one finding: per-detector results and its free-text RCA. Look it up by finding id or with `--trace <id>` (exactly one). |
 | `signals list` | List the project's signals, the recurring problems findings are grouped into, newest created first: status, hits, when each was last seen, detector and title. Merged signals are left out. `--status <open\|resolved\|dismissed>`, `--detector-id <id>` (an id from `detectors list`, not a name), `--limit <n>`, `--page <n>` |
 | `signals get <id>` | Show one signal: its status (with when it was resolved and how often it reopened), detector, hit count, first and last seen, the state of its analysis, and up to 20 recent traces with their finding ids. Ends by naming `traces get` and `findings get` for the newest; a merged signal names the one it moved to. |
+| `loops list` | List the project's Loops with their status, schedule, last and next run. `--limit <n>`, `--page <n>`, `--search <q>` |
+| `loops get <id>` | Show one Loop: instructions, schedule, status, model settings and run roll-ups. Its `detector_id` is what `signals list --detector-id` takes to read the Loop's signals. Ends by naming the commands for its runs and signals. |
+| `loops create` | Create a Loop. `--name <text>`, `--instructions <text>`, `--schedule <json>` (e.g. `'{"kind":"daily","hour":9,"timezone":"UTC"}'`), `--summary-only` (a dry run: its runs record no findings), `--lookback-hours <n>`, `--model`/`--provider`/`--source`, or `--from-file <path>` |
+| `loops update <id>` | Edit a Loop. Fields left out are untouched; a sent schedule replaces the whole schedule. `--from-file <path>`, plus a flag per field |
+| `loops status <id>` | Pause or resume a Loop without touching its settings. `--status <active\|paused>` |
+| `loops delete <id>` | Permanently delete a Loop and its runs; its signals stay. `--reason <text>` (3–500 characters, recorded on the audit row) |
+| `loops run <id>` | Queue a run now, outside the schedule. Spends model budget. |
+| `loops runs list <loop-id>` | List a Loop's runs, newest first. Ends by naming `loops runs get` for the newest one with a summary. `--status <status>`, `--signal-id <id>`, `--limit <n>`, `--page <n>` |
+| `loops runs get <loop-id> <run-id>` | Show one run: status, summary, finding keys, trace reads, model and cost, or its error. |
+| `loops memory` | List the memory notes the project's Loops share, newest first. `--include-expired`, `--limit <n>` |
 | `alerts list` | List the project's threshold alerts with their status, severity and rule. `--limit <n>`, `--page <n>`, `--search <q>` |
 | `alerts get <id>` | Show one alert's full rule, filters, renotify and evaluation state. |
 | `alerts create` | Create a threshold alert. Takes the rule as JSON: `--from-file <path>` (or `-` for stdin), with flags overriding single fields. |
 | `alerts update <id>` | Edit an alert's rule. Fields left out are untouched; editing an evaluated field resets the alert's evaluation state. `--from-file <path>`, plus a flag per rule field |
 | `alerts status <id>` | Pause or resume an alert without touching its rule. `--status <ACTIVE\|PAUSED>` |
 | `alerts delete <id>` | Permanently delete an alert. `--reason <text>` (3–500 characters, recorded on the audit row) |
-| `dashboards list` | List the project's dashboards. |
-| `dashboards get <id>` | Show one dashboard. |
+| `dashboards list` | List the project's dashboards, default first: each one's dashboard id, name, whether it is the default, widget count and last update. The `DASHBOARD ID` column is what `dashboards get` takes. |
+| `dashboards get <id>` | Show one dashboard and its widgets: each one's widget id, title, display and query. |
 | `dashboards create` | Create a dashboard. `--from-file <path>`, `--name`, `--description` |
 | `dashboards update <id>` | Rename a dashboard or change its description. `--from-file <path>`, `--name`, `--description` |
 | `dashboards delete <id>` | Permanently delete a dashboard and its widgets. `--reason <text>` |
@@ -350,8 +360,15 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   returned one), then the commands to run next. Without `--baseline` the
   regression check says it was skipped, so an exit `0` there isn't a claim that
   every case passed, and the commands to run next start with the one that
-  compares the next run with this one, unless the run can't be a baseline, as a
-  sampled or interrupted run can't.
+  compares the next run with this one, unless the run can't be a baseline: one
+  that is sampled or interrupted, records no dataset revision, or repeats a case
+  id, or a score name on a case. Nor does it offer a run that couldn't catch a
+  regression: one in which every case raised and no case and scorer pair passed.
+  Nor a run of an evaluation whose name another evaluation in the file shares,
+  since the next run would have two of that name. When only some of a file's runs
+  can be a baseline, it names those. After a runner that failed partway it prints
+  no such command: the evaluations it didn't reach are unknown, and one of them
+  could share a name.
 - **What the run took** is how long it ran in all, apart from the mean time a
   case took, and each evaluation's LLM use as the SDK's runner counted it from
   the LLM calls its instrumentation saw: the calls, the input, output and total
@@ -440,9 +457,14 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
   with `local=True` (`local: true` in TypeScript), is named and exits `17`, unless
   a case regressed, which exits `18`.
 - **The summary says when TraceRoot may be missing some of a run's results**,
-  under its id: results whose upload failed, and, for an interrupted run,
-  results it kept although TraceRoot hadn't confirmed them when it stopped.
-  Either way the uploaded run can show fewer cases than the one saved here.
+  under its id: results whose delivery the SDK couldn't confirm, as when their
+  upload failed or timed out, and, for an interrupted run, results it kept
+  although TraceRoot hadn't confirmed them when it stopped. Either way the
+  uploaded run can show fewer cases than the one saved here. It also says when
+  TraceRoot didn't confirm closing the run, as can happen when the run is
+  interrupted, so the run may still show as running there. When TraceRoot never
+  answered the run's registration, the run has no TraceRoot run id, and the
+  summary says a run may exist there that was never closed.
 - **The summary gives each uploaded run's TraceRoot id and link** beside the
   files it saved, and ends with the command that reads it. The link is the one
   TraceRoot gave the run; a host that gives none gets the id alone. The command is
@@ -482,29 +504,40 @@ stdout holds one document whenever the evaluation ran: `schema_version`,
 the interpreter's full path as `executable`), `project_id` (the key's project under `--upload`,
 otherwise null), each run with its `path` and `cases_path` (its run file and
 case file), its counts, `duration_ms` (the mean time a case took, and how many
-cases were timed), its `scores` (each with its `mean`, how many cases produced
-it as `count`, how many values the mean is over as `mean_count`, and how many
-`passed`, `failed` and neither as `unjudged`), its `usage` (`status`:
+cases were timed), its `scores` (each with its `mean`, how many values it got as
+`count`, how many of them the mean is over as `mean_count`, how many cases gave
+it one of those, each case once, as `scored_cases` (the summary's `SCORED`), and
+how many `passed`, `failed` and neither as `unjudged`), its `usage` (`status`:
 `reported`, `not_captured`, `not_recorded` or `unreadable`; the `task` and `scorers` sums, each
 with `llm_calls`, then each token count and `cost` followed by how many calls
 it covers, as `llm_calls_with_input_tokens` and so on through
 `llm_calls_with_cost`, and `currency`; and how many of the run's `cases` it
 covers as `cases_with_usage`), `uploaded_run_id` and
 `uploaded_run_url` (null unless it was uploaded, and the link null too when
-TraceRoot gave none), `upload_results` (null unless it was uploaded: how many
-results `failed` to upload and how many were `unconfirmed`, 0 when the SDK
-doesn't record it), `priced_usage` (the `usage` TraceRoot priced an uploaded run
+TraceRoot gave none), `upload_results` (null unless it was uploaded, or its
+registration went unanswered: how many
+results the SDK couldn't confirm it delivered as `failed` and how many were
+`unconfirmed`, 0 when the SDK doesn't record it, and `close_confirmed`, false
+when TraceRoot didn't confirm closing the run and true when the SDK doesn't
+record it), `priced_usage` (the `usage` TraceRoot priced an uploaded run
 at, as its run read returns it, or null when the run wasn't read or the read
-found none), the baseline, a `verdict` with `newly_failing`
-(each with its `reason`), `newly_errored`, `changed`, `not_comparable_reason` and
-`payloads`, and `failure`. `failure` is null unless the runner failed after some
-evaluations finished; then it holds the failure's `kind` (the runner's own, or
-`crashed`) and `message`, the text of the `error:` line human mode prints, and
-`outcome` is `failed`, or `regressed` when one of the evaluations that finished
-regressed. When `outcome` is `interrupted`, the document also has `signal`:
-`SIGINT`, `SIGTERM` or `SIGHUP`, or null when only the runner saw the interrupt.
-`elapsed_ms` is how long the runner ran, start to finish. Case ids, scorer names and the runner's messages print with control
-characters escaped, as the evaluation reads' text does.
+found none), the baseline, a `verdict`
+with `newly_failing` (each with its `reason`), `newly_errored`, `changed`,
+`not_comparable_reason` and `payloads`, and `failure`. `failure` is null unless
+the runner failed after some evaluations finished; then it holds the failure's
+`kind` (the runner's own, or `crashed`) and `message`, the text of the `error:`
+line human mode prints, and `outcome` is `failed`, or `regressed` when one of
+the evaluations that finished regressed. When `outcome` is `interrupted`, the
+document also has `signal`: `SIGINT`, `SIGTERM` or `SIGHUP`, or null when only
+the runner saw the interrupt. `elapsed_ms` is how long the runner ran, start to
+finish. Case ids, scorer names and the runner's messages
+print with control characters escaped, as the evaluation reads' text does.
+
+Where the `verdict` gives a score's `value` (a newly failing pair, or a changed
+pair's `baseline` and `current`), a value that is an integer past 2^53, which a
+JavaScript number can't hold exactly, comes with `exact_value` beside it: its
+digits as a string. `value` is then the nearest number. The summary prints the
+exact digits.
 
 ### Exit codes
 
