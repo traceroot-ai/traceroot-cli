@@ -2,7 +2,7 @@
  * The regression check block of the `evals run` summary.
  */
 
-import { clean, compact, formatMean } from "../registry/enhancers/eval-reads.js";
+import { clean, compact, formatMean, when } from "../registry/enhancers/eval-reads.js";
 import { fitTable } from "../render/table.js";
 import { wrapLine, wrapLines } from "../render/wrap.js";
 import { plural } from "../util/index.js";
@@ -47,10 +47,11 @@ const LATEST_FLAGS = [LATEST_FLAG, RUN_ID_FLAG];
 const LISTED_IDS = 3;
 
 /**
- * How far apart two means can be and still read as the same: closer than this is floating-point
- * noise, as between equal means summed in another order.
+ * How far apart two means can be and still read as the same, as a share of the larger one, or of 1
+ * when both are smaller: within this is floating-point noise, as between equal means summed in
+ * another order. A mean can be tiny, as a cost in dollars is, so a change far below 0.001 is real.
  */
-const SAME_MEAN = 1e-9;
+const SAME_MEAN = 1e-12;
 
 /** How wide a score value may print in the summary. */
 const VALUE_WIDTH = 60;
@@ -72,7 +73,7 @@ export function verdictLines(report: Report, view: View): string[] {
     const compared = report.baselineAsked ? ", so nothing was compared" : "";
     return prose(`${what}${saved}${compared}.`);
   }
-  const notes = latestNotes(latest, report.unreadable, view);
+  const notes = latestNotes(report, view);
   if (baseline === null) {
     // A verdict without a baseline is `--baseline latest` that picked no run, or picked one it
     // can't read, and says why. That reason names the run's files, which never split.
@@ -314,7 +315,7 @@ function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
 
 /**
  * Whether a score's row shows a change: the score is in only one run, only one run has a mean for
- * it, its scorer versions differ, or its two means are {@link SAME_MEAN} or more apart. A score in
+ * it, its scorer versions differ, or its two means aren't the same ({@link sameMean}). A score in
  * both runs with no mean in either, under the same versions, is unchanged.
  */
 function isChanged({ before, after, rescored }: MeanRow): boolean {
@@ -324,18 +325,29 @@ function isChanged({ before, after, rescored }: MeanRow): boolean {
   if (before === null || after === null) {
     return before !== after;
   }
-  return Math.abs(after - before) >= SAME_MEAN;
+  return !sameMean(before, after);
+}
+
+/** Whether two means differ by no more than {@link SAME_MEAN} allows. */
+function sameMean(a: number, b: number): boolean {
+  return Math.abs(a - b) <= SAME_MEAN * Math.max(1, Math.abs(a), Math.abs(b));
 }
 
 /**
- * What `--baseline latest` left out on its way to the run it picked, one note for each kind: the
- * newer runs of the evaluation that didn't run every case, all of them when it picked none; the
- * evaluation's runs with no readable time, which can't be ordered; and the saved run files it
- * couldn't read, whose evaluation is unknown. The files it couldn't read are named even when no
- * one evaluation's run was looked for.
+ * What `--baseline latest` went by, then what it left out on its way to the run it picked. It went by
+ * the evaluation's name, so the run can be another file's, which the note says with when the run
+ * started. One note for each kind left out: the newer runs of the evaluation that didn't run every
+ * case, all of them when it picked none; the evaluation's runs with no readable time, which can't be
+ * ordered; and the saved run files it couldn't read, whose evaluation is unknown. The files it
+ * couldn't read are named even when no one evaluation's run was looked for.
  */
-function latestNotes(latest: LatestRun | null, unreadable: string[], view: View): string[] {
+function latestNotes({ baseline, latest, unreadable }: Report, view: View): string[] {
   const notes: string[] = [];
+  if (latest !== null && baseline !== null) {
+    notes.push(
+      `It's the latest complete run named ${clean(JSON.stringify(latest.evaluation))} from any file, started ${when(baseline.run.file.created_at)}.`,
+    );
+  }
   const partial = latest?.partial ?? [];
   if (latest !== null && partial.length > 0) {
     const newer = latest.run === null ? "" : "newer ";
@@ -367,7 +379,7 @@ function someIds(ids: readonly string[]): string {
  * How a score's mean changed from the baseline: `new version` when the score is in both runs under
  * different scorer versions, whose means then measure different things, even when neither run has
  * a mean for it; `—` when either run has no mean for it, as when the score is missing from one;
- * and otherwise the difference, signed, or `0` for means closer than {@link SAME_MEAN}.
+ * and otherwise the difference, signed, or `0` when they are the same ({@link sameMean}).
  */
 function meanChange({ before, after, rescored }: MeanRow): string {
   if (rescored) {
@@ -376,10 +388,10 @@ function meanChange({ before, after, rescored }: MeanRow): string {
   if (before === null || before === undefined || after === null || after === undefined) {
     return "—";
   }
-  const change = after - before;
-  if (Math.abs(change) < SAME_MEAN) {
+  if (sameMean(before, after)) {
     return "0";
   }
+  const change = after - before;
   return `${change > 0 ? "+" : "-"}${formatMean(Math.abs(change))}`;
 }
 

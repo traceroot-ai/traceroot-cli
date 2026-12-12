@@ -26,15 +26,21 @@ import {
   type SummaryContext,
   type View,
   erroredTable,
-  formatDuration,
+  formatRunDuration,
   labelled,
 } from "./summary-view.js";
 import { pricedLines, runUsages, usageLines } from "./usage-lines.js";
 import { type RunUsage, runUsage } from "./usage.js";
-import { type SavedRun, type Verdict, casesPathOf, incomparableRunReason } from "./verdict.js";
+import {
+  type SavedRun,
+  type Verdict,
+  canCatchRegression,
+  casesPathOf,
+  incomparableRunReason,
+} from "./verdict.js";
 
 export { LATEST_BASELINE, LATEST_FLAG, RUN_ID_FLAG } from "./regression-lines.js";
-export { SDK_NAMES, type SummaryContext, formatDuration } from "./summary-view.js";
+export { SDK_NAMES, type SummaryContext, formatRunDuration } from "./summary-view.js";
 export { type DurationMean, type ScoreMean, meanDuration, scoreMeans } from "./score-means.js";
 
 /** The version of the `--json` document. A change that breaks a reader of it bumps it. */
@@ -52,7 +58,10 @@ export interface Upload {
   target: UploadTarget;
   /** The project the key belongs to, which the command that opens an uploaded run names. */
   projectId: string;
-  /** The flags that gave the key or the host, which the command that opens an uploaded run repeats. */
+  /**
+   * The flags the command that opens an uploaded run repeats: the ones that gave the key or the host,
+   * and `--api-key <key>` when another API key outranks the upload key here.
+   */
   readFlags: string[];
   /**
    * Whether the command that opens an uploaded run names the project: true unless the CLI that
@@ -186,7 +195,13 @@ export function toDocument(report: Report): Record<string, unknown> {
       counts: event.counts,
       duration_ms: run === null ? null : meanDuration(run.cases),
       scores: run === null ? null : scoreMeans(run.cases),
-      usage: run === null ? null : runUsage(run.cases.map((item) => item.usage)),
+      usage:
+        run === null
+          ? null
+          : runUsage(
+              run.cases.map((item) => item.usage),
+              run.file.usage,
+            ),
       upload_results:
         report.upload !== null &&
         run !== null &&
@@ -277,7 +292,7 @@ function evaluationLines(saved: SavedEvaluation, report: Report, view: View): st
       [
         `${counts.cases} ${plural(counts.cases, "case")}`,
         `${counts.errored} errored${errors}`,
-        ...(duration === null ? [] : [`mean ${formatDuration(duration)} per case`]),
+        ...(duration === null ? [] : [`mean ${formatRunDuration(duration)} per case`]),
       ],
       view.width,
       { indent: "  " },
@@ -551,9 +566,7 @@ function baselineHint(report: Report, { env, cwd, width }: View): string[] {
     ({ event, run }) =>
       run !== null &&
       incomparableRunReason(run, "baseline") === null &&
-      run.cases.some(
-        (item) => item.status !== "errored" || item.scores.some((score) => score.passed === true),
-      ) &&
+      canCatchRegression(run.cases) &&
       report.runs.filter((other) => other.event.name === event.name).length === 1,
   );
   const [only] = usable;

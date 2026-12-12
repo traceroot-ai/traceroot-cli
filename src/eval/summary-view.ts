@@ -105,7 +105,7 @@ export function erroredTable(cases: ErroredCase[], view: View, indent = "  "): s
  * A duration as a person reads it: milliseconds under a second, seconds to three significant
  * digits under a minute, then minutes and seconds.
  */
-export function formatDuration(ms: number): string {
+export function formatRunDuration(ms: number): string {
   if (ms < 1000) {
     return `${formatMean(ms)} ms`;
   }

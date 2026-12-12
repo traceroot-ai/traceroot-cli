@@ -14,7 +14,8 @@
 
 import { clean } from "../registry/enhancers/eval-reads.js";
 import type { StackLanguage } from "../setup/types.js";
-import { eventObject } from "./protocol.js";
+import { plural } from "../util/index.js";
+import { eventObject, isRecord } from "./protocol.js";
 
 /** An event the progress line reads, with only the fields it shows. */
 export type ProgressEvent =
@@ -183,17 +184,13 @@ function caseCounts(progress: RunProgress): string {
   const { total, completed } = progress;
   const done =
     total === null
-      ? `${completed} ${cases(completed)} done`
-      : `${completed}/${total} ${cases(total)} done`;
+      ? `${completed} ${plural(completed, "case")} done`
+      : `${completed}/${total} ${plural(total, "case")} done`;
   const running = Math.max(0, progress.started - completed);
   const errored = `${progress.errored} errored`;
   return progress.stopping
     ? `${done} · ${errored} · stopping`
     : `${done} · ${running} running · ${errored}`;
-}
-
-function cases(count: number): string {
-  return count === 1 ? "case" : "cases";
 }
 
 /** A name the runner wrote, or null for a missing or empty one. */
@@ -216,8 +213,4 @@ function erroredCase(raw: Record<string, unknown>): boolean {
     (typeof raw.task_error === "string" && raw.task_error !== "") ||
     (Array.isArray(raw.scorer_errors) && raw.scorer_errors.length > 0)
   );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
