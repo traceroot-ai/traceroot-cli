@@ -84,6 +84,9 @@ config > `./.env`) and defaults to `https://app.traceroot.ai`. Split dev setups
 (web app and API on different ports) can point login/token-mint at the web app
 with `--auth-host` / `TRACEROOT_AUTH_URL`.
 
+Requests time out after 30 seconds unless `--timeout <ms>` or `TRACEROOT_TIMEOUT_MS`
+sets another limit (the flag wins). `setup` ignores both.
+
 `traceroot login` runs the browser device flow by default and stores the session
 credential (`0600`) in your home config directory; with `--api-key` it validates
 the key, then writes `./.traceroot/config.json` (`0600`, auto-gitignored).
@@ -130,7 +133,7 @@ project-scoped and need none of this.
 | `signals get <id>` | Show one signal: its status (with when it was resolved and how often it reopened), detector, hit count, first and last seen, the state of its analysis, and up to 20 recent traces with their finding ids. Ends by naming `traces get` and `findings get` for the newest; a merged signal names the one it moved to. |
 | `loops list` | List the project's Loops with their status, schedule, last and next run. `--limit <n>`, `--page <n>`, `--search <q>` |
 | `loops get <id>` | Show one Loop: instructions, schedule, status, model settings and run roll-ups. Its `detector_id` is what `signals list --detector-id` takes to read the Loop's signals. Ends by naming the commands for its runs and signals. |
-| `loops create` | Create a Loop. `--name <text>`, `--instructions <text>`, `--schedule <json>` (e.g. `'{"kind":"daily","hour":9,"timezone":"UTC"}'`), `--summary-only` (a dry run: its runs record no findings), `--lookback-hours <n>`, `--model`/`--provider`/`--source`, or `--from-file <path>` |
+| `loops create` | Create a Loop. `--name <text>`, `--instructions <text>`, `--schedule <json>` (e.g. `'{"kind":"daily","hour":9,"timezone":"UTC"}'`), `--summary-only` (a dry run: its runs record no findings but still spend model budget), `--lookback-hours <n>`, `--model`/`--provider`/`--source`, or `--from-file <path>` |
 | `loops update <id>` | Edit a Loop. Fields left out are untouched; a sent schedule replaces the whole schedule. `--from-file <path>`, plus a flag per field |
 | `loops status <id>` | Pause or resume a Loop without touching its settings. `--status <active\|paused>` |
 | `loops delete <id>` | Permanently delete a Loop and its runs; its signals stay. `--reason <text>` (3–500 characters, recorded on the audit row) |
@@ -151,13 +154,13 @@ project-scoped and need none of this.
 | `dashboards delete <id>` | Permanently delete a dashboard and its widgets. `--reason <text>` |
 | `widgets get <id>` | Show one saved widget: its title, type and the query spec exactly as stored. |
 | `widgets data <id>` | Answer a saved widget for a window, without re-sending its spec. `--range <preset>`, `--start-time`/`--end-time` |
-| `widgets create` | Add a widget to a dashboard. `--from-file <path>`, `--dashboard-id`, `--title`, `--type`, `--spec` |
+| `widgets create` | Add a widget to a dashboard. `--from-file <path>`, `--dashboard-id`, `--title`, `--type`, `--spec`, `--display-config` |
 | `widgets update <id>` | Edit a widget's title, spec or display config. A sent spec replaces the whole spec. `--from-file <path>`, `--title`, `--spec`, `--display-config` |
 | `widgets delete <id>` | Permanently delete one widget from its dashboard. `--reason <text>` |
-| `detectors create` | Create a detector. `--from-file <path>`, `--name`, `--template`, `--prompt` |
+| `detectors create` | Create a detector. `--from-file <path>`, `--name`, `--template`, `--prompt`, `--enabled`, `--sample-rate`, … |
 | `detectors update <id>` | Edit a detector: prompt, enabled, sampling, RCA, output schema or trigger conditions. `--from-file <path>`, `--name`, `--prompt`, `--enabled`, `--sample-rate`, … |
 | `detectors delete <id>` | Permanently delete a detector; its findings stay readable. `--reason <text>` |
-| `projects create` | Create a project in a workspace. `--from-file <path>`, `--name`, `--workspace-id` |
+| `projects create` | Create a project in a workspace. `--from-file <path>`, `--name`, `--workspace-id`, `--trace-ttl-days` |
 | `projects update <id>` | Rename a project or set its trace retention. Requires ADMIN. `--from-file <path>`, `--name`, `--trace-ttl-days` |
 | `projects delete <id>` | Delete a project; its API keys stop authenticating. Requires ADMIN. `--reason <text>` |
 | `workspaces create` | Create a workspace. `--from-file <path>`, `--name` |
