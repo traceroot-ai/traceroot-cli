@@ -147,18 +147,18 @@ project-scoped and need none of this.
 | `dashboards list` | List the project's dashboards, default first: each one's dashboard id, name, whether it is the default, widget count and last update. The `DASHBOARD ID` column is what `dashboards get` takes. |
 | `dashboards get <id>` | Show one dashboard and its widgets: each one's widget id, title, display and query. |
 | `dashboards create` | Create a dashboard. `--from-file <path>`, `--name`, `--description` |
-| `dashboards update <id>` | Rename a dashboard or change its description. `--from-file <path>`, `--name`, `--description` |
+| `dashboards update <id>` | Rename a dashboard or change its description. `--from-file <path>`, `--name`, `--description <text\|null>` (`null` clears it) |
 | `dashboards delete <id>` | Permanently delete a dashboard and its widgets. `--reason <text>` |
 | `widgets get <id>` | Show one saved widget: its title, type and the query spec exactly as stored. |
 | `widgets data <id>` | Answer a saved widget for a window, without re-sending its spec. `--range <preset>`, `--start-time`/`--end-time` |
 | `widgets create` | Add a widget to a dashboard. `--from-file <path>`, `--dashboard-id`, `--title`, `--type`, `--spec` |
-| `widgets update <id>` | Edit a widget's title, spec or display config. A sent spec replaces the whole spec. `--from-file <path>`, `--title`, `--spec`, `--display-config` |
+| `widgets update <id>` | Edit a widget's title, spec or display config. A sent spec replaces the whole spec. `--from-file <path>`, `--title`, `--spec`, `--display-config <json\|null>` (`null` resets it to `{}`) |
 | `widgets delete <id>` | Permanently delete one widget from its dashboard. `--reason <text>` |
 | `detectors create` | Create a detector. `--from-file <path>`, `--name`, `--template`, `--prompt` |
 | `detectors update <id>` | Edit a detector: prompt, enabled, sampling, RCA, output schema or trigger conditions. `--from-file <path>`, `--name`, `--prompt`, `--enabled`, `--sample-rate`, … |
 | `detectors delete <id>` | Permanently delete a detector; its findings stay readable. `--reason <text>` |
 | `projects create` | Create a project in a workspace. `--from-file <path>`, `--name`, `--workspace-id` |
-| `projects update <id>` | Rename a project or set its trace retention. Requires ADMIN. `--from-file <path>`, `--name`, `--trace-ttl-days` |
+| `projects update <id>` | Rename a project or set its trace retention. Requires ADMIN. `--from-file <path>`, `--name`, `--trace-ttl-days <n\|null>` (`null` returns to the plan default) |
 | `projects delete <id>` | Delete a project; its API keys stop authenticating. Requires ADMIN. `--reason <text>` |
 | `workspaces create` | Create a workspace. `--from-file <path>`, `--name` |
 | `workspaces update <id>` | Rename a workspace you administer. `--from-file <path>`, `--name` |

@@ -285,7 +285,7 @@ function addSchemaFlags(
       options.push(alias);
     }
     for (const option of options) cmd.addOption(option);
-    if (schema.type === "boolean") {
+    if (fieldType(schema).type === "boolean") {
       // Declared after `--flag`, `--no-flag` sets no default, so an omitted
       // flag still leaves the field out of the body. It writes the same
       // opts() key as `--flag`, so it is not listed in `keys` a second time.
@@ -300,7 +300,7 @@ function addSchemaFlags(
 }
 
 function fieldOption(flag: string, schema: ParamSchema, description: string): Option {
-  if (schema.type === "boolean") {
+  if (fieldType(schema).type === "boolean") {
     // `--flag` alone means true; `--flag false`, `--flag=false` and `--no-flag`
     // (registered in addSchemaFlags) send false.
     return new Option(`${flag} [true|false]`, description).argParser(booleanOption(flag));
@@ -340,20 +340,39 @@ function defaultResolveArgs(
   return { args };
 }
 
+/**
+ * A field's one non-null type, and whether it also takes null. The registry
+ * writes a nullable field as a list, `["integer", "null"]`, so comparing
+ * `schema.type` to a single name misses it: the value would go out as the raw
+ * string the flag was given. A union of several non-null types has no single
+ * type to coerce to, and is passed through as given.
+ */
+export function fieldType(schema: ParamSchema): { type: string | undefined; nullable: boolean } {
+  const types =
+    schema.type === undefined ? [] : Array.isArray(schema.type) ? schema.type : [schema.type];
+  const nonNull = types.filter((t) => t !== "null");
+  return { type: nonNull.length === 1 ? nonNull[0] : undefined, nullable: types.includes("null") };
+}
+
 function coerce(prop: string, schema: ParamSchema, raw: unknown): unknown {
   const flag = flagFor(prop);
-  if (schema.type === "boolean") return raw === true;
+  const { type, nullable } = fieldType(schema);
+  if (type === "boolean") return raw === true;
   if (typeof raw !== "string") return raw;
-  if (schema.type === "integer") {
+  // A nullable field documents null as its reset (a dashboard's description
+  // clears, a detector's detection source returns to the default), so the word
+  // sends it. A string that is literally "null" can still go in --from-file.
+  if (nullable && raw === "null") return null;
+  if (type === "integer") {
     if (!/^-?\d+$/.test(raw)) throw new CliError(`${flag} must be an integer`, ExitCode.usage);
     return checkRange(flag, Number.parseInt(raw, 10), schema);
   }
-  if (schema.type === "number") {
+  if (type === "number") {
     const value = Number(raw);
     if (!Number.isFinite(value)) throw new CliError(`${flag} must be a number`, ExitCode.usage);
     return checkRange(flag, value, schema);
   }
-  if (schema.type === "array" || schema.type === "object") {
+  if (type === "array" || type === "object") {
     try {
       return JSON.parse(raw);
     } catch {
@@ -500,7 +519,9 @@ export function assertEnums(entry: RegistryEntry, args: Record<string, unknown>)
     const value = args[prop];
     if (value === undefined) continue;
     if (!allowed.includes(value)) {
-      throw new CliError(`${flagFor(prop)} must be one of: ${allowed.join(", ")}`, ExitCode.usage);
+      // `null` joins as an empty string, so spell it: `system, byok, null`.
+      const choices = allowed.map((v) => (v === null ? "null" : String(v))).join(", ");
+      throw new CliError(`${flagFor(prop)} must be one of: ${choices}`, ExitCode.usage);
     }
   }
 }
