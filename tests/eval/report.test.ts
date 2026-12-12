@@ -1553,7 +1553,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     expect(text).toContain(
       [
         "Priced by TraceRoot so far: task $0.0035, scorers $0.0012, total $0.0047.",
-        "1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+        "1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
         "",
       ].join("\n"),
     );
@@ -1571,8 +1571,9 @@ describe("renderSummary's priced cost for an uploaded run", () => {
         "Priced by TraceRoot so far: task",
         "  $0.0035, scorers $0.0012, total",
         "  $0.0047.",
-        "1 of 7 cases has no trace in TraceRoot,",
-        "  so its calls aren't counted.",
+        "1 of 7 cases has no cost breakdown in",
+        "  TraceRoot, so its calls aren't",
+        "  counted.",
         "",
       ].join("\n"),
     );
@@ -1601,7 +1602,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     expect(text).toContain(
       [
         "TraceRoot hasn't priced any of the run's LLM calls so far: task unknown (0 of 20 calls priced), scorers no LLM calls recorded, total unknown (0 of 20 calls priced).",
-        "1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+        "1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
         "",
       ].join("\n"),
     );
@@ -1617,12 +1618,25 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     expect(text).toContain(
       [
         "TraceRoot has recorded no LLM calls for the run so far.",
-        "1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+        "1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
         "",
       ].join("\n"),
     );
     expect(text).not.toContain("hasn't priced");
     expect(text).not.toContain("Priced by TraceRoot");
+  });
+
+  it("gives a paid tool's cost for a run with no LLM call, not that it recorded none", () => {
+    const tool = bucket({ cost: 0.04, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" });
+    const none = bucket({ cost: null, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" });
+    const read = usage({ task: tool, scorers: none, combined: tool });
+
+    const text = summary(uploadedRuns(["agent"], new Map([["evr_1", read]])));
+
+    expect(text).toContain(
+      "Priced by TraceRoot so far: task $0.04, scorers no LLM calls recorded, total $0.04.\n",
+    );
+    expect(text).not.toContain("recorded no LLM calls for the run");
   });
 
   it("says a run recorded no LLM calls among several, and doesn't count it as priced", () => {
@@ -1721,7 +1735,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
       [
         "Priced by TraceRoot so far:",
         "  agent: task $0.0035, scorers $0.0012, total $0.0047",
-        "    1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+        "    1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
         "  judge: task $0.0035, scorers $0.0012, total $0.0047",
         "",
       ].join("\n"),
@@ -2046,7 +2060,7 @@ describe.each(LANGUAGES)(
           "estimated cost  pending  pending",
           "  estimated total: pending",
           "  Pending costs show in evals runs get once TraceRoot has priced the run.",
-          "  1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+          "  1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
           "",
         ].join("\n"),
       );
@@ -2075,7 +2089,7 @@ describe.each(LANGUAGES)(
           "\n",
         ),
       );
-      expect(text).not.toContain("cases have no trace in TraceRoot");
+      expect(text).not.toContain("cases have no cost breakdown in TraceRoot");
       expect(text).not.toContain("priced so far");
       expect(text).not.toContain("can't price");
       expect(text.endsWith(READ_ONE)).toBe(true);
@@ -2097,7 +2111,7 @@ describe.each(LANGUAGES)(
           "estimated cost  $0.00351  $0.000463",
           "  estimated total: $0.00398",
           SO_FAR,
-          "  1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+          "  1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
           "",
         ].join("\n"),
       );
@@ -2122,7 +2136,7 @@ describe.each(LANGUAGES)(
           "  estimated total: $0.00398 (24 of 26 calls)",
           LOWER_BOUND.trimEnd(),
           SO_FAR,
-          "  1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+          "  1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
           "",
         ].join("\n"),
       );
@@ -2213,6 +2227,26 @@ describe.each(LANGUAGES)(
         ["estimated cost  $0.00351  unknown", "  estimated total: unknown", ""].join("\n"),
       );
       expect(text).not.toContain("estimated total: $");
+    });
+
+    it("gives a paid tool's cost for a role with no LLM call", () => {
+      const tool: Bucket = { cost: 0.04, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" };
+      const text = summary(
+        uploaded(
+          ["agent"],
+          new Map([
+            [
+              "evr_1",
+              read({ scorers: tool, combined: { ...TASK, cost: (TASK?.cost ?? 0) + 0.04 } }),
+            ],
+          ]),
+          { task: SDK_TASK, scorers: emptyBucket() },
+        ),
+      );
+
+      expect(text).toContain(
+        ["estimated cost  $0.00351  $0.04", "  estimated total: $0.0435", ""].join("\n"),
+      );
     });
 
     it("prints no total when the table has only a TASK column, and $0 only for calls that cost 0", () => {
