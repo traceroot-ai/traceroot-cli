@@ -6,7 +6,7 @@
 
 import { isAbsolute, relative } from "node:path";
 import type { Writers } from "../output.js";
-import { clean, compact, formatMean } from "../registry/enhancers/eval-reads.js";
+import { clean, compact, formatMean, when } from "../registry/enhancers/eval-reads.js";
 import { createStyler } from "../render/style.js";
 import { fitTable } from "../render/table.js";
 import { displayWidth, terminalColumns, wrapItems, wrapLine, wrapLines } from "../render/wrap.js";
@@ -42,6 +42,7 @@ import {
   type NewlyFailingPair,
   type SavedRun,
   type Verdict,
+  canCatchRegression,
   casesPathOf,
   comparisonCoverage,
   incomparableRunReason,
@@ -98,7 +99,10 @@ export interface Upload {
   target: UploadTarget;
   /** The project the key belongs to, which the command that opens an uploaded run names. */
   projectId: string;
-  /** The flags that gave the key or the host, which the command that opens an uploaded run repeats. */
+  /**
+   * The flags the command that opens an uploaded run repeats: the ones that gave the key or the host,
+   * and `--api-key <key>` when another API key outranks the upload key here.
+   */
   readFlags: string[];
   /**
    * Whether the command that opens an uploaded run names the project: true unless the CLI that
@@ -323,7 +327,13 @@ export function toDocument(report: Report): Record<string, unknown> {
       counts: event.counts,
       duration_ms: run === null ? null : meanDuration(run.cases),
       scores: run === null ? null : scoreMeans(run.cases),
-      usage: run === null ? null : runUsage(run.cases.map((item) => item.usage)),
+      usage:
+        run === null
+          ? null
+          : runUsage(
+              run.cases.map((item) => item.usage),
+              run.file.usage,
+            ),
       upload_results:
         report.upload !== null &&
         run !== null &&
@@ -440,7 +450,7 @@ function evaluationLines(saved: SavedEvaluation, report: Report, view: View): st
       [
         `${counts.cases} ${plural(counts.cases, "case")}`,
         `${counts.errored} errored${errors}`,
-        ...(duration === null ? [] : [`mean ${formatDuration(duration)} per case`]),
+        ...(duration === null ? [] : [`mean ${formatRunDuration(duration)} per case`]),
       ],
       view.width,
       { indent: "  " },
@@ -589,7 +599,7 @@ function verdictLines(report: Report, view: View): string[] {
     const compared = report.baselineAsked ? ", so nothing was compared" : "";
     return prose(`${what}${saved}${compared}.`);
   }
-  const notes = latestNotes(latest, report.unreadable, view);
+  const notes = latestNotes(report, view);
   if (baseline === null) {
     // A verdict without a baseline is `--baseline latest` that picked no run, or picked one it
     // can't read, and says why. That reason names the run's files, which never split.
@@ -845,14 +855,20 @@ function isChanged({ before, after, rescored }: MeanRow): boolean {
 }
 
 /**
- * What `--baseline latest` left out on its way to the run it picked, one note for each kind: the
- * newer runs of the evaluation that didn't run every case, all of them when it picked none; the
- * evaluation's runs with no readable time, which can't be ordered; and the saved run files it
- * couldn't read, whose evaluation is unknown. The files it couldn't read are named even when no
- * one evaluation's run was looked for.
+ * What `--baseline latest` went by, then what it left out on its way to the run it picked. It went by
+ * the evaluation's name, so the run can be another file's, which the note says with when the run
+ * started. One note for each kind left out: the newer runs of the evaluation that didn't run every
+ * case, all of them when it picked none; the evaluation's runs with no readable time, which can't be
+ * ordered; and the saved run files it couldn't read, whose evaluation is unknown. The files it
+ * couldn't read are named even when no one evaluation's run was looked for.
  */
-function latestNotes(latest: LatestRun | null, unreadable: string[], view: View): string[] {
+function latestNotes({ baseline, latest, unreadable }: Report, view: View): string[] {
   const notes: string[] = [];
+  if (latest !== null && baseline !== null) {
+    notes.push(
+      `It's the latest complete run named ${clean(JSON.stringify(latest.evaluation))} from any file, started ${when(baseline.run.file.created_at)}.`,
+    );
+  }
   const partial = latest?.partial ?? [];
   if (latest !== null && partial.length > 0) {
     const newer = latest.run === null ? "" : "newer ";
@@ -1078,9 +1094,7 @@ function baselineHint(report: Report, { env, cwd, width }: View): string[] {
     ({ event, run }) =>
       run !== null &&
       incomparableRunReason(run, "baseline") === null &&
-      run.cases.some(
-        (item) => item.status !== "errored" || item.scores.some((score) => score.passed === true),
-      ) &&
+      canCatchRegression(run.cases) &&
       report.runs.filter((other) => other.event.name === event.name).length === 1,
   );
   const [only] = usable;
@@ -1192,9 +1206,11 @@ function runPricing(usage: PricedUsage | null): RunPricing {
  * for the runs whose LLM use table doesn't show it (see {@link estimateOf}); a run whose table does
  * gets no line here. TraceRoot prices the calls from the runs' traces, which it processes after the
  * runner ends, so a run it hasn't finished pricing is said to be still pricing, never given the cost
- * of the traces processed so far. A run TraceRoot has no trace for can't be priced, and the summary
- * says so rather than print a cost of $0. A run that wasn't read, or whose read failed or found no
- * `usage`, gets only where its cost will show.
+ * of the traces processed so far. Nor is a cost it does have said to be final: more of a trace can
+ * arrive after TraceRoot first priced it. A run TraceRoot has no trace for can't be priced, and the
+ * summary says so rather than print a cost of $0. A run that wasn't read, or whose read failed or
+ * found no `usage`, as an older server's doesn't, gets no promise of a cost: only that TraceRoot
+ * adds cost and token use once it has processed the traces, which every server does.
  */
 function pricedLines(
   uploaded: SavedEvaluation[],
@@ -1215,11 +1231,7 @@ function pricedLines(
   );
   // These speak for every command above, so they're only for when no run's table has its cost.
   if (listed.length === uploaded.length && runs.every(({ state }) => state === "not_read")) {
-    return prose(
-      one
-        ? "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them."
-        : "Once TraceRoot has processed the runs' traces, those commands show the cost it derives from them.",
-    );
+    return prose("TraceRoot adds cost and token use once it has processed the traces.");
   }
   if (listed.length === uploaded.length && runs.every(({ state }) => state === "processing")) {
     return prose(
@@ -1234,7 +1246,7 @@ function pricedLines(
     if (only.state === "no_calls") {
       const [, ...notes] = only.lines;
       return [
-        ...prose("TraceRoot recorded no LLM calls for the run."),
+        ...prose("TraceRoot has recorded no LLM calls for the run so far."),
         ...wrapLines(notes, view.width),
       ];
     }
@@ -1244,16 +1256,16 @@ function pricedLines(
       );
     }
     const [cost = "", ...notes] = only.lines;
-    const priced = only.state === "priced" ? "priced" : "couldn't price";
-    return [
-      ...prose(`TraceRoot ${priced} the run's LLM calls: ${cost}.`),
-      ...wrapLines(notes, view.width),
-    ];
+    const what =
+      only.state === "priced"
+        ? "Priced by TraceRoot so far"
+        : "TraceRoot hasn't priced any of the run's LLM calls so far";
+    return [...prose(`${what}: ${cost}.`), ...wrapLines(notes, view.width)];
   }
   // Said as priced only when at least one of the runs under it was.
   const header = runs.some(({ state }) => state === "priced")
-    ? "TraceRoot priced the runs' LLM calls:"
-    : "The runs' LLM cost:";
+    ? "Priced by TraceRoot so far:"
+    : "The runs' LLM cost so far:";
   return [
     ...prose(header),
     ...wrapLines(
@@ -1272,7 +1284,7 @@ function pricedLines(
           case "no_trace":
             return [`${name} no trace, so it can't be priced`];
           case "not_read":
-            return [`${name} cost not read; its command above shows it`];
+            return [`${name} cost not read`];
         }
       }),
       view.width,
@@ -1368,7 +1380,7 @@ function erroredTable(cases: ErroredCase[], view: View, indent = "  "): string[]
  * A duration as a person reads it: milliseconds under a second, seconds to three significant
  * digits under a minute, then minutes and seconds.
  */
-export function formatDuration(ms: number): string {
+export function formatRunDuration(ms: number): string {
   if (ms < 1000) {
     return `${formatMean(ms)} ms`;
   }
@@ -1400,7 +1412,7 @@ function usageLines(
   const prose = (text: string): string[] => wrapLine(text, view.width);
   const lines: string[] = [];
   if (report.elapsedMs !== null) {
-    lines.push(...prose(`The run took ${formatDuration(report.elapsedMs)} in all.`));
+    lines.push(...prose(`The run took ${formatRunDuration(report.elapsedMs)} in all.`));
   }
   const evaluations = [...usages].map(([saved, usage]) => ({
     name: saved.event.name,
@@ -1508,6 +1520,11 @@ function evaluationUsage(
   }
   if (estimates.some((bucket) => bucket?.state === "processing")) {
     notes.push("  Pending costs show in evals runs get once TraceRoot has priced the run.");
+  } else if (estimate !== null && (estimate.results_processed ?? 0) > 0) {
+    // Not final: more of a run's traces can arrive after TraceRoot first priced them.
+    notes.push(
+      "  The estimated cost is what TraceRoot has priced so far; evals runs get shows the latest.",
+    );
   }
   const withoutTrace = estimate === null ? null : withoutTraceNote(estimate);
   // Cells that all read `no trace` already say it.
@@ -1543,7 +1560,14 @@ function runUsages(runs: SavedEvaluation[]): ReadonlyMap<SavedEvaluation, RunUsa
   const usages = new Map<SavedEvaluation, RunUsage>();
   for (const saved of runs) {
     if (saved.run !== null) {
-      usages.set(saved, runUsage(saved.run.cases.map((item) => item.usage)));
+      const { cases, file } = saved.run;
+      usages.set(
+        saved,
+        runUsage(
+          cases.map((item) => item.usage),
+          file.usage,
+        ),
+      );
     }
   }
   return usages;
@@ -1581,10 +1605,14 @@ function usageSentence(usage: RunUsage, runner: EvalRunner, view: View): string[
         ? "traceroot.initialize(integrations=[...])"
         : "initialize({ instrumentModules })";
     return prose(
-      `LLM use: not captured, because the evaluation instrumented no LLM client. Call ${setup} with the evaluation's LLM clients to count their calls.`,
+      `LLM use: not captured, so this run's LLM calls aren't counted. Check that ${setup} sets up the evaluation's LLM clients, and that nothing sets up another OpenTelemetry tracer provider before it.`,
     );
   }
-  return prose("LLM use: no call through an instrumented LLM client.");
+  return prose(
+    usage.cases === 0
+      ? "LLM use: none counted, because no case finished."
+      : "LLM use: no call through an instrumented LLM client.",
+  );
 }
 
 /**
