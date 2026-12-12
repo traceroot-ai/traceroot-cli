@@ -358,9 +358,11 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
 - **On a terminal, the summary fits its width.** Prose wraps at word boundaries
   with a hanging indent. A table too wide for the terminal wraps its last column
   within the cell when that column is prose, such as an error, and there's room
-  for it; otherwise it's stacked, each row's values under its first cell. A
-  command, a link, a path or an id is never broken or shortened, so each copies
-  whole. Piped or redirected output keeps every line whole.
+  for it; otherwise it's stacked, each row's values under its first cell. A word
+  of that prose too long for its line is broken, and the case file has it whole.
+  Anywhere else, a command, a link, a path or an id is never broken or
+  shortened, so each copies whole. Piped or redirected output keeps every line
+  whole.
 - **Each score's mean says what it is a mean of.** `SCORED` counts the cases that
   gave the score a number or true/false, out of the run's cases: a case whose task
   or scorer raised has none, and any other value is left out of the mean rather
