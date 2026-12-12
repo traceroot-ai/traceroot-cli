@@ -198,7 +198,9 @@ export async function runEvalRunner(options: RunEvalRunnerOptions): Promise<RunO
       const { pollMs, ...drawing } = options.progress;
       const shown = startProgressLine({ ...drawing, sink: output });
       line = shown;
-      watch = watchEventFile(eventFile, (lines) => shown.events(lines), pollMs);
+      // Scrubbed like the runner's output: the line shows an evaluation's name, which can hold the key.
+      const show = (lines: string[]) => shown.events(lines.map((text) => redact(text, secrets)));
+      watch = watchEventFile(eventFile, show, pollMs);
     }
     const result = await runProcess({
       program,

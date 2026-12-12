@@ -211,10 +211,20 @@ describe("fitLine", () => {
     expect(fitLine({ subject: null, detail: "b" }, "", 80)).toBe("b");
   });
 
-  it("cuts the whole line when even a short name wouldn't leave room for the rest", () => {
+  it("leaves the name out, not the counts, when there's no room for both", () => {
+    const counts = "3/10 cases done · 2 running";
+
+    // 36 columns hold the counts, and then too few for a name; 48 hold a shortened one.
+    expect(fitLine({ subject: "support-ticket-triage", detail: counts }, "", 36)).toBe(counts);
+    expect(fitLine({ subject: "support-ticket-triage", detail: counts }, "", 48)).toBe(
+      `support-t… · ${counts}`,
+    );
+  });
+
+  it("cuts a line that's too long without a name at its end", () => {
     const fitted = fitLine({ subject: "name", detail: "x".repeat(40) }, "1s", 30);
 
-    expect(fitted).toBe(`name · ${"x".repeat(15)}…`);
+    expect(fitted).toBe(`${"x".repeat(23)}…`);
   });
 });
 
