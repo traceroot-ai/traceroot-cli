@@ -131,8 +131,38 @@ function splitWords(text: string, whole: readonly string[]): string[] {
   return words;
 }
 
+/**
+ * `text` with each word wider than `width` columns cut into pieces that fit, so that wrapping to
+ * `width` puts each piece on a line of its own. For a cell of prose in a table, where one word past
+ * the edge, such as a long token in an error, would break the table's columns on every terminal.
+ */
+export function breakLongWords(text: string, width: number): string {
+  return text
+    .split(" ")
+    .flatMap((word) => (displayWidth(word) <= width ? [word] : pieces(word, width)))
+    .join(" ");
+}
+
+/** A word cut into pieces of at most `width` columns, never inside a character. */
+function pieces(word: string, width: number): string[] {
+  const cut: string[] = [];
+  let piece = "";
+  let used = 0;
+  for (const { segment } of graphemes.segment(word)) {
+    const columns = graphemeWidth(segment);
+    if (piece !== "" && used + columns > width) {
+      cut.push(piece);
+      piece = "";
+      used = 0;
+    }
+    piece += segment;
+    used += columns;
+  }
+  return [...cut, piece];
+}
+
 /** How far a wrapped line's continuation lines sit in from its first. */
-const HANG = 2;
+export const HANG = 2;
 
 /**
  * One line of prose, wrapped to `width` columns: the line's own indent stays on the first line,
