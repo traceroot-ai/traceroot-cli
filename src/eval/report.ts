@@ -858,9 +858,9 @@ function runPricing(usage: PricedUsage | null): RunPricing {
   }
   if (isPriced(usage)) {
     const lines = pricedCostLines(usage).map(clean);
-    if ((usage.combined?.llm_calls ?? 0) === 0) return { state: "no_calls", lines };
-    const none = (usage.combined?.priced_llm_calls ?? 0) === 0;
-    return { state: none ? "unpriced" : "priced", lines };
+    // A paid tool can give a cost with no LLM call recorded, or none priced.
+    if ((usage.combined?.cost ?? null) !== null) return { state: "priced", lines };
+    return { state: (usage.combined?.llm_calls ?? 0) === 0 ? "no_calls" : "unpriced", lines };
   }
   return { state: isProcessing(usage) ? "processing" : "no_trace" };
 }
@@ -1121,11 +1121,17 @@ function evaluationUsage(
   // A role's SDK figures are null when the SDK counted none of its calls and the column shows for
   // the calls TraceRoot counted; each of those cells reads `—`.
   const roles: Role[] = [{ name: "TASK", counted: task, priced: estimate?.task }];
-  if (scorers.llm_calls > 0 || (estimate?.scorers?.llm_calls ?? 0) > 0) {
+  // A scorer with no LLM call can still have a cost, from a paid tool.
+  const scorersPriced = estimate?.scorers;
+  if (
+    scorers.llm_calls > 0 ||
+    (scorersPriced?.llm_calls ?? 0) > 0 ||
+    (scorersPriced?.cost ?? null) !== null
+  ) {
     roles.push({
       name: "SCORERS",
       counted: scorers.llm_calls > 0 ? scorers : null,
-      priced: estimate?.scorers,
+      priced: scorersPriced,
     });
   }
   const counted = roles.flatMap(({ counted }) => (counted === null ? [] : [counted]));
@@ -1315,7 +1321,8 @@ function estimatedCost(bucket: Bucket): string {
     case "unavailable":
       return "no trace";
     case "no_calls":
-      return "—";
+      // With no LLM call recorded, what a paid tool cost.
+      return bucket.cost === null || bucket.cost === undefined ? "—" : money(bucket.cost);
     case "unpriced":
       return `unknown (${priced} of ${calls} calls)`;
     case "partial":

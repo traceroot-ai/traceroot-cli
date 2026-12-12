@@ -83,7 +83,7 @@ describe("pricedCostLines", () => {
     ]);
   });
 
-  it("says unknown when there is no trace for any case", () => {
+  it("says unknown when TraceRoot has no breakdown for any case, as for a run from before it kept one", () => {
     const empty = bucket({ cost: null, llm_calls: 0, priced_llm_calls: 0, state: "unavailable" });
     const u = usage({
       results_processed: 0,
@@ -92,7 +92,9 @@ describe("pricedCostLines", () => {
       scorers: empty,
       combined: empty,
     });
-    expect(pricedCostLines(u)).toEqual(["unknown: TraceRoot has no trace for this run's cases."]);
+    expect(pricedCostLines(u)).toEqual([
+      "unknown: TraceRoot has no cost breakdown for this run's cases.",
+    ]);
   });
 
   it("says once that a run recorded no LLM calls", () => {
@@ -101,17 +103,25 @@ describe("pricedCostLines", () => {
     expect(pricedCostLines(u)).toEqual(["no LLM calls recorded"]);
     expect(pricedCostLines({ ...u, results_without_trace: 1 })).toEqual([
       "no LLM calls recorded",
-      "1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+      "1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
     ]);
   });
 
-  it("adds a note for results without a trace, singular and plural", () => {
+  it("prints a paid tool's cost when no LLM call was recorded", () => {
+    const tool = bucket({ cost: 0.04, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" });
+    const none = bucket({ cost: null, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" });
+    expect(pricedCostLines(usage({ task: tool, scorers: none, combined: tool }))).toEqual([
+      "task $0.04, scorers no LLM calls recorded, total $0.04",
+    ]);
+  });
+
+  it("adds a note for results without a breakdown, singular and plural", () => {
     expect(pricedCostLines(usage({ results_processed: 6, results_without_trace: 1 }))).toEqual([
       "task $0.0035, scorers $0.0012, total $0.0047",
-      "1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+      "1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
     ]);
     expect(pricedCostLines(usage({ results_processed: 5, results_without_trace: 2 }))[1]).toBe(
-      "2 of 7 cases have no trace in TraceRoot, so their calls aren't counted.",
+      "2 of 7 cases have no cost breakdown in TraceRoot, so their calls aren't counted.",
     );
   });
 
