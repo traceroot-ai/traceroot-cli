@@ -398,7 +398,7 @@ describe("evals runs get", () => {
     const at = lines.findIndex((l) => l.startsWith("Results:"));
     expect(lines[at + 1]).toBe("Cost:         task $0.0035, scorers $0.0012, total $0.0047");
     expect(lines[at + 2]).toBe(
-      "              1 of 7 cases has no trace in TraceRoot, so its calls aren't counted.",
+      "              1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
     );
   });
 
