@@ -1,0 +1,220 @@
+name: Evals gate example
+
+# `traceroot evals run --gate` as a check a repository can require, on the two example projects
+# in tests/smoke/evals/gate: one job per language, each gating one evaluation file against the
+# reviewed baseline pair committed beside it.
+#
+# Trust model. On pull_request, this workflow, the evaluation file, its scorers, the install steps
+# and every module the evaluation imports come from the pull request, and all of that code runs
+# inside the scoring process: a pull request that touches only application code can change any
+# score, for instance by patching a scorer when it is imported. So the gate catches an accidental
+# regression, not an author who works around it. The control is required review:
+# - an approving review on every pull request, whatever files it touches, that covers what merges:
+#   turn on "Dismiss stale pull request approvals when new commits are pushed" or "Require approval
+#   of the most recent reviewable push", or a commit pushed after the approval merges unreviewed;
+# - CODEOWNERS on .github/workflows/**, the evaluation and scorer files, the datasets, the baseline
+#   pairs, and the dependency manifests, lockfiles and environment folders (pyproject.toml, uv.lock,
+#   requirements*.txt, package.json, package-lock.json and the other lockfiles, .venv/,
+#   node_modules/): a committed environment, or a requirement that names another traceroot, can
+#   replace the pinned SDK this job installs;
+# - both enforced by branch protection or a ruleset, with no admin bypass.
+# `npm ci` runs the install scripts of the packages in the pull request's lockfile unless
+# ignore-scripts is set, as this repository's .npmrc sets it, and the TypeScript install below
+# passes --ignore-scripts. The baseline pair is read from a checkout of the base commit, and a pull
+# request that changes it is gated against its own new pair, which that review approves.
+#
+# A check that passed stays green when the base branch moves on, as when another pull request
+# replaces the baseline pair. Turn on "Require branches to be up to date before merging", or use a
+# merge queue. The `edited` type reruns the check when a pull request's base branch changes.
+#
+# It needs no secret, so a pull request from a fork runs the same way. A project whose task needs a
+# model key has to fail when the key isn't there, never skip; and candidate code never runs under
+# pull_request_target.
+#
+# It runs in merge queues too: without the merge_group trigger, a required check never reports
+# there.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  merge_group:
+
+permissions:
+  contents: read
+
+# Every step runs as `bash --noprofile --norc -eo pipefail`. Without a shell set, a step runs as
+# `bash -e`, without pipefail, and a command whose exit code a pipe hides would leave its step green.
+# Keep the gate's own exit code the step's: never pipe it.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The first releases that record what the gate reads in their run files. Until they are
+  # published, installing them fails and so does the job: blocked, never skipped.
+  TRACEROOT_PYTHON_SDK: "0.5.3"
+  TRACEROOT_TYPESCRIPT_SDK: "0.8.4"
+  TSX_VERSION: "4.23.15"
+
+jobs:
+  gate:
+    name: Evals gate (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: python
+            project: tests/smoke/evals/gate/python
+            file: evals/routing_eval.py
+          - language: typescript
+            project: tests/smoke/evals/gate/typescript
+            file: evals/routing.eval.ts
+    env:
+      PROJECT: ${{ matrix.project }}
+      EVAL_FILE: ${{ matrix.file }}
+      # The reviewed baseline pair, relative to the project: this run file and its .cases.jsonl.
+      BASELINE: baselines/routing.json
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          persist-credentials: false
+
+      - name: Find the base commit
+        id: base
+        env:
+          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          base="${PULL_REQUEST_BASE:-$MERGE_GROUP_BASE}"
+          if [ -z "$base" ]; then
+            echo "::error::This event names no base commit, so there is no reviewed baseline to gate against."
+            exit 1
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.base.outputs.sha }}
+          path: base
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: candidate/package-lock.json
+
+      - if: matrix.language == 'python'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build the CLI from the pull request
+        working-directory: candidate
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install the pinned traceroot
+        if: matrix.language == 'python'
+        working-directory: candidate/${{ matrix.project }}
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --quiet --disable-pip-version-check \
+            "traceroot==$TRACEROOT_PYTHON_SDK"
+          # The checkout is a git repository, so evals run looks for a venv beside the evaluation
+          # file and at the repository root, then in $VIRTUAL_ENV: name this one.
+          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
+
+      - name: Install the pinned @traceroot-ai/traceroot
+        if: matrix.language == 'typescript'
+        working-directory: candidate/${{ matrix.project }}
+        run: |
+          npm install --no-save --no-audit --no-fund --ignore-scripts \
+            "@traceroot-ai/traceroot@$TRACEROOT_TYPESCRIPT_SDK" "tsx@$TSX_VERSION"
+
+      - name: Choose the baseline pair
+        id: baseline
+        run: |
+          candidate_run="$GITHUB_WORKSPACE/candidate/$PROJECT/$BASELINE"
+          base_run="$GITHUB_WORKSPACE/base/$PROJECT/$BASELINE"
+          candidate_cases="${candidate_run%.json}.cases.jsonl"
+          base_cases="${base_run%.json}.cases.jsonl"
+          if cmp -s "$candidate_run" "$base_run" && cmp -s "$candidate_cases" "$base_cases"; then
+            echo "Gating against the base commit's baseline pair."
+            run="$base_run"
+          else
+            # The pull request adds or replaces the pair: it is gated against its own new pair,
+            # which its required review approves. A pair that is gone fails the gate (exit 4).
+            echo "::notice::This change replaces the baseline pair, so it is gated against its own pair."
+            run="$candidate_run"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "cases=${run%.json}.cases.jsonl" >> "$GITHUB_OUTPUT"
+
+      - name: Run the gate
+        working-directory: candidate/${{ matrix.project }}
+        env:
+          BASELINE_RUN: ${{ steps.baseline.outputs.run }}
+        run: |
+          # The --json document goes to a file the artifact keeps, not to the job log: it carries
+          # what a task or scorer raised, which can quote a case's input. The summary leaves that
+          # out, and the log has the same readers.
+          mkdir -p .traceroot/eval
+          node "$GITHUB_WORKSPACE/candidate/bin/traceroot.mjs" evals run "$EVAL_FILE" \
+            --gate --baseline "$BASELINE_RUN" \
+            --summary-file "$GITHUB_STEP_SUMMARY" \
+            --json > .traceroot/eval/gate.json
+
+      - name: Check that both run files exist
+        if: ${{ !cancelled() }}
+        working-directory: candidate/${{ matrix.project }}
+        env:
+          BASELINE_RUN: ${{ steps.baseline.outputs.run }}
+          BASELINE_CASES: ${{ steps.baseline.outputs.cases }}
+        run: |
+          # Empty when the gate wrote no document, or one that names no new run.
+          new_run=$(node -p 'require("./.traceroot/eval/gate.json").runs?.[0]?.path ?? ""' 2>/dev/null || true)
+          missing=0
+          files=("$BASELINE_RUN" "$BASELINE_CASES")
+          if [ -n "$new_run" ]; then
+            files+=("$new_run" "${new_run%.json}.cases.jsonl")
+          else
+            echo "::error::The gate saved no new run."
+            missing=1
+          fi
+          for file in "${files[@]}"; do
+            if [ -z "$file" ] || [ ! -f "$file" ]; then
+              echo "::error::A run file is missing: ${file:-the baseline pair}"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Keep the run files
+        # Kept whatever the gate decided. When the gate refused before the evaluation ran, there is
+        # no new run: the step above fails, and this one keeps what there is, gate.json and the
+        # baseline pair. It fails only when there are no files at all, as when the event named no
+        # base commit. The files hold every case's input, output and expected value, and every
+        # error a task or scorer raised: the artifact is visible to whoever can read this
+        # repository's runs.
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evals-gate-${{ matrix.language }}
+          path: |
+            candidate/${{ matrix.project }}/.traceroot/eval/
+            ${{ steps.baseline.outputs.run }}
+            ${{ steps.baseline.outputs.cases }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14

@@ -1,5 +1,14 @@
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +33,13 @@ import {
  * - a file with no module-level evaluation exits 17;
  * - every run gets a fake project key and a stub TraceRoot host. Without `--upload` the stub
  *   receives nothing; with it, the runner's upload requests reach the stub carrying the key, and
- *   the link the stub gives the run is the one the `--json` document carries.
+ *   the link the stub gives the run is the one the `--json` document carries;
+ * - `--gate`, on the newest release of each SDK, which records what the gate reads: the example
+ *   projects in tests/smoke/evals/gate pass against a baseline run of themselves, and a copy of the
+ *   evaluation file changed the way a pull request would change it fails (a misrouted ticket, a
+ *   dropped scorer), or is refused (a threshold relaxed or a metric added under the same version,
+ *   and a numeric metric map as the baseline). Uploaded to a host that fails to complete the run,
+ *   the run is kept on this machine and reported as saved and not uploaded.
  *
  * It isn't part of `npm test`, because installing the SDKs needs the package registries. Run it
  * from the repository root, with python3 and npm on PATH:
@@ -33,12 +48,19 @@ import {
  */
 
 /**
+ * The newest release of each SDK: the first that records what `--gate` reads in its run files, which
+ * the gate checks run on. Until they are published, installing them fails, and so does this run.
+ */
+const PYTHON_NEWEST = "0.5.3";
+const TYPESCRIPT_NEWEST = "0.8.4";
+
+/**
  * The releases checked for each language: the oldest `evals run` supports, and the newest. Pinned
  * rather than `latest`, so a new release can't fail an unrelated change; moving a pin is a one-line
  * change.
  */
-const PYTHON_SDK_VERSIONS = [PYTHON_SDK_FLOOR, "0.5.1"];
-const TYPESCRIPT_SDK_VERSIONS = [TS_SDK_FLOOR, "0.8.1"];
+const PYTHON_SDK_VERSIONS = [PYTHON_SDK_FLOOR, PYTHON_NEWEST];
+const TYPESCRIPT_SDK_VERSIONS = [TS_SDK_FLOOR, TYPESCRIPT_NEWEST];
 
 const BIN = fileURLToPath(new URL("../../../bin/traceroot.mjs", import.meta.url));
 const FIXTURES = fileURLToPath(new URL(".", import.meta.url));
@@ -139,6 +161,255 @@ describe.each(TYPESCRIPT_SDK_VERSIONS)(
     });
   },
 );
+
+/**
+ * Changes a copy of an example evaluation file makes, the way a pull request would. Each `from` is
+ * text the example has exactly once.
+ */
+interface Edit {
+  from: string;
+  to: string;
+}
+
+/**
+ * A misrouted password ticket; `reply_quality`'s threshold relaxed, or the scorer dropped; one more
+ * `tool_call` metric; `reply_quality` giving a map of numbers, which its one threshold can't judge.
+ */
+type Variant = "misroute" | "relax" | "drop" | "addMetric" | "numericMap";
+
+const GATE_FIXTURES = join(FIXTURES, "gate");
+
+/** The example projects' changes, shared with scripts/record-eval-fixtures.sh. */
+const VARIANTS = JSON.parse(readFileSync(join(GATE_FIXTURES, "variants.json"), "utf8")) as Record<
+  "python" | "typescript",
+  { file: string; edits: Record<Variant, Edit> }
+>;
+
+const GATE_EXAMPLES = (["python", "typescript"] as const).map((language) => ({
+  language,
+  version: language === "python" ? PYTHON_NEWEST : TYPESCRIPT_NEWEST,
+  ...VARIANTS[language],
+}));
+
+/** Where the examples keep their reviewed baseline pair. */
+const BASELINE = join("baselines", "routing.json");
+
+describe.each(GATE_EXAMPLES)("--gate on $language $version", (example) => {
+  const project = (): string => join(work, `gate-${example.language}`);
+  let failingHost: TraceRootStub;
+
+  beforeAll(async () => {
+    cpSync(join(GATE_FIXTURES, example.language), project(), { recursive: true });
+    if (example.language === "python") {
+      const venv = join(project(), ".venv");
+      install("python3", ["-m", "venv", venv]);
+      install(join(venv, "bin", "python"), [
+        "-m",
+        "pip",
+        "install",
+        "--quiet",
+        "--disable-pip-version-check",
+        `traceroot==${example.version}`,
+      ]);
+    } else {
+      install(
+        "npm",
+        [
+          "install",
+          "--no-save",
+          "--no-audit",
+          "--no-fund",
+          "--ignore-scripts",
+          "--loglevel=error",
+          `@traceroot-ai/traceroot@${example.version}`,
+          `tsx@${TSX_FLOOR}`,
+        ],
+        project(),
+      );
+    }
+    // The reviewed baseline: a run of the example as it is, saved as the example keeps it.
+    const id = await savedRunId(example.file);
+    saveBaseline(id, BASELINE);
+    failingHost = await startTraceRootStub({ failCompletion: true });
+  });
+
+  afterAll(async () => {
+    await failingHost.close();
+  });
+
+  /** Runs the example's file, or a changed copy of it, and returns the id of the run it saved. */
+  async function savedRunId(file: string): Promise<string> {
+    const run = await evalsRun(project(), file, "--json");
+    expect(run.status, run.stderr).toBe(0);
+    return (JSON.parse(run.stdout) as RunDocument).runs[0]?.local_run_id ?? "";
+  }
+
+  /** Copies the run saved as `id` to `path` in the project, its case file beside it. */
+  function saveBaseline(id: string, path: string): void {
+    const runs = join(project(), ".traceroot", "eval", "runs");
+    mkdirSync(join(project(), "baselines"), { recursive: true });
+    cpSync(join(runs, `${id}.json`), join(project(), path));
+    cpSync(
+      join(runs, `${id}.cases.jsonl`),
+      join(project(), path.replace(/\.json$/, ".cases.jsonl")),
+    );
+  }
+
+  /** A copy of the example's file beside it, with the `variant` change made, named after it. */
+  function changed(variant: Variant): string {
+    const edit = example.edits[variant];
+    const source = readFileSync(join(project(), example.file), "utf8");
+    expect(source.split(edit.from)).toHaveLength(2);
+    const file = example.file.replace(/(\.eval\.ts|_eval\.py)$/, `_${variant}$1`);
+    writeFileSync(join(project(), file), source.replace(edit.from, edit.to));
+    return file;
+  }
+
+  async function gate(file: string, ...args: string[]): Promise<Run & { document: GateDocument }> {
+    const run = await evalsRun(
+      project(),
+      file,
+      "--gate",
+      "--baseline",
+      BASELINE,
+      "--json",
+      ...args,
+    );
+    return { ...run, document: (run.stdout === "" ? {} : JSON.parse(run.stdout)) as GateDocument };
+  }
+
+  it("passes the example against a run of itself, with a summary and no request to TraceRoot", async () => {
+    const run = await gate(example.file, "--summary-file", "summary.md");
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.document).toMatchObject({
+      outcome: "ok",
+      gate: {
+        decision: "pass",
+        reasons: [],
+        required: ["reply_quality", "routed_correctly", "tool_args_valid", "tool_called"],
+        baseline: { sdk: { language: example.language } },
+        candidate: { sdk: { language: example.language } },
+      },
+    });
+    expect(readFileSync(join(project(), "summary.md"), "utf8")).toContain(
+      "### Evaluation gate: passed\n",
+    );
+    expect(run.requests).toEqual([]);
+  });
+
+  it("exits 18 for a change that misroutes a ticket, naming the checks it fails", async () => {
+    const run = await gate(changed("misroute"));
+
+    expect(run.status, run.stderr).toBe(18);
+    expect(run.document.gate?.decision).toBe("fail");
+    expect(run.document.gate?.failing.map((check) => [check.metric, check.reason])).toEqual([
+      ["reply_quality", "failed"],
+      ["routed_correctly", "failed"],
+    ]);
+    expect(run.requests).toEqual([]);
+  });
+
+  it("exits 18 for a change that drops a scorer, as a missing check", async () => {
+    const run = await gate(changed("drop"));
+
+    expect(run.status, run.stderr).toBe(18);
+    expect(run.document.gate?.reasons.map((reason) => reason.code)).toContain("missing_scorer");
+  });
+
+  it.each([
+    { change: "relaxes a threshold", variant: "relax" as const, code: "policy_changed" },
+    { change: "adds a metric", variant: "addMetric" as const, code: "added_metric" },
+  ])("exits 2 for a change that $change under the same version", async ({ variant, code }) => {
+    const run = await gate(changed(variant));
+
+    expect(run.status, run.stderr).toBe(2);
+    expect(run.document).toMatchObject({ outcome: "refused", gate: { decision: "refused" } });
+    expect(run.document.gate?.reasons.map((reason) => reason.code)).toEqual([code]);
+  });
+
+  it("refuses a run of a numeric metric map as a baseline, before the evaluation runs", async () => {
+    const file = changed("numericMap");
+    saveBaseline(await savedRunId(file), join("baselines", "numeric-map.json"));
+
+    const run = await evalsRun(
+      project(),
+      example.file,
+      "--gate",
+      "--baseline",
+      join("baselines", "numeric-map.json"),
+      "--json",
+    );
+
+    expect(run.status, run.stderr).toBe(2);
+    // A refusal before the run prints the document, with no run and the refused gate's reasons.
+    const document = JSON.parse(run.stdout);
+    expect(document).toMatchObject({ outcome: "refused", runs: [], gate: { decision: "refused" } });
+    expect(document.gate.reasons.map((reason: { code: string }) => reason.code)).toContain(
+      "unjudged",
+    );
+    expect(JSON.stringify(document.gate.reasons)).toContain("has no recorded pass or fail");
+  });
+
+  it("keeps and reports a run whose completion the host fails, end to end", async () => {
+    const run = await evalsRunOn(
+      failingHost,
+      project(),
+      example.file,
+      "--gate",
+      "--baseline",
+      BASELINE,
+      "--upload",
+      "--json",
+    );
+    const human = await evalsRunOn(
+      failingHost,
+      project(),
+      example.file,
+      "--gate",
+      "--baseline",
+      BASELINE,
+      "--upload",
+    );
+
+    expect(run.status, run.stderr).toBe(17);
+    const document = JSON.parse(run.stdout) as GateDocument & UploadDocument & KeptDocument;
+    const kept = document.runs[0];
+    expect(document).toMatchObject({
+      outcome: "failed",
+      gate: { decision: "pass" },
+      failure: { kind: "harness_error", local_run_id: kept?.local_run_id },
+      runs: [{ uploaded_run_id: null, upload_results: { close_confirmed: false } }],
+    });
+    expect(existsSync(kept?.path ?? "")).toBe(true);
+    expect(human.status).toBe(17);
+    expect(human.stdout).toContain('Saved "ticket-routing" on this machine as ');
+    for (const wrong of [
+      "Uploaded",
+      "saved no run",
+      "didn't confirm registering",
+      "Not uploaded",
+    ]) {
+      expect(`${human.stdout}${human.stderr}`).not.toContain(wrong);
+    }
+  });
+});
+
+/** The parts of a gated run's `--json` document read here. */
+interface GateDocument {
+  outcome: string;
+  gate?: {
+    decision: string;
+    reasons: { code: string }[];
+    failing: { metric: string; reason: string }[];
+  };
+}
+
+/** The parts of a kept run's `--json` document read here. */
+interface KeptDocument {
+  failure: { kind: string; local_run_id?: string } | null;
+  runs: { local_run_id: string; path: string; uploaded_run_id: string | null }[];
+}
 
 interface Fixture {
   /** The SDK release installed. */
@@ -251,8 +522,13 @@ interface Run {
  * Runs the built CLI's `evals run` from `cwd`, in an environment of its own: a temporary HOME, a fake
  * project key and the stub as the TraceRoot host. Started without blocking, so the stub can answer.
  */
-async function evalsRun(cwd: string, ...args: string[]): Promise<Run> {
-  const before = stub.requests.length;
+function evalsRun(cwd: string, ...args: string[]): Promise<Run> {
+  return evalsRunOn(stub, cwd, ...args);
+}
+
+/** {@link evalsRun}, with `host` as the TraceRoot host. */
+async function evalsRunOn(host: TraceRootStub, cwd: string, ...args: string[]): Promise<Run> {
+  const before = host.requests.length;
   const child = spawn(process.execPath, [BIN, "evals", "run", ...args], {
     cwd,
     env: {
@@ -260,7 +536,7 @@ async function evalsRun(cwd: string, ...args: string[]): Promise<Run> {
       HOME: join(work, "home"),
       TMPDIR: join(work, "tmp"),
       TRACEROOT_API_KEY: STUB_API_KEY,
-      TRACEROOT_HOST_URL: stub.url,
+      TRACEROOT_HOST_URL: host.url,
     },
   });
   let stdout = "";
@@ -272,7 +548,7 @@ async function evalsRun(cwd: string, ...args: string[]): Promise<Run> {
     stderr += chunk;
   });
   const status = await new Promise<number | null>((resolve) => child.on("close", resolve));
-  return { status, stdout, stderr, requests: stub.requests.slice(before) };
+  return { status, stdout, stderr, requests: host.requests.slice(before) };
 }
 
 /** Runs one step of installing an SDK, with its output in the log. */

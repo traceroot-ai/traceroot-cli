@@ -61,6 +61,12 @@ jobs:
       - name: Build
         run: npm run build
 
+      # `evals run --gate` refuses every SDK older than its floor (GATE_SDK_FLOORS, read from the
+      # build). Releasing it before those SDK releases are published would refuse every SDK users
+      # can install, so stop here until they are.
+      - name: Check that the gate's SDK floor releases are published
+        run: node scripts/check-gate-sdk-floors.mjs
+
       - name: Test
         run: npm test
 
