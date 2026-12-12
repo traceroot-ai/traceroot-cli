@@ -9,6 +9,7 @@
 
 import {
   type EvaluationCompletedEvent,
+  type FatalEvent,
   ProtocolError,
   type RunnerEvent,
   parseEvents,
@@ -52,7 +53,9 @@ export interface RunnerExit {
  *
  * A `fatal` or `crashed` run can still have finished, and saved, the evaluations before the one that
  * failed. Their `evaluations` has the `evaluation_completed` events written before the failure, in
- * the order they ran. It is empty for a stream the CLI can't read.
+ * the order they ran. It is empty for a stream the CLI can't read. When the evaluation that failed
+ * ran every case and kept its run, as an SDK does when TraceRoot didn't confirm completing it, its
+ * own `evaluation_completed` is among them, and the `fatal` outcome names it as `local_run_id`.
  */
 export type RunOutcome =
   | {
@@ -60,7 +63,14 @@ export type RunOutcome =
       signal: InterruptSignal | null;
       evaluations: EvaluationCompletedEvent[];
     }
-  | { outcome: "fatal"; kind: string; message: string; evaluations: EvaluationCompletedEvent[] }
+  | {
+      outcome: "fatal";
+      kind: string;
+      message: string;
+      evaluations: EvaluationCompletedEvent[];
+      /** The run the evaluation that failed kept, when the runner names one ({@link FatalEvent}). */
+      local_run_id?: string;
+    }
   | {
       outcome: "crashed";
       exitStatus: number;
@@ -122,7 +132,13 @@ export function outcomeOf(eventText: string, exit: RunnerExit): RunOutcome {
   }
   const [fatal] = fatals;
   if (fatal !== undefined) {
-    return { outcome: "fatal", kind: fatal.kind, message: fatal.message, evaluations };
+    return {
+      outcome: "fatal",
+      kind: fatal.kind,
+      message: fatal.message,
+      evaluations,
+      ...(fatal.local_run_id === undefined ? {} : { local_run_id: fatal.local_run_id }),
+    };
   }
   if (suite === undefined || exit.status !== 0) {
     return {

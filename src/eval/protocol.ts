@@ -108,6 +108,12 @@ export interface FatalEvent {
   type: "fatal";
   kind: string;
   message: string;
+  /**
+   * The run the evaluation that failed kept on this machine, from an SDK that keeps a run whose
+   * cases all ran when TraceRoot didn't confirm completing it. Its `evaluation_completed` comes
+   * first. Absent from every older runner's event, and when nothing was kept.
+   */
+  local_run_id?: string;
 }
 
 export type RunnerEvent =
@@ -173,6 +179,43 @@ export interface RunFile {
    * running. A missing value means true, as the SDKs define it.
    */
   upload_results: { failed: number; unconfirmed: number; close_confirmed: boolean };
+  /**
+   * The TraceRoot run id the run file records, or null. Unlike the event's `run_id`, it is kept for
+   * a run TraceRoot registered and didn't confirm closing, so it says that TraceRoot has the run,
+   * not that the upload finished.
+   */
+  run_id: string | null;
+  /** What the run file records for `evals run --gate`, read as written ({@link RecordedFields}). */
+  recorded: RecordedFields;
+}
+
+/**
+ * The run-file fields only `evals run --gate` reads, each as the runner wrote it, and undefined
+ * when the file has no such key, so a field an older SDK doesn't write differs from one written as
+ * null. They are read without any check: a run with a field missing or malformed still loads for
+ * every other use, and the gate says what is wrong with it (src/eval/gate.ts).
+ */
+export interface RecordedFields {
+  /** `"1"` for both SDKs' runs. */
+  schema_version: unknown;
+  /** `"eval_run"`. */
+  kind: unknown;
+  /** The id the run file records for itself, which a renamed baseline file keeps. */
+  local_run_id: unknown;
+  /** `dataset.case_count`: how many cases the run ran. */
+  case_count: unknown;
+  /** The run's counts, as the runner reports them in `evaluation_completed` too. */
+  counts: unknown;
+  /** Each score name's summary, `{ <name>: { name, mean, count } }`. */
+  scores: unknown;
+  /** The declared policy of each scorer. */
+  scorer_specs: unknown;
+  /** Which metric names each scorer gave, `{ <scorer name>: [<metric>, ...] }`. */
+  emitted_metrics: unknown;
+  /** `"python"` or `"typescript"`: the SDK that wrote the run. */
+  sdk_language: unknown;
+  /** The version of the SDK that wrote the run, as its `hello` event gives it. */
+  sdk_version: unknown;
 }
 
 export interface CaseScore {
@@ -275,6 +318,7 @@ export function parseRunFile(text: string): RunFile {
   const dataset = file.nullableObject("dataset");
   const artifact = file.object("artifact");
   const upload = file.nullableObject("upload");
+  const runId = file.asWritten("run_id");
   return {
     evaluation_name: file.string("evaluation_name"),
     status: file.oneOf("status", RUN_STATUSES),
@@ -291,6 +335,19 @@ export function parseRunFile(text: string): RunFile {
       failed: resultCount(upload?.value("failed_result_count")),
       unconfirmed: resultCount(upload?.value("unconfirmed_result_count")),
       close_confirmed: upload?.value("close_confirmed") !== false,
+    },
+    run_id: typeof runId === "string" ? runId : null,
+    recorded: {
+      schema_version: file.asWritten("schema_version"),
+      kind: file.asWritten("kind"),
+      local_run_id: file.asWritten("local_run_id"),
+      case_count: dataset?.asWritten("case_count"),
+      counts: file.asWritten("counts"),
+      scores: file.asWritten("scores"),
+      scorer_specs: file.asWritten("scorer_specs"),
+      emitted_metrics: file.asWritten("emitted_metrics"),
+      sdk_language: file.asWritten("sdk_language"),
+      sdk_version: file.asWritten("sdk_version"),
     },
   };
 }
@@ -410,8 +467,15 @@ function readEvent(raw: Record<string, unknown>, lineNumber: number): RunnerEven
         evaluations: event.number("evaluations"),
         cancelled: event.boolean("cancelled"),
       };
-    case "fatal":
-      return { type, kind: event.string("kind"), message: event.string("message") };
+    case "fatal": {
+      const local = event.asWritten("local_run_id");
+      return {
+        type,
+        kind: event.string("kind"),
+        message: event.string("message"),
+        ...(typeof local === "string" ? { local_run_id: local } : {}),
+      };
+    }
     default:
       return null;
   }
@@ -530,7 +594,7 @@ function replaceOutsideStrings(
   return result + text.slice(copied);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -549,6 +613,11 @@ class Fields {
   /** Any JSON value. */
   value(key: string): unknown {
     return this.raw[key] ?? null;
+  }
+
+  /** The value as written, or undefined when the object has no such key. */
+  asWritten(key: string): unknown {
+    return Object.hasOwn(this.raw, key) ? this.raw[key] : undefined;
   }
 
   string(key: string): string {
