@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  integrationsNotice,
   skippedTraceNotice,
   type TracesNoticeInput,
   tracesNotice,
@@ -111,5 +112,15 @@ describe("the block for a wait the user ended", () => {
     for (const line of lines) {
       expect(line.length).toBeLessThan(80);
     }
+  });
+});
+
+describe("the optional integrations notice", () => {
+  it("returns the sentence and the backend's URL", () => {
+    const url = "https://web.example.test/workspaces/w_1/settings/integrations";
+    expect(integrationsNotice(url, new StringSink(false)).map(plain)).toEqual([
+      "Optional next step. Connect GitHub to link findings to your code and Slack to send alerts to a channel you choose.",
+      url,
+    ]);
   });
 });

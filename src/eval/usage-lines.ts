@@ -2,7 +2,7 @@
  * The LLM use block of the `evals run` summary, and what TraceRoot priced an uploaded run at.
  */
 
-import { clean, formatMean, plural } from "../registry/enhancers/eval-reads.js";
+import { clean, formatMean } from "../registry/enhancers/eval-reads.js";
 import { fitTable } from "../render/table.js";
 import { wrapLine, wrapLines } from "../render/wrap.js";
 import type { EvalRunner } from "./lookup.js";
@@ -26,7 +26,6 @@ import {
   coverageOf,
   runUsage,
 } from "./usage.js";
-import type { SavedRun } from "./verdict.js";
 
 /**
  * What the read of one uploaded run came to:
@@ -417,27 +416,6 @@ function isPartlyPriced(bucket: Bucket): boolean {
     bucket.cost !== undefined &&
     (bucket.priced_llm_calls ?? 0) < (bucket.llm_calls ?? 0)
   );
-}
-
-/**
- * What an uploaded run's saved file says about results TraceRoot may not have: ones whose upload
- * failed, and ones a cancelled run kept before TraceRoot had acknowledged them. Either way the
- * uploaded run can show fewer cases than this one.
- */
-export function missingResults(run: SavedRun | null): string[] {
-  const { failed, unconfirmed } = run?.file.upload_results ?? { failed: 0, unconfirmed: 0 };
-  const notes: string[] = [];
-  if (failed > 0) {
-    notes.push(
-      `  ${failed} ${plural(failed, "result")} didn't reach TraceRoot, so the uploaded run is missing ${failed === 1 ? "that case" : "those cases"}.`,
-    );
-  }
-  if (unconfirmed > 0) {
-    notes.push(
-      `  TraceRoot hadn't confirmed ${unconfirmed} ${plural(unconfirmed, "result")} when the run stopped, so the uploaded run may be missing ${unconfirmed === 1 ? "that case" : "those cases"}.`,
-    );
-  }
-  return notes;
 }
 
 /** The token rows that always print, as `—` when no call reported them. */

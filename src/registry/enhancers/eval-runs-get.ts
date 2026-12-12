@@ -2,10 +2,12 @@ import type { Command } from "commander";
 import type { EvaluationRun } from "../../api/client.js";
 import { pricedCostLines } from "../../eval/priced-cost.js";
 import { type Writers, logProgress, writeJson } from "../../output.js";
+import { renderFields } from "../../render/fields.js";
 import { createStyler } from "../../render/style.js";
 import { renderTable } from "../../render/table.js";
+import { plural } from "../../util/index.js";
 import { rejectExtras } from "../flags.js";
-import { type Wire, clean, formatMean, orDash, plural } from "./eval-reads.js";
+import { type Wire, clean, formatMean, orDash } from "./eval-reads.js";
 import type { Enhancer, RenderContext, ResolveInput, Resolved } from "./types.js";
 
 type Run = Wire<EvaluationRun>;
@@ -27,11 +29,16 @@ function count(n: number | null | undefined, noun: string, countable = false): s
  * current ones report per-score results instead, and a pair of zeros would claim a
  * verdict nobody gave.
  *
- * The last four come from two different places, which is why they are all here.
- * The task and scorer error counts are what the SDK tallied and reported, so they
- * are absent until the run completes; `errored` and `not scored` are counted from
- * the stored results' own statuses. Leaving `errored` out would show a run whose
- * cases blew up as a run that merely scored nothing.
+ * The last three are counted in two different ways, which is why they are all here.
+ * The task and scorer error counts are written on the run when it finishes, counted
+ * from the results TraceRoot stored for it, so they are absent until then; `errored`
+ * is counted from the stored results' own statuses. Leaving `errored` out would show
+ * a run whose cases blew up as a run that merely scored nothing.
+ *
+ * The count of results whose status is `not_scored` isn't printed. The SDKs give
+ * every case that didn't error that status, its scores included, so beside
+ * `scored` it read as a contradiction: "6 scored · 6 not scored" for six cases
+ * that all scored. `--json` still carries it as `not_scored_count`.
  */
 export function resultsLine(run: Run): string {
   const parts = [count(run.result_count, "reported"), count(run.scored_count, "scored")];
@@ -42,10 +49,12 @@ export function resultsLine(run: Run): string {
     count(run.task_error_count, "task error", true),
     count(run.scorer_error_count, "scorer error", true),
     count(run.errored_count, "errored"),
-    count(run.not_scored_count, "not scored"),
   );
   return parts.join(" · ");
 }
+
+/** Where the run's fields start their values: two spaces after the longest label. */
+const VALUE_COLUMN = "Environment:  ".length;
 
 /** Rendering core, network-free. */
 export function renderRun(run: Run, writers: Writers): void {
@@ -55,17 +64,23 @@ export function renderRun(run: Run, writers: Writers): void {
   w(
     `${styler.bold(orDash(run.evaluation_name))} · run #${orDash(run.run_number)} · ${orDash(run.status)}`,
   );
-  w(`candidate: ${orDash(run.candidate_version)}        environment: ${orDash(run.environment)}`);
-  w(`dataset:   ${orDash(run.dataset_id)}  @ ${orDash(run.dataset_version_id)}`);
-  w("");
-
-  w(`results    ${resultsLine(run)}`);
+  const fields: [string, string][] = [
+    ["Candidate", orDash(run.candidate_version)],
+    ["Environment", orDash(run.environment)],
+    ["Dataset ID", orDash(run.dataset_id)],
+    ["Version ID", orDash(run.dataset_version_id)],
+    ["Results", resultsLine(run)],
+  ];
   // Absent on an older server, which has no cost to report: print nothing then,
   // never a cost of zero.
-  if (run.usage !== null && run.usage !== undefined) {
-    pricedCostLines(run.usage).forEach((line, i) => {
-      w(`${i === 0 ? "cost       " : "           "}${clean(line)}`);
-    });
+  const [cost, ...notes] =
+    run.usage === null || run.usage === undefined ? [] : pricedCostLines(run.usage).map(clean);
+  if (cost !== undefined) {
+    fields.push(["Cost", cost]);
+  }
+  renderFields(fields, writers);
+  for (const note of notes) {
+    w(`${" ".repeat(VALUE_COLUMN)}${note}`);
   }
   w("");
 

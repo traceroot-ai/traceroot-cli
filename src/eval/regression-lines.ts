@@ -2,9 +2,10 @@
  * The regression check block of the `evals run` summary.
  */
 
-import { clean, compact, formatMean, plural } from "../registry/enhancers/eval-reads.js";
+import { clean, compact, formatMean } from "../registry/enhancers/eval-reads.js";
 import { fitTable } from "../render/table.js";
 import { wrapLine, wrapLines } from "../render/wrap.js";
+import { plural } from "../util/index.js";
 import type { LatestRun } from "./latest.js";
 import type { CaseLine } from "./protocol.js";
 import type { Baseline, Report } from "./report.js";
@@ -414,6 +415,7 @@ function failingUnderNewVersion(changed: ChangedPair[]): NewlyFailingPair[] {
         scorer_name: pair.scorer_name,
         reason: pair.current.passed === false ? "failed" : "unjudged",
         value: pair.current.value,
+        exact_value: pair.current.exact_value,
         error: null,
       });
     }
@@ -421,13 +423,17 @@ function failingUnderNewVersion(changed: ChangedPair[]): NewlyFailingPair[] {
   return pairs;
 }
 
-/** What became of a pair that passed in the baseline run. */
+/**
+ * What became of a pair that passed in the baseline run. A score holding an integer past 2^53
+ * prints its exact digits, as `--json` gives them, not the nearest number.
+ */
 function failingResult(pair: NewlyFailingPair): string {
+  const value = compact(pair.exact_value ?? pair.value, VALUE_WIDTH);
   switch (pair.reason) {
     case "failed":
-      return `failed: ${compact(pair.value, VALUE_WIDTH)}`;
+      return `failed: ${value}`;
     case "unjudged":
-      return `neither passes nor fails: ${compact(pair.value, VALUE_WIDTH)}`;
+      return `neither passes nor fails: ${value}`;
     case "scorer_error":
       return `scorer raised: ${compact(pair.error, ERROR_WIDTH)}`;
     case "task_error":

@@ -33,7 +33,7 @@ import {
   setupRoot,
   writeCheckpoint,
 } from "../../setup/checkpoint.js";
-import { skippedTraceNotice, tracesNotice } from "../../setup/ending.js";
+import { integrationsNotice, skippedTraceNotice, tracesNotice } from "../../setup/ending.js";
 import type { SetupError } from "../../setup/errors.js";
 import {
   STAGE_LABELS,
@@ -385,13 +385,9 @@ export async function runSetup(deps: RunSetupDeps): Promise<SetupResult> {
     }
   }
 
-  // The two blocks that close a successful run, in the order a user acts on
-  // them: this machine first, then everywhere else. Only for a run that
-  // actually got a trace — telling someone how to deploy an instrumentation
-  // that has not been shown to work yet is premature.
-  //
-  // Printed, not acknowledged. The trace is the confirmation a keypress would
-  // ask for, and nothing branched on the answer to either question.
+  // Close a run that received a trace with the trace link, the workspace
+  // Integrations link when available, and production guidance, in that order.
+  // The trace confirms local setup, so these notices need no acknowledgement.
   if (!json && result.ok && result.trace !== null) {
     wizardNote(
       writers,
@@ -401,6 +397,11 @@ export async function runSetup(deps: RunSetupDeps): Promise<SetupResult> {
       ),
       { settled: true },
     );
+    if (result.checkpoint.integrationsUrl)
+      wizardNote(writers, integrationsNotice(result.checkpoint.integrationsUrl, writers.err), {
+        settled: true,
+      });
+
     const production = productionNotice({
       language: result.checkpoint.service?.language ?? null,
       // Where the key actually is, asked of the machine rather than assembled
