@@ -14,6 +14,10 @@
  * traceroot's events can hold a bare `NaN`, `Infinity` or `-Infinity`, which is how Python writes
  * a float that is NaN or infinite, and isn't JSON. Every parser here reads such a token outside a
  * string as null.
+ *
+ * traceroot also writes a Python int in full, and a JavaScript number can't hold every integer past
+ * 2^53: 9007199254740993 reads as 9007199254740992. A case line that holds such an integer keeps
+ * the exact form of the values a comparison reads, so two of them still differ.
  */
 
 import { type CaseUsage, type Unreadable, readCaseUsage } from "./usage.js";
@@ -131,10 +135,10 @@ export interface RunScorer {
 /**
  * A saved run (`<run id>.json`).
  *
- * Of the file's `upload` block, the link is read as `dashboard_url`, and the counts of results that
- * didn't reach TraceRoot as `upload_results`. Its `status` is left out on purpose: a run that never
- * left the machine records `uploaded` too, so it says nothing about whether the run reached
- * TraceRoot.
+ * Of the file's `upload` block, the link is read as `dashboard_url`, and the counts of results
+ * TraceRoot may be missing and whether it confirmed closing the run as `upload_results`. Its
+ * `status` is left out on purpose: a run that never left the machine records `uploaded` too, so it
+ * says nothing about whether the run reached TraceRoot.
  */
 export interface RunFile {
   evaluation_name: string;
@@ -159,13 +163,18 @@ export interface RunFile {
   dashboard_url: string | null;
   /**
    * The run's results that may be missing from TraceRoot, for an uploaded run:
-   * - `failed`: results whose upload failed, so TraceRoot doesn't have them;
+   * - `failed`: results whose upload the SDK recorded as failed, so it couldn't confirm their
+   *   delivery: TraceRoot can still have one whose response was lost, as on a timeout;
    * - `unconfirmed`: results a cancelled run kept although TraceRoot hadn't acknowledged their
    *   upload when the run was saved, so TraceRoot may or may not have them.
    *
    * Each is 0 when the SDK doesn't record it, or records something other than a count.
+   *
+   * `close_confirmed` is false only when the SDK records `false`: TraceRoot didn't confirm closing
+   * the run, as when a cancelled run's close got no answer, so TraceRoot may still show the run as
+   * running. A missing value means true, as the SDKs define it.
    */
-  upload_results: { failed: number; unconfirmed: number };
+  upload_results: { failed: number; unconfirmed: number; close_confirmed: boolean };
 }
 
 export interface CaseScore {
@@ -173,6 +182,8 @@ export interface CaseScore {
   scorer_version: string | null;
   /** A number, boolean or string in practice. */
   value: unknown;
+  /** `value`, kept exactly on a case line that has {@link CaseLine.exact_input}. */
+  exact_value?: unknown;
   /**
    * Whether the score passes. A boolean score passes when it is true, and a number when it meets
    * its scorer's declared threshold. null when nothing decides it, such as a number from a scorer
@@ -205,6 +216,14 @@ export interface CaseLine {
    */
   input: unknown;
   expected: unknown;
+  /**
+   * `input` and `expected` with each integer a JavaScript number can't hold exactly, such as
+   * 9007199254740993, kept as a string of its digits. Only on a line that has such an integer, so
+   * {@link CaseScore.exact_value} is on its scores too. A comparison reads these where they are,
+   * along with the values themselves, which tell such an integer from a string of the same digits.
+   */
+  exact_input?: unknown;
+  exact_expected?: unknown;
   /** The task's error, when the task raised. The case then has no scores. */
   task_error: string | null;
   scorer_errors: ScorerError[];
@@ -293,6 +312,7 @@ export function parseRunFile(text: string): RunFile {
     upload_results: {
       failed: resultCount(upload?.value("failed_result_count")),
       unconfirmed: resultCount(upload?.value("unconfirmed_result_count")),
+      close_confirmed: upload?.value("close_confirmed") !== false,
     },
   };
 }
@@ -316,21 +336,24 @@ export function parseCaseLines(text: string): CaseLine[] {
     const where = `case line ${index + 1}`;
     const raw = parseObject(line, where);
     const item = new Fields(raw, where);
+    const exact = exactValues(line, where);
     cases.push({
       case_id: item.string("case_id"),
       status: item.oneOf("status", CASE_STATUSES),
       input: item.value("input"),
       expected: item.value("expected"),
+      ...exact?.row,
       task_error: item.nullableString("task_error"),
       scorer_errors: item.objects("scorer_errors").map((error) => ({
         scorer_name: error.string("scorer_name"),
         scorer_version: error.scorerVersion("scorer_version"),
         message: error.string("message"),
       })),
-      scores: item.objects("scores").map((score) => ({
+      scores: item.objects("scores").map((score, position) => ({
         scorer_name: score.string("scorer_name"),
         scorer_version: score.scorerVersion("scorer_version"),
         value: score.value("value"),
+        ...exact?.scores[position],
         passed: score.nullableBoolean("passed"),
       })),
       duration_ms: item.nullableNumber("duration_ms"),
@@ -338,6 +361,29 @@ export function parseCaseLines(text: string): CaseLine[] {
     });
   }
   return cases;
+}
+
+/** The exact forms a case line's values are kept with, its scores' in the order it lists them. */
+interface ExactValues {
+  row: Pick<CaseLine, "exact_input" | "exact_expected">;
+  scores: Pick<CaseScore, "exact_value">[];
+}
+
+/**
+ * A case line's input, expected and score values read again with each integer a JavaScript
+ * number can't hold exactly as a string of its digits, or null when the line has no such integer.
+ * The line has already been read, so only the values are taken.
+ */
+function exactValues(line: string, where: string): ExactValues | null {
+  const text = inexactIntegersAsStrings(line);
+  if (text === null) {
+    return null;
+  }
+  const item = new Fields(parseObject(text, where), where);
+  return {
+    row: { exact_input: item.value("input"), exact_expected: item.value("expected") },
+    scores: item.objects("scores").map((score) => ({ exact_value: score.value("value") })),
+  };
 }
 
 function readEvent(raw: Record<string, unknown>, lineNumber: number): RunnerEvent | null {
@@ -436,11 +482,53 @@ function parseJson(text: string): unknown {
 /** `-Infinity` comes before `Infinity`, so that its sign goes too. */
 const NON_FINITE_TOKENS = ["-Infinity", "Infinity", "NaN"];
 
-/**
- * `text` with each `NaN`, `Infinity` and `-Infinity` outside a JSON string replaced by `null`.
- * It follows strings and their escapes, so a string that holds those words is left as it is.
- */
+/** `text` with each `NaN`, `Infinity` and `-Infinity` outside a JSON string replaced by `null`. */
 function nonFiniteAsNull(text: string): string {
+  return replaceOutsideStrings(text, (index) => {
+    const token = NON_FINITE_TOKENS.find((word) => text.startsWith(word, index));
+    return token === undefined ? null : { token, replacement: "null" };
+  });
+}
+
+/** A JSON number, with its fraction and its exponent as the groups. */
+const JSON_NUMBER = /-?(?:0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/y;
+
+/**
+ * `text` with each integer outside a JSON string that a JavaScript number can't hold exactly, such
+ * as 9007199254740993, written as a string of its digits, or null when the text has no such
+ * integer. A number with a fraction or an exponent is a float, which a JavaScript number holds as
+ * Python wrote it.
+ */
+function inexactIntegersAsStrings(text: string): string | null {
+  const result = replaceOutsideStrings(text, (index) => {
+    JSON_NUMBER.lastIndex = index;
+    const match = JSON_NUMBER.exec(text);
+    if (match === null) {
+      return null;
+    }
+    // The whole number is the token, so a number that is kept isn't read again from its middle.
+    const [token, fraction, exponent] = match;
+    const kept = fraction !== undefined || exponent !== undefined || isExact(token);
+    return { token, replacement: kept ? token : `"${token}"` };
+  });
+  return result === text ? null : result;
+}
+
+/** Whether a JSON integer reads as the JavaScript number that is exactly it. */
+function isExact(integer: string): boolean {
+  const number = Number(integer);
+  return Number.isFinite(number) && BigInt(number) === BigInt(integer);
+}
+
+/**
+ * `text` with tokens outside its JSON strings replaced. At each character outside a string,
+ * `replace` gives the token that starts there and what to write in its place, or null. It follows
+ * strings and their escapes, so a string that holds a token is left as it is.
+ */
+function replaceOutsideStrings(
+  text: string,
+  replace: (index: number) => { token: string; replacement: string } | null,
+): string {
   let result = "";
   let copied = 0;
   let inString = false;
@@ -455,10 +543,10 @@ function nonFiniteAsNull(text: string): string {
     } else if (char === '"') {
       inString = true;
     } else {
-      const token = NON_FINITE_TOKENS.find((word) => text.startsWith(word, index));
-      if (token !== undefined) {
-        result += `${text.slice(copied, index)}null`;
-        index += token.length - 1;
+      const found = replace(index);
+      if (found !== null) {
+        result += `${text.slice(copied, index)}${found.replacement}`;
+        index += found.token.length - 1;
         copied = index + 1;
       }
     }
