@@ -25,6 +25,8 @@ export interface RenderContext {
   json: boolean;
   writers: Writers;
   args: Record<string, unknown>;
+  /** The default project a browser-login call was scoped to, for hints that name a follow-up command. */
+  projectId?: string;
   state: unknown;
   /** Dispatches an allow-listed companion tool; failures reject. */
   dispatchTool: (name: string, args: Record<string, unknown>) => Promise<unknown>;

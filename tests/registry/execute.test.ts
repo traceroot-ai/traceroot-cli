@@ -10,7 +10,8 @@ import { createFakeFetch, errorResponse, jsonResponse } from "../helpers/fakeFet
 
 const listSessions = REGISTRY.find((entry) => entry.name === "list_sessions");
 const getSession = REGISTRY.find((entry) => entry.name === "get_session");
-if (listSessions === undefined || getSession === undefined)
+const runSql = REGISTRY.find((entry) => entry.name === "run_sql");
+if (listSessions === undefined || getSession === undefined || runSql === undefined)
   throw new Error("registry fixture missing");
 
 function transport(fetchImpl: typeof fetch) {
@@ -382,5 +383,40 @@ describe("withProjectScope tenancy gating", () => {
     expect(acceptsProjectScope(createWorkspace)).toBe(false);
     expect(acceptsProjectScope(createAlert)).toBe(true);
     expect(acceptsProjectScope(listSessions)).toBe(true); // reads carry no policy
+  });
+});
+
+const SQL_HINT =
+  "Hint: filter on span_start_time or trace_start_time to scan less data, add a LIMIT, or select fewer columns.";
+
+describe("executeTool run_sql time-bound hint", () => {
+  const timeoutFetch = (() =>
+    Promise.reject(Object.assign(new Error("aborted"), { name: "TimeoutError" }))) as typeof fetch;
+
+  it.each([
+    "Query exceeded the maximum execution time.",
+    "Query was estimated to take longer than the maximum execution time.",
+  ])("appends the hint to the server message %j", async (message) => {
+    const fake = createFakeFetch(() => errorResponse(400, message));
+    const err = await executeTool(runSql, { query: "SELECT 1" }, transport(fake.fetchImpl)).catch(
+      (e) => e,
+    );
+    expect((err as CliError).message).toBe(`${message}\n${SQL_HINT}`);
+  });
+
+  it("appends the hint to a client timeout and keeps the network exit code", async () => {
+    const err = await executeTool(runSql, { query: "SELECT 1" }, transport(timeoutFetch)).catch(
+      (e) => e,
+    );
+    expect((err as CliError).exitCode).toBe(ExitCode.network);
+    expect((err as CliError).message).toBe(
+      `request to https://api.test timed out after 30s\n${SQL_HINT}`,
+    );
+  });
+
+  it("adds no hint to another tool's timeout", async () => {
+    const err = await executeTool(listSessions, {}, transport(timeoutFetch)).catch((e) => e);
+    expect((err as CliError).exitCode).toBe(ExitCode.network);
+    expect((err as CliError).message).toBe("request to https://api.test timed out after 30s");
   });
 });

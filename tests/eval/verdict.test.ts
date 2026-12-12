@@ -796,6 +796,123 @@ describe("compareRuns: what regressed", () => {
   });
 });
 
+/**
+ * traceroot writes a Python int in full, and a JavaScript number can't hold every integer past 2^53.
+ * These tests save copies of a recorded run with such integers and read them back from disk.
+ */
+describe("compareRuns: integers past 2^53", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "tr-eval-verdict-")));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /**
+   * Saves a recorded traceroot run as run `id`, with the first `from` in its case lines replaced
+   * by `to`, and reads it back the way the command reads it.
+   */
+  function saved(scenario: string, id: string, from: string, to: string): SavedRun {
+    const source = recordedPath("python-0.5.1", scenario);
+    const cases = readFileSync(source.replace(/\.json$/, ".cases.jsonl"), "utf8");
+    expect(cases).toContain(from);
+    const run = join(dir, `${id}.json`);
+    writeFileSync(run, readFileSync(source));
+    writeFileSync(join(dir, `${id}.cases.jsonl`), cases.replace(from, to));
+    const load = loadRun(run);
+    if (!load.ok) {
+      throw new Error(load.message);
+    }
+    return load.run;
+  }
+
+  it("reports a numeric score with no threshold that changed by 1 past 2^53 as changed", () => {
+    const score = (id: string, value: string) =>
+      saved("numeric-no-threshold", id, '"value": 4,', `"value": ${value},`);
+    const baseline = score("run_baseline", "9007199254740992");
+    const current = score("run_new", "9007199254740993");
+
+    const verdict = compareRuns(baseline, current);
+
+    // Both values read as 2^53, the number nearest to each. 2^53 is that number exactly, so only
+    // the new score carries its digits.
+    expect(verdict).toEqual({
+      outcome: "ok",
+      newly_failing: [],
+      newly_errored: [],
+      changed: [
+        {
+          case_id: BETA,
+          scorer_name: "output_length",
+          change: "value",
+          baseline: { scorer_version: null, value: 2 ** 53, passed: null },
+          current: {
+            scorer_version: null,
+            value: 2 ** 53,
+            exact_value: "9007199254740993",
+            passed: null,
+          },
+        },
+      ],
+      not_comparable_reason: null,
+      payloads: "complete",
+    });
+    expect(verdict.changed[0]?.baseline).not.toHaveProperty("exact_value");
+    expect(compareRuns(current, score("run_again", "9007199254740993")).changed).toEqual([]);
+  });
+
+  it("gives a newly failing score past 2^53 its digits, and no other entry any", () => {
+    const failing = saved(
+      "all-pass",
+      "run_new",
+      '"BETA", "scores": [{"scorer_name": "exact_match", "scorer_version": null, "value": true, "passed": true',
+      '"BETA", "scores": [{"scorer_name": "exact_match", "scorer_version": null, "value": 9007199254740993, "passed": false',
+    );
+
+    expect(compareRuns(recorded("python-0.5.1", "all-pass"), failing).newly_failing).toEqual([
+      {
+        case_id: BETA,
+        scorer_name: "exact_match",
+        reason: "failed",
+        value: 2 ** 53,
+        exact_value: "9007199254740993",
+        error: null,
+      },
+    ]);
+    // Runs with no such integer, with a score that newly fails and one whose number changed.
+    const numeric = recorded("python-0.5.1", "numeric-no-threshold");
+    const longer = changed(numeric, (run) => {
+      scoreOn(run, BETA, "output_length").value = 7;
+    });
+    for (const verdict of [
+      compareRuns(recorded("python-0.5.1", "all-pass"), recorded("python-0.5.1", "one-fails")),
+      compareRuns(numeric, longer),
+    ]) {
+      expect(verdict.newly_failing.length + verdict.changed.length).toBe(1);
+      expect(JSON.stringify(verdict)).not.toContain("exact_value");
+    }
+  });
+
+  it("refuses two runs whose stored input differs only past 2^53, or only in its type", () => {
+    const input = (id: string, value: string) =>
+      saved("all-pass", id, '"input": "beta"', `"input": ${value}`);
+    const reason = `case "${BETA}" has a different stored input in the two runs`;
+    const integer = input("run_integer", "9007199254740993");
+
+    expect(
+      compareRuns(input("run_nearest", "9007199254740992"), integer).not_comparable_reason,
+    ).toBe(reason);
+    expect(
+      compareRuns(input("run_digits", '"9007199254740993"'), integer).not_comparable_reason,
+    ).toBe(reason);
+    expect(
+      compareRuns(input("run_same", "9007199254740993"), integer).not_comparable_reason,
+    ).toBeNull();
+  });
+});
+
 describe("partialRunReason", () => {
   const full = recorded("python-0.5.1", "all-pass").file;
 
