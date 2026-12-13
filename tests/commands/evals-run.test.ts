@@ -2196,7 +2196,7 @@ describe("evals run --upload", () => {
     }
   });
 
-  it("keeps the key out of the reason --baseline latest gives for a run it can't read", async () => {
+  it("keeps the key out of the reason --baseline latest gives for a run it can't read, and the name of one", async () => {
     pythonProject();
     // The reason cuts the quoted value short at 57 characters, here 10 characters into the key.
     const padding = "x".repeat(45);
@@ -2209,6 +2209,7 @@ describe("evals run --upload", () => {
       run_id: "run_second",
       replace: uploadedAs("evr_stub_1"),
     });
+    write(join(project, ".traceroot", "eval", "runs", `${STUB_API_KEY}.json`), "{");
     const args = ["x_eval.py", "--upload", "--baseline", "latest"];
 
     const human = await evalsRunWith(uploadEnv(), ...args);
@@ -2216,6 +2217,7 @@ describe("evals run --upload", () => {
 
     expect(human.status).toBe(2);
     expect(human.stdout).toContain(`found ["${padding}<redacted>...`);
+    expect(human.stdout).toContain("Couldn't read a saved run file: <redacted>.\n");
     expect(machine.status).toBe(2);
     expect(json(machine.stdout)).toMatchObject({
       verdict: {

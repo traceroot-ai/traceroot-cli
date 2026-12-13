@@ -987,6 +987,8 @@ function withoutUploadKey(report: Report): Report {
         : { ...verdict, not_comparable_reason: withoutKey(reason, key.reveal()) },
     failure: scrubbed(report.failure, secrets),
     latest: scrubbed(report.latest, secrets),
+    // A saved run file's name can hold it too.
+    unreadable: scrubbed(report.unreadable, secrets),
   };
 }
 
