@@ -168,21 +168,8 @@ describe("parseRunFile", () => {
       ],
       artifact: { payloads: "complete" },
       dashboard_url: null,
-      upload_results: { failed: 0, unconfirmed: 0 },
-      close_confirmed: true,
+      upload_results: { failed: 0, unconfirmed: 0, close_confirmed: true },
     });
-  });
-
-  it("reads close_confirmed as false only when the upload block says false", () => {
-    const read = (upload: unknown) =>
-      parseRunFile(JSON.stringify({ ...runFile, upload })).close_confirmed;
-    const { upload: _upload, ...withoutUpload } = runFile;
-
-    expect(read({ ...runFile.upload, close_confirmed: false })).toBe(false);
-    expect(read({ ...runFile.upload, close_confirmed: true })).toBe(true);
-    expect(read({ ...runFile.upload, close_confirmed: "false" })).toBe(true);
-    expect(read(runFile.upload)).toBe(true);
-    expect(parseRunFile(JSON.stringify(withoutUpload)).close_confirmed).toBe(true);
   });
 
   it("reads the counts of results TraceRoot may be missing, 0 when absent or not a count", () => {
@@ -199,12 +186,43 @@ describe("parseRunFile", () => {
     expect(parseRunFile(JSON.stringify(withCounts)).upload_results).toEqual({
       failed: 2,
       unconfirmed: 1,
+      close_confirmed: true,
     });
-    expect(parseRunFile(JSON.stringify(odd)).upload_results).toEqual({ failed: 0, unconfirmed: 0 });
+    expect(parseRunFile(JSON.stringify(odd)).upload_results).toEqual({
+      failed: 0,
+      unconfirmed: 0,
+      close_confirmed: true,
+    });
     expect(parseRunFile(JSON.stringify(withoutUpload)).upload_results).toEqual({
       failed: 0,
       unconfirmed: 0,
+      close_confirmed: true,
     });
+  });
+
+  it("reads the run's own usage as a case line's is read, undefined when it records none", () => {
+    const usage = { task: { llm_calls: 0 }, scorers: { llm_calls: 0 } };
+    const read = (fields: object) => parseRunFile(JSON.stringify({ ...runFile, ...fields })).usage;
+
+    expect(read({})).toBeUndefined();
+    expect(read({ usage: null })).toBeNull();
+    expect(read({ usage })).toMatchObject(usage);
+    // Nothing fails to load for a value no released SDK writes.
+    expect(read({ usage: "12 calls" })).toBe("unreadable");
+  });
+
+  it("reads close_confirmed as false only when the run file says false, true when it's missing", () => {
+    const closeConfirmed = (upload: Record<string, unknown> | null): boolean => {
+      const { upload: _upload, ...rest } = runFile;
+      const file = upload === null ? rest : { ...rest, upload: { ...runFile.upload, ...upload } };
+      return parseRunFile(JSON.stringify(file)).upload_results.close_confirmed;
+    };
+
+    expect(closeConfirmed({ close_confirmed: false })).toBe(false);
+    expect(closeConfirmed({ close_confirmed: true })).toBe(true);
+    expect(closeConfirmed({ close_confirmed: "false" })).toBe(true);
+    expect(closeConfirmed({})).toBe(true);
+    expect(closeConfirmed(null)).toBe(true);
   });
 
   it("reads the link from the upload block, whose status reads uploaded even for a local run", () => {
@@ -372,6 +390,47 @@ describe("parseCaseLines", () => {
     expect(() => parseCaseLines(JSON.stringify({ ...caseLine, duration_ms: "fast" }))).toThrow(
       'case line 1: "duration_ms" should be a number or null, found "fast"',
     );
+  });
+
+  // traceroot writes a Python int in full, which JSON.stringify can't, so these lines are text.
+  it("keeps the digits of an integer past 2^53 that a number can't hold exactly", () => {
+    const line = (input: string, value: string) =>
+      `{"case_id": "case-1", "status": "not_scored", "input": ${input}, "expected": "9007199254740993", "task_error": null, "scorer_errors": [], "scores": [{"scorer_name": "size", "scorer_version": null, "value": ${value}, "passed": null}, {"scorer_name": "ratio", "scorer_version": null, "value": NaN, "passed": null}, {"scorer_name": "scale", "scorer_version": null, "value": 1.5e300, "passed": null}]}`;
+
+    const [item] = parseCaseLines(line('{"id": 9007199254740993}', "9007199254740993"));
+
+    // The values read as before. Next to them, the integer is kept as its digits, and the rest of
+    // the line, a string of the same digits included, as the values read.
+    expect(item).toMatchObject({
+      input: { id: 2 ** 53 },
+      exact_input: { id: "9007199254740993" },
+      expected: "9007199254740993",
+      exact_expected: "9007199254740993",
+    });
+    expect(item?.scores).toEqual([
+      {
+        scorer_name: "size",
+        scorer_version: null,
+        value: 2 ** 53,
+        exact_value: "9007199254740993",
+        passed: null,
+      },
+      { scorer_name: "ratio", scorer_version: null, value: null, exact_value: null, passed: null },
+      {
+        scorer_name: "scale",
+        scorer_version: null,
+        value: 1.5e300,
+        exact_value: 1.5e300,
+        passed: null,
+      },
+    ]);
+
+    // 2^53 itself is a number exactly, so a line whose integers all are keeps nothing more.
+    const [exact] = parseCaseLines(line('{"id": 9007199254740992}', "-9007199254740992"));
+
+    expect(exact).not.toHaveProperty("exact_input");
+    expect(exact).not.toHaveProperty("exact_expected");
+    expect(exact?.scores.some((score) => "exact_value" in score)).toBe(false);
   });
 });
 

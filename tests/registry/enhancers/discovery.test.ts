@@ -38,7 +38,7 @@ describe("workspaces list rendering", () => {
   it("counts in the footer", () => {
     const { writers, err } = makeWriters();
     renderWorkspacesList(RES, { json: false, writers });
-    expect(err.data).toContain("1 workspace(s)");
+    expect(err.data).toBe("1 workspace\n");
   });
 
   it("emits one JSON document with a count", () => {
@@ -74,10 +74,26 @@ describe("projects list rendering", () => {
     expect(out.data).toContain("p-1");
   });
 
+  it("keeps a multiline project name in one table row and preserves it in JSON", () => {
+    const name = "Checkout\nretry";
+    const response = { data: [{ id: "p-1", name, workspace_id: "ws-1", workspace_name: "Alpha" }] };
+    const human = makeWriters();
+    const json = makeWriters();
+    renderProjectsList(response, { json: false, writers: human.writers });
+    renderProjectsList(response, { json: true, writers: json.writers });
+
+    expect(human.out.data.split("\n")).toEqual([
+      expect.stringMatching(/^NAME +WORKSPACE +PROJECT ID$/),
+      expect.stringMatching(/^Checkout retry +Alpha +p-1$/),
+      "",
+    ]);
+    expect(JSON.parse(json.out.data).data[0].name).toBe(name);
+  });
+
   it("counts in the footer", () => {
     const { writers, err } = makeWriters();
     renderProjectsList(RES, { json: false, writers });
-    expect(err.data).toContain("1 project(s)");
+    expect(err.data).toBe("1 project\n");
     // Success output stays tip-free (guidance lives in --help and the
     // missing-project_id 400 hint), so the footer is just the count.
     expect(err.data).not.toContain("--project");

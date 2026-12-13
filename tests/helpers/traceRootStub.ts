@@ -1,5 +1,5 @@
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, type Socket, createServer as createTcpServer } from "node:net";
 
 /**
  * A stand-in for a TraceRoot host, for tests of what the CLI and the eval runners it starts send
@@ -40,6 +40,11 @@ export interface TraceRootStubOptions {
   runNumber?: number;
   /** Never answer a run read, as a host that stalls: the request stays open until the stub closes. */
   holdRunReads?: boolean;
+  /**
+   * Answer a run read with a redirect to an https host that never answers its TLS handshake, so the
+   * read stalls while it connects, which an abort doesn't end, rather than while it waits.
+   */
+  stallRunReads?: boolean;
 }
 
 export interface TraceRootStub {
@@ -102,6 +107,11 @@ export async function startTraceRootStub(
         if (options.holdRunReads) {
           return;
         }
+        if (options.stallRunReads) {
+          const { port } = stalled.address() as AddressInfo;
+          res.writeHead(307, { location: `https://127.0.0.1:${port}/`, "content-length": 0 }).end();
+          return;
+        }
         const id = decodeURIComponent(route.slice(route.lastIndexOf("/") + 1));
         send(res, 200, {
           evaluation_run_id: id,
@@ -130,6 +140,13 @@ export async function startTraceRootStub(
     });
   });
 
+  // Accepts connections and never writes to them.
+  const held = new Set<Socket>();
+  const stalled = createTcpServer((socket) => {
+    held.add(socket.on("error", () => undefined));
+  });
+
+  await new Promise<void>((resolve) => stalled.listen(0, "127.0.0.1", resolve));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
@@ -138,6 +155,10 @@ export async function startTraceRootStub(
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.closeAllConnections();
+        for (const socket of held) {
+          socket.destroy();
+        }
+        stalled.close();
         server.close((error) => (error === undefined ? resolve() : reject(error)));
       }),
   };

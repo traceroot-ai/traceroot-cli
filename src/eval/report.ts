@@ -6,12 +6,13 @@
 
 import { isAbsolute, relative } from "node:path";
 import type { Writers } from "../output.js";
-import { clean, compact, formatMean, plural } from "../registry/enhancers/eval-reads.js";
+import { clean, compact, formatMean, when } from "../registry/enhancers/eval-reads.js";
 import { createStyler } from "../render/style.js";
 import { fitTable } from "../render/table.js";
 import { displayWidth, terminalColumns, wrapItems, wrapLine, wrapLines } from "../render/wrap.js";
 import { cliCommand, shellWord } from "../setup/invocation.js";
 import type { StackLanguage } from "../setup/types.js";
+import { plural } from "../util/index.js";
 import type { InterruptSignal } from "./events.js";
 import type { LatestRun } from "./latest.js";
 import type { EvalRunner } from "./lookup.js";
@@ -41,9 +42,10 @@ import {
   type NewlyFailingPair,
   type SavedRun,
   type Verdict,
+  canCatchRegression,
   casesPathOf,
   comparisonCoverage,
-  partialRunReason,
+  incomparableRunReason,
 } from "./verdict.js";
 
 /** The package each language's runner comes from. */
@@ -71,10 +73,13 @@ const LISTED_ERRORS = 10;
 const LISTED_IDS = 3;
 
 /**
- * How far apart two means can be and still read as the same: closer than this is floating-point
- * noise, as between equal means summed in another order.
+ * How far apart two means can be and still read as the same, as a share of their scores' average
+ * size, or of 1 when that's smaller: within this is floating-point noise, as between equal means
+ * summed in another order. The share is of the scores, not of the mean, since scores that cancel out
+ * leave their noise in a mean near 0. A mean can be tiny, as a cost in dollars is, so a change far
+ * below 0.001 is real.
  */
-const SAME_MEAN = 1e-9;
+const SAME_MEAN = 1e-12;
 
 /**
  * The `--baseline` that compares with the evaluation's latest earlier run saved here. Only this
@@ -97,13 +102,17 @@ export interface Upload {
   target: UploadTarget;
   /** The project the key belongs to, which the command that opens an uploaded run names. */
   projectId: string;
-  /** The flags that gave the key or the host, which the command that opens an uploaded run repeats. */
+  /**
+   * The flags the command that opens an uploaded run repeats: the ones that gave the key or the host,
+   * and `--api-key <key>` when another API key outranks the upload key here.
+   */
   readFlags: string[];
   /**
-   * Whether the command that opens an uploaded run names the project: true unless the CLI that
-   * printed it would read the run with the upload key, which fixes the project. A browser login or
-   * `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and a read
-   * under a login needs a project.
+   * Whether the command that opens an uploaded run names the project: true when the CLI that
+   * printed it would read the run under a browser login or a session in `TRACEROOT_TOKEN`, which
+   * outranks `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and needs a project. A read
+   * under an API key needs none: the upload key fixes the project, and for another key the command
+   * asks for the upload key with `--api-key <key>`.
    */
   readNeedsProject: boolean;
 }
@@ -121,13 +130,15 @@ export interface ScoreMean {
   name: string;
   /** null when no case gave the score a number or a boolean. */
   mean: number | null;
-  /** How many cases produced the score. */
+  /** How many values the run gave the score. A case that gives it twice counts twice. */
   count: number;
   /**
    * How many of those values the mean is over: the finite numbers and the booleans. A string, a
    * NaN or any other value is left out of the mean, never read as 0.
    */
   mean_count: number;
+  /** How many cases gave the score a value the mean is over, each case once. */
+  scored_cases: number;
   /** How many of the values passed, as each value's `passed` says. */
   passed: number;
   /** How many of the values failed. */
@@ -228,20 +239,29 @@ export function notUploaded(runs: SavedEvaluation[]): SavedEvaluation[] {
 }
 
 /**
+ * What scores are divided by while they're summed, so a sum of huge ones stays a number. Dividing by
+ * a power of two changes no digit, so every other mean is what a plain sum gives.
+ */
+const SUM_SCALE = 2 ** 32;
+
+/**
  * Each score's mean over a run's cases, computed the way both SDKs compute the means they report:
  * a finite number or a boolean counts toward the mean, a boolean as 1 or 0, and any other value
- * only toward how many cases produced the score. Whether a value passed is read from its `passed`,
+ * only toward how many values the score got. Whether a value passed is read from its `passed`,
  * never from the value, so a number from a scorer with no threshold neither passes nor fails. In
  * the order the scores first appear.
  */
 export function scoreMeans(cases: CaseLine[]): ScoreMean[] {
   const totals = new Map<string, { sum: number } & Omit<ScoreMean, "name" | "mean">>();
   for (const item of cases) {
+    // The scores this case has counted toward `scored_cases`, so a case counts once per score.
+    const scored = new Set<string>();
     for (const score of item.scores) {
       const total = totals.get(score.scorer_name) ?? {
         sum: 0,
         count: 0,
         mean_count: 0,
+        scored_cases: 0,
         passed: 0,
         failed: 0,
         unjudged: 0,
@@ -250,8 +270,12 @@ export function scoreMeans(cases: CaseLine[]): ScoreMean[] {
       total.count += 1;
       const value = typeof score.value === "boolean" ? Number(score.value) : score.value;
       if (typeof value === "number" && Number.isFinite(value)) {
-        total.sum += value;
+        total.sum += value / SUM_SCALE;
         total.mean_count += 1;
+        if (!scored.has(score.scorer_name)) {
+          scored.add(score.scorer_name);
+          total.scored_cases += 1;
+        }
       }
       if (score.passed === true) {
         total.passed += 1;
@@ -264,7 +288,7 @@ export function scoreMeans(cases: CaseLine[]): ScoreMean[] {
   }
   return [...totals].map(([name, { sum, ...total }]) => ({
     name,
-    mean: total.mean_count === 0 ? null : sum / total.mean_count,
+    mean: total.mean_count === 0 ? null : (sum / total.mean_count) * SUM_SCALE,
     ...total,
   }));
 }
@@ -313,11 +337,19 @@ export function toDocument(report: Report): Record<string, unknown> {
       counts: event.counts,
       duration_ms: run === null ? null : meanDuration(run.cases),
       scores: run === null ? null : scoreMeans(run.cases),
-      usage: run === null ? null : runUsage(run.cases.map((item) => item.usage)),
-      upload_results:
-        report.upload === null || event.run_id === null || run === null
+      usage:
+        run === null
           ? null
-          : run.file.upload_results,
+          : runUsage(
+              run.cases.map((item) => item.usage),
+              run.file.usage,
+            ),
+      upload_results:
+        report.upload !== null &&
+        run !== null &&
+        (event.run_id !== null || unansweredRegistration(event, run))
+          ? run.file.upload_results
+          : null,
       priced_usage: event.run_id === null ? null : (report.priced?.get(event.run_id) ?? null),
     })),
     baseline:
@@ -428,7 +460,7 @@ function evaluationLines(saved: SavedEvaluation, report: Report, view: View): st
       [
         `${counts.cases} ${plural(counts.cases, "case")}`,
         `${counts.errored} errored${errors}`,
-        ...(duration === null ? [] : [`mean ${formatDuration(duration)} per case`]),
+        ...(duration === null ? [] : [`mean ${formatRunDuration(duration)} per case`]),
       ],
       view.width,
       { indent: "  " },
@@ -465,7 +497,7 @@ function scoreLines(cases: CaseLine[], caseCount: number, view: View): string[] 
       return [
         clean(score.name),
         formatMean(score.mean),
-        `${scoredCases(cases, score.name)} of ${caseCount}`,
+        `${score.scored_cases} of ${caseCount}`,
         judged ? String(score.passed) : "—",
         judged ? String(score.failed) : "—",
       ];
@@ -479,20 +511,6 @@ function scoreLines(cases: CaseLine[], caseCount: number, view: View): string[] 
       view.width,
     ),
   ];
-}
-
-/**
- * How many cases gave a score a value its mean is over, a finite number or a boolean. Each case
- * counts once: a case can give one score name twice, and `mean_count` counts values.
- */
-function scoredCases(cases: CaseLine[], name: string): number {
-  return cases.filter((item) =>
-    item.scores.some(
-      ({ scorer_name, value }) =>
-        scorer_name === name &&
-        (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))),
-    ),
-  ).length;
 }
 
 function scoreNotes(score: ScoreMean, cases: CaseLine[]): string[] {
@@ -591,7 +609,7 @@ function verdictLines(report: Report, view: View): string[] {
     const compared = report.baselineAsked ? ", so nothing was compared" : "";
     return prose(`${what}${saved}${compared}.`);
   }
-  const notes = latestNotes(latest, report.unreadable, view);
+  const notes = latestNotes(report, view);
   if (baseline === null) {
     // A verdict without a baseline is `--baseline latest` that picked no run, or picked one it
     // can't read, and says why. That reason names the run's files, which never split.
@@ -762,6 +780,8 @@ interface MeanRow {
   name: string;
   before: number | null | undefined;
   after: number | null | undefined;
+  /** The average size of the score's values, each without its sign, in the run where it's larger. */
+  size: number;
   /**
    * Whether the score is in both runs under different scorer versions, compared as sets, so its
    * two means may measure different things.
@@ -809,6 +829,16 @@ function meanTable(baseline: SavedRun, current: SavedRun, verdict: Verdict, view
 function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
   const means = (cases: CaseLine[]) =>
     new Map(scoreMeans(cases).map(({ name, mean }) => [name, mean]));
+  const sizes = (cases: CaseLine[]) =>
+    means(
+      cases.map((item) => ({
+        ...item,
+        scores: item.scores.map((score) => ({
+          ...score,
+          value: typeof score.value === "number" ? Math.abs(score.value) : score.value,
+        })),
+      })),
+    );
   // The scorer versions a score's values carry in a run, an unversioned scorer's null among them.
   const versions = (cases: CaseLine[], name: string) =>
     new Set(
@@ -818,6 +848,8 @@ function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
     );
   const was = means(baseline);
   const now = means(current);
+  const wasSize = sizes(baseline);
+  const nowSize = sizes(current);
   return [...new Set([...now.keys(), ...was.keys()])].map((name) => {
     const old = versions(baseline, name);
     const fresh = versions(current, name);
@@ -826,6 +858,7 @@ function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
       name,
       before: was.get(name),
       after: now.get(name),
+      size: Math.max(wasSize.get(name) ?? 0, nowSize.get(name) ?? 0),
       rescored: was.has(name) && now.has(name) && differ,
     };
   });
@@ -833,28 +866,39 @@ function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
 
 /**
  * Whether a score's row shows a change: the score is in only one run, only one run has a mean for
- * it, its scorer versions differ, or its two means are {@link SAME_MEAN} or more apart. A score in
+ * it, its scorer versions differ, or its two means aren't the same ({@link sameMean}). A score in
  * both runs with no mean in either, under the same versions, is unchanged.
  */
-function isChanged({ before, after, rescored }: MeanRow): boolean {
+function isChanged({ before, after, size, rescored }: MeanRow): boolean {
   if (rescored || before === undefined || after === undefined) {
     return true;
   }
   if (before === null || after === null) {
     return before !== after;
   }
-  return Math.abs(after - before) >= SAME_MEAN;
+  return !sameMean(before, after, size);
+}
+
+/** Whether two means differ by no more than {@link SAME_MEAN} allows for scores of this size. */
+function sameMean(a: number, b: number, size: number): boolean {
+  return Math.abs(a - b) <= SAME_MEAN * Math.max(1, size);
 }
 
 /**
- * What `--baseline latest` left out on its way to the run it picked, one note for each kind: the
- * newer runs of the evaluation that didn't run every case, all of them when it picked none; the
- * evaluation's runs with no readable time, which can't be ordered; and the saved run files it
- * couldn't read, whose evaluation is unknown. The files it couldn't read are named even when no
- * one evaluation's run was looked for.
+ * What `--baseline latest` went by, then what it left out on its way to the run it picked. It went by
+ * the evaluation's name, so the run can be another file's, which the note says with when the run
+ * started. One note for each kind left out: the newer runs of the evaluation that didn't run every
+ * case, all of them when it picked none; the evaluation's runs with no readable time, which can't be
+ * ordered; and the saved run files it couldn't read, whose evaluation is unknown. The files it
+ * couldn't read are named even when no one evaluation's run was looked for.
  */
-function latestNotes(latest: LatestRun | null, unreadable: string[], view: View): string[] {
+function latestNotes({ baseline, latest, unreadable }: Report, view: View): string[] {
   const notes: string[] = [];
+  if (latest !== null && baseline !== null) {
+    notes.push(
+      `It's the latest complete run named ${clean(JSON.stringify(latest.evaluation))} from any file, started ${when(baseline.run.file.created_at)}.`,
+    );
+  }
   const partial = latest?.partial ?? [];
   if (latest !== null && partial.length > 0) {
     const newer = latest.run === null ? "" : "newer ";
@@ -886,19 +930,19 @@ function someIds(ids: readonly string[]): string {
  * How a score's mean changed from the baseline: `new version` when the score is in both runs under
  * different scorer versions, whose means then measure different things, even when neither run has
  * a mean for it; `—` when either run has no mean for it, as when the score is missing from one;
- * and otherwise the difference, signed, or `0` for means closer than {@link SAME_MEAN}.
+ * and otherwise the difference, signed, or `0` when they are the same ({@link sameMean}).
  */
-function meanChange({ before, after, rescored }: MeanRow): string {
+function meanChange({ before, after, size, rescored }: MeanRow): string {
   if (rescored) {
     return "new version";
   }
   if (before === null || before === undefined || after === null || after === undefined) {
     return "—";
   }
-  const change = after - before;
-  if (Math.abs(change) < SAME_MEAN) {
+  if (sameMean(before, after, size)) {
     return "0";
   }
+  const change = after - before;
   return `${change > 0 ? "+" : "-"}${formatMean(Math.abs(change))}`;
 }
 
@@ -944,7 +988,19 @@ function savedLines(report: Report, view: View): string[] {
           view.width,
         ),
         ...wrapLines(
-          missingResults(run).map((note) => `${indent}${note}`),
+          uploadNotes(run).map((note) => `${indent}  ${note}`),
+          view.width,
+        ),
+      );
+    }
+  }
+  // A run whose registration TraceRoot never answered has no TraceRoot run id, yet TraceRoot may
+  // have made the run, and nothing closed it.
+  for (const { event, run } of upload === null ? [] : runs) {
+    if (unansweredRegistration(event, run)) {
+      lines.push(
+        ...wrapLine(
+          `TraceRoot didn't confirm registering the run of ${clean(JSON.stringify(event.name))}, so a run may exist there that was never closed.`,
           view.width,
         ),
       );
@@ -1006,47 +1062,20 @@ function labelled(
 
 /**
  * What to run next, each command on a line of its own and spelled the way the CLI was started:
- * - without a baseline, the command that compares the next run with this one. A run that can't be
- *   a baseline, such as a sampled one, gets none. A file of several evaluations gets the command
- *   with a placeholder, because a baseline is one evaluation's run: the next run's evaluation of
- *   the same name is compared with it;
+ * - without a baseline, the command that compares the next run with this one
+ *   ({@link baselineHint});
  * - for an uploaded run, the command that reads it. It names the project, which the key check said
- *   the run went to, unless the CLI here would read the run with the upload key (see
- *   {@link Upload.readNeedsProject}): a browser login or `TRACEROOT_TOKEN` outranks
- *   `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and a read under a login needs a
- *   project. It repeats the flags that gave the key or the host, so it reads from the same host
- *   with the credential the CLI here would use.
+ *   the run went to, when the CLI here would read the run under a login (see
+ *   {@link Upload.readNeedsProject}), which needs a project. It repeats the flags that gave the key
+ *   or the host, so it reads from the same host with the credential the CLI here would use.
  */
 function nextLines(
   report: Report,
   usages: ReadonlyMap<SavedEvaluation, RunUsage>,
   view: View,
 ): string[] {
-  const { env, cwd } = view;
   const prose = (text: string): string[] => wrapLine(text, view.width);
-  const lines: string[] = [];
-  const usable =
-    report.baseline === null && report.outcome !== "interrupted"
-      ? report.runs.filter(
-          ({ run }) => run !== null && partialRunReason(run.file, "baseline") === null,
-        )
-      : [];
-  const [only] = usable;
-  if (only !== undefined) {
-    const file = clean(shellWord(displayPath(report.file, cwd)));
-    if (report.runs.length === 1) {
-      const id = clean(shellWord(only.event.local_run_id));
-      lines.push(
-        ...prose("To compare the next run with this one:"),
-        `  ${cliCommand(`evals run ${file} --baseline ${id}`, env)}`,
-      );
-    } else {
-      lines.push(
-        ...prose("To compare the next run with one of these, give its run id:"),
-        `  ${cliCommand(`evals run ${file} --baseline <run id>`, env)}`,
-      );
-    }
-  }
+  const lines = baselineHint(report, view);
   const { upload } = report;
   const uploaded = upload === null ? [] : report.runs.filter(({ event }) => event.run_id !== null);
   if (upload !== null && uploaded.length > 0) {
@@ -1062,12 +1091,113 @@ function nextLines(
           ...(upload.readNeedsProject ? [`--project ${clean(upload.projectId)}`] : []),
           ...upload.readFlags.map(clean),
         ];
-        return `  ${cliCommand(read.join(" "), env)}`;
+        return `  ${cliCommand(read.join(" "), view.env)}`;
       }),
       ...pricedLines(uploaded, report, usages, view),
     );
   }
   return lines;
+}
+
+/**
+ * The command that compares the next run with this one, for a run that was given no baseline. A run
+ * that can't be a baseline gets no command: one the verdict would refuse on its own
+ * ({@link incomparableRunReason}), such as a sampled one, or one that gives two scores of one name on
+ * a case. Nor does a run that couldn't catch a regression: one in which every case errored and no
+ * case and scorer pair passed, as when every task raised. A regression needs a pair that passed in
+ * the baseline, or a case that didn't error there. Nor does a run of an evaluation whose name another
+ * evaluation in the file shares: the next run would have two evaluations of that name, and the
+ * command refuses to pick one. A file of several evaluations gets the command with a placeholder,
+ * because a baseline is one evaluation's run: the next run's evaluation of the same name is compared
+ * with it. When only some of them can be a baseline, the summary names those.
+ *
+ * A runner that failed partway gets no command at all. Only the evaluations that finished are known,
+ * and the file's next run runs the rest too, so a name one of them repeats can't be ruled out.
+ */
+function baselineHint(report: Report, { env, cwd, width }: View): string[] {
+  if (report.baseline !== null || report.outcome === "interrupted" || report.failure !== null) {
+    return [];
+  }
+  const usable = report.runs.filter(
+    ({ event, run }) =>
+      run !== null &&
+      incomparableRunReason(run, "baseline") === null &&
+      canCatchRegression(run.cases) &&
+      report.runs.filter((other) => other.event.name === event.name).length === 1,
+  );
+  const [only] = usable;
+  if (only === undefined) {
+    return [];
+  }
+  const file = clean(shellWord(displayPath(report.file, cwd)));
+  const ids = usable.map(({ event }) => clean(shellWord(event.local_run_id)));
+  const id = usable.length === 1 ? clean(shellWord(only.event.local_run_id)) : "<run id>";
+  const command = `  ${cliCommand(`evals run ${file} --baseline ${id}`, env)}`;
+  if (report.runs.length === 1) {
+    return [...wrapLine("To compare the next run with this one:", width), command];
+  }
+  if (usable.length === report.runs.length) {
+    return [
+      ...wrapLine("To compare the next run with one of these, give its run id:", width),
+      command,
+    ];
+  }
+  const named = ids.length === 1 ? ids[0] : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;
+  const which = usable.length === 1 ? "it" : "one of them, give its run id";
+  return [
+    ...wrapLine(
+      `Only ${named} of these can be a baseline. To compare the next run with ${which}:`,
+      width,
+    ),
+    command,
+  ];
+}
+
+/**
+ * What an uploaded run's saved file says about the copy on TraceRoot: results TraceRoot may not have
+ * ({@link missingResults}), and a close it didn't confirm, which can leave the run showing as running
+ * there.
+ */
+function uploadNotes(run: SavedRun | null): string[] {
+  return [
+    ...missingResults(run),
+    ...(run?.file.upload_results.close_confirmed === false
+      ? [
+          "TraceRoot didn't confirm closing the uploaded run, so it may still show as running there.",
+        ]
+      : []),
+  ];
+}
+
+/**
+ * What an uploaded run's saved file says about results TraceRoot may not have: ones whose upload
+ * the SDK recorded as failed, which TraceRoot can still have stored if only its response was lost,
+ * and ones a cancelled run kept before TraceRoot had acknowledged them. Either way the uploaded run
+ * can show fewer cases than this one.
+ */
+function missingResults(run: SavedRun | null): string[] {
+  const { failed, unconfirmed } = run?.file.upload_results ?? { failed: 0, unconfirmed: 0 };
+  const notes: string[] = [];
+  if (failed > 0) {
+    notes.push(
+      `The SDK couldn't confirm delivery of ${failed} ${plural(failed, "result")}. The uploaded run may be missing ${failed === 1 ? "that case" : "those cases"}.`,
+    );
+  }
+  if (unconfirmed > 0) {
+    notes.push(
+      `TraceRoot hadn't confirmed ${unconfirmed} ${plural(unconfirmed, "result")} when the run stopped, so the uploaded run may be missing ${unconfirmed === 1 ? "that case" : "those cases"}.`,
+    );
+  }
+  return notes;
+}
+
+/**
+ * Whether an evaluation without a TraceRoot run id may still have a run on TraceRoot: the runner
+ * sent its registration and had no answer, which the SDK records as no run id and an unconfirmed
+ * close (`close_confirmed` false).
+ */
+function unansweredRegistration(event: EvaluationCompletedEvent, run: SavedRun | null): boolean {
+  return event.run_id === null && run !== null && !run.file.upload_results.close_confirmed;
 }
 
 /**
@@ -1092,9 +1222,9 @@ function runPricing(usage: PricedUsage | null): RunPricing {
   }
   if (isPriced(usage)) {
     const lines = pricedCostLines(usage).map(clean);
-    if ((usage.combined?.llm_calls ?? 0) === 0) return { state: "no_calls", lines };
-    const none = (usage.combined?.priced_llm_calls ?? 0) === 0;
-    return { state: none ? "unpriced" : "priced", lines };
+    // A paid tool can give a cost with no LLM call recorded, or none priced.
+    if ((usage.combined?.cost ?? null) !== null) return { state: "priced", lines };
+    return { state: (usage.combined?.llm_calls ?? 0) === 0 ? "no_calls" : "unpriced", lines };
   }
   return { state: isProcessing(usage) ? "processing" : "no_trace" };
 }
@@ -1104,9 +1234,11 @@ function runPricing(usage: PricedUsage | null): RunPricing {
  * for the runs whose LLM use table doesn't show it (see {@link estimateOf}); a run whose table does
  * gets no line here. TraceRoot prices the calls from the runs' traces, which it processes after the
  * runner ends, so a run it hasn't finished pricing is said to be still pricing, never given the cost
- * of the traces processed so far. A run TraceRoot has no trace for can't be priced, and the summary
- * says so rather than print a cost of $0. A run that wasn't read, or whose read failed or found no
- * `usage`, gets only where its cost will show.
+ * of the traces processed so far. Nor is a cost it does have said to be final: more of a trace can
+ * arrive after TraceRoot first priced it. A run TraceRoot has no trace for can't be priced, and the
+ * summary says so rather than print a cost of $0. A run that wasn't read, or whose read failed or
+ * found no `usage`, as an older server's doesn't, gets no promise of a cost: only that TraceRoot
+ * adds cost and token use once it has processed the traces, which every server does.
  */
 function pricedLines(
   uploaded: SavedEvaluation[],
@@ -1127,11 +1259,7 @@ function pricedLines(
   );
   // These speak for every command above, so they're only for when no run's table has its cost.
   if (listed.length === uploaded.length && runs.every(({ state }) => state === "not_read")) {
-    return prose(
-      one
-        ? "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them."
-        : "Once TraceRoot has processed the runs' traces, those commands show the cost it derives from them.",
-    );
+    return prose("TraceRoot adds cost and token use once it has processed the traces.");
   }
   if (listed.length === uploaded.length && runs.every(({ state }) => state === "processing")) {
     return prose(
@@ -1146,7 +1274,7 @@ function pricedLines(
     if (only.state === "no_calls") {
       const [, ...notes] = only.lines;
       return [
-        ...prose("TraceRoot recorded no LLM calls for the run."),
+        ...prose("TraceRoot has recorded no LLM calls for the run so far."),
         ...wrapLines(notes, view.width),
       ];
     }
@@ -1156,16 +1284,16 @@ function pricedLines(
       );
     }
     const [cost = "", ...notes] = only.lines;
-    const priced = only.state === "priced" ? "priced" : "couldn't price";
-    return [
-      ...prose(`TraceRoot ${priced} the run's LLM calls: ${cost}.`),
-      ...wrapLines(notes, view.width),
-    ];
+    const what =
+      only.state === "priced"
+        ? "Priced by TraceRoot so far"
+        : "TraceRoot hasn't priced any of the run's LLM calls so far";
+    return [...prose(`${what}: ${cost}.`), ...wrapLines(notes, view.width)];
   }
   // Said as priced only when at least one of the runs under it was.
   const header = runs.some(({ state }) => state === "priced")
-    ? "TraceRoot priced the runs' LLM calls:"
-    : "The runs' LLM cost:";
+    ? "Priced by TraceRoot so far:"
+    : "The runs' LLM cost so far:";
   return [
     ...prose(header),
     ...wrapLines(
@@ -1184,7 +1312,7 @@ function pricedLines(
           case "no_trace":
             return [`${name} no trace, so it can't be priced`];
           case "not_read":
-            return [`${name} cost not read; its command above shows it`];
+            return [`${name} cost not read`];
         }
       }),
       view.width,
@@ -1229,6 +1357,7 @@ function failingUnderNewVersion(changed: ChangedPair[]): NewlyFailingPair[] {
         scorer_name: pair.scorer_name,
         reason: pair.current.passed === false ? "failed" : "unjudged",
         value: pair.current.value,
+        exact_value: pair.current.exact_value,
         error: null,
       });
     }
@@ -1236,13 +1365,17 @@ function failingUnderNewVersion(changed: ChangedPair[]): NewlyFailingPair[] {
   return pairs;
 }
 
-/** What became of a pair that passed in the baseline run. */
+/**
+ * What became of a pair that passed in the baseline run. A score holding an integer past 2^53
+ * prints its exact digits, as `--json` gives them, not the nearest number.
+ */
 function failingResult(pair: NewlyFailingPair): string {
+  const value = compact(pair.exact_value ?? pair.value, VALUE_WIDTH);
   switch (pair.reason) {
     case "failed":
-      return `failed: ${compact(pair.value, VALUE_WIDTH)}`;
+      return `failed: ${value}`;
     case "unjudged":
-      return `neither passes nor fails: ${compact(pair.value, VALUE_WIDTH)}`;
+      return `neither passes nor fails: ${value}`;
     case "scorer_error":
       return `scorer raised: ${compact(pair.error, ERROR_WIDTH)}`;
     case "task_error":
@@ -1275,7 +1408,7 @@ function erroredTable(cases: ErroredCase[], view: View, indent = "  "): string[]
  * A duration as a person reads it: milliseconds under a second, seconds to three significant
  * digits under a minute, then minutes and seconds.
  */
-export function formatDuration(ms: number): string {
+export function formatRunDuration(ms: number): string {
   if (ms < 1000) {
     return `${formatMean(ms)} ms`;
   }
@@ -1307,7 +1440,7 @@ function usageLines(
   const prose = (text: string): string[] => wrapLine(text, view.width);
   const lines: string[] = [];
   if (report.elapsedMs !== null) {
-    lines.push(...prose(`The run took ${formatDuration(report.elapsedMs)} in all.`));
+    lines.push(...prose(`The run took ${formatRunDuration(report.elapsedMs)} in all.`));
   }
   const evaluations = [...usages].map(([saved, usage]) => ({
     name: saved.event.name,
@@ -1352,11 +1485,17 @@ function evaluationUsage(
   // A role's SDK figures are null when the SDK counted none of its calls and the column shows for
   // the calls TraceRoot counted; each of those cells reads `—`.
   const roles: Role[] = [{ name: "TASK", counted: task, priced: estimate?.task }];
-  if (scorers.llm_calls > 0 || (estimate?.scorers?.llm_calls ?? 0) > 0) {
+  // A scorer with no LLM call can still have a cost, from a paid tool.
+  const scorersPriced = estimate?.scorers;
+  if (
+    scorers.llm_calls > 0 ||
+    (scorersPriced?.llm_calls ?? 0) > 0 ||
+    (scorersPriced?.cost ?? null) !== null
+  ) {
     roles.push({
       name: "SCORERS",
       counted: scorers.llm_calls > 0 ? scorers : null,
-      priced: estimate?.scorers,
+      priced: scorersPriced,
     });
   }
   const counted = roles.flatMap(({ counted }) => (counted === null ? [] : [counted]));
@@ -1377,12 +1516,13 @@ function evaluationUsage(
   if (reportedCost) {
     rows.push(row("cost", (bucket) => partial(bucket, "cost", cost(bucket))));
   }
-  // Each estimated cell's bucket. A role TraceRoot recorded none of the SDK's calls for gets null,
-  // which reads unknown, not none, and so does the total, which would leave that role out.
-  const unseen = roles.some(isUnseen);
+  // Each estimated cell's bucket, with the calls the SDK counted that TraceRoot hasn't recorded.
+  const unseen = roles.map(unseenCalls);
   const priced =
-    estimate === null ? [] : roles.map((role) => (isUnseen(role) ? null : role.priced));
-  const total = estimate !== null && roles.length > 1 ? [unseen ? null : estimate.combined] : [];
+    estimate === null ? [] : roles.map((role, i) => withUnseen(role.priced, unseen[i] ?? 0));
+  const allUnseen = unseen.reduce((sum, calls) => sum + calls, 0);
+  const total =
+    estimate !== null && roles.length > 1 ? [withUnseen(estimate.combined, allUnseen)] : [];
   const estimates = [...priced, ...total];
   const cells = priced.map(estimatedCost);
   const totalCells = total.map(estimatedCost);
@@ -1395,7 +1535,7 @@ function evaluationUsage(
     estimates.some(isPartlyPriced)
   ) {
     notes.push(
-      "  A figure followed by (n of m calls) counts only those calls, so it's a lower bound.",
+      "  A figure followed by (n of m calls) leaves out the other calls, so it's a lower bound.",
     );
   }
   for (const { name, counted } of roles) {
@@ -1415,6 +1555,11 @@ function evaluationUsage(
   }
   if (estimates.some((bucket) => bucket?.state === "processing")) {
     notes.push("  Pending costs show in evals runs get once TraceRoot has priced the run.");
+  } else if (estimate !== null && (estimate.results_processed ?? 0) > 0) {
+    // Not final: more of a run's traces can arrive after TraceRoot first priced them.
+    notes.push(
+      "  The estimated cost is what TraceRoot has priced so far; evals runs get shows the latest.",
+    );
   }
   const withoutTrace = estimate === null ? null : withoutTraceNote(estimate);
   // Cells that all read `no trace` already say it.
@@ -1440,9 +1585,36 @@ interface Role {
   priced: Bucket;
 }
 
-/** Whether TraceRoot recorded none of the calls the SDK counted for a role. */
-function isUnseen({ counted, priced }: Role): boolean {
-  return priced?.state === "no_calls" && (counted?.llm_calls ?? 0) > 0;
+/**
+ * How many more calls the SDK counted for a role than TraceRoot recorded, as when the rest of a
+ * trace hasn't arrived. 0 for a role whose cell shows no cost and no count of calls, as one that is
+ * still processing.
+ */
+function unseenCalls({ counted, priced }: Role): number {
+  switch (priced?.state) {
+    case "no_calls":
+    case "unpriced":
+    case "partial":
+    case "complete":
+      return Math.max(0, (counted?.llm_calls ?? 0) - (priced.llm_calls ?? 0));
+    default:
+      return 0;
+  }
+}
+
+/**
+ * A bucket with `unseen` more calls, which TraceRoot hasn't recorded, so its cost leaves them out.
+ * One with no call recorded and no cost is null, which reads unknown, not none.
+ */
+function withUnseen(bucket: Bucket, unseen: number): Bucket {
+  if (unseen === 0 || bucket === null || bucket === undefined) {
+    return bucket;
+  }
+  const llm_calls = (bucket.llm_calls ?? 0) + unseen;
+  if ((bucket.cost ?? null) === null) {
+    return bucket.state === "no_calls" ? null : { ...bucket, llm_calls };
+  }
+  return { ...bucket, state: "partial", llm_calls };
 }
 
 /** Each saved run's LLM use, summed from its cases. A run that can't be read has none. */
@@ -1450,7 +1622,14 @@ function runUsages(runs: SavedEvaluation[]): ReadonlyMap<SavedEvaluation, RunUsa
   const usages = new Map<SavedEvaluation, RunUsage>();
   for (const saved of runs) {
     if (saved.run !== null) {
-      usages.set(saved, runUsage(saved.run.cases.map((item) => item.usage)));
+      const { cases, file } = saved.run;
+      usages.set(
+        saved,
+        runUsage(
+          cases.map((item) => item.usage),
+          file.usage,
+        ),
+      );
     }
   }
   return usages;
@@ -1483,15 +1662,18 @@ function usageSentence(usage: RunUsage, runner: EvalRunner, view: View): string[
     );
   }
   if (usage.status === "not_captured" || usage.task === null || usage.scorers === null) {
-    const setup =
+    // Each sentence names its own SDK's setups: only the Python SDK reads OTEL_SDK_DISABLED.
+    const check =
       runner.language === "python"
-        ? "traceroot.initialize(integrations=[...])"
-        : "initialize({ instrumentModules })";
-    return prose(
-      `LLM use: not captured, because the evaluation instrumented no LLM client. Call ${setup} with the evaluation's LLM clients to count their calls.`,
-    );
+        ? "Check that traceroot.initialize(integrations=[...]) instruments the evaluation's LLM clients and supports their installed versions, that the eval module doesn't call it with an API key and tracing turned on in a local run, that nothing sets up another OpenTelemetry tracer provider before or after it, and that OTEL_SDK_DISABLED isn't set."
+        : "Check that initialize({ instrumentModules }) runs before the task, instruments the evaluation's LLM clients and supports their installed versions, that the eval module doesn't call it with enabled: false, or with an API key and tracing turned on in a local run, and that nothing sets up another OpenTelemetry tracer provider or context manager before or after it.";
+    return prose(`LLM use: not captured, so this run's LLM calls aren't counted. ${check}`);
   }
-  return prose("LLM use: no call through an instrumented LLM client.");
+  return prose(
+    usage.cases === 0
+      ? "LLM use: none counted, because no case finished."
+      : "LLM use: no call through an instrumented LLM client.",
+  );
 }
 
 /**
@@ -1516,7 +1698,8 @@ function estimateOf(
  * A bucket of TraceRoot's priced cost as its table cell. A missing price is never a number: calls
  * TraceRoot couldn't price are unknown, with how many there were, a cost it hasn't priced yet is
  * pending, and a run it has no trace for says so. A cost that covers only some of the calls is
- * followed by how many.
+ * followed by how many. It can cover none: a paid tool has a cost with no LLM call priced, or none
+ * recorded.
  */
 function estimatedCost(bucket: Bucket): string {
   if (bucket === null || bucket === undefined) {
@@ -1530,16 +1713,17 @@ function estimatedCost(bucket: Bucket): string {
     case "unavailable":
       return "no trace";
     case "no_calls":
-      return "—";
     case "unpriced":
-      return `unknown (${priced} of ${calls} calls)`;
     case "partial":
     case "complete": {
-      if (bucket.cost === null || bucket.cost === undefined) {
-        return "unknown";
+      if (bucket.cost !== null && bucket.cost !== undefined) {
+        const amount = money(bucket.cost);
+        return isPartlyPriced(bucket) ? `${amount} (${priced} of ${calls} calls)` : amount;
       }
-      const amount = money(bucket.cost);
-      return isPartlyPriced(bucket) ? `${amount} (${priced} of ${calls} calls)` : amount;
+      if (bucket.state === "no_calls") {
+        return "—";
+      }
+      return bucket.state === "unpriced" ? `unknown (${priced} of ${calls} calls)` : "unknown";
     }
     default:
       return "unknown";
@@ -1547,37 +1731,17 @@ function estimatedCost(bucket: Bucket): string {
 }
 
 /**
- * Whether a bucket's cost covers some of its calls but not all of them. A bucket that is partial
- * only because some cases have no trace priced every call it recorded, so its cost carries no count.
+ * Whether a bucket has a cost that leaves out some of its calls, or all of them. A bucket that is
+ * partial only because some cases have no trace priced every call it recorded, so its cost carries
+ * no count.
  */
 function isPartlyPriced(bucket: Bucket): boolean {
   return (
-    bucket?.state === "partial" &&
+    (bucket?.state === "partial" || bucket?.state === "unpriced") &&
     bucket.cost !== null &&
     bucket.cost !== undefined &&
     (bucket.priced_llm_calls ?? 0) < (bucket.llm_calls ?? 0)
   );
-}
-
-/**
- * What an uploaded run's saved file says about results TraceRoot may not have: ones whose upload
- * failed, and ones a cancelled run kept before TraceRoot had acknowledged them. Either way the
- * uploaded run can show fewer cases than this one.
- */
-function missingResults(run: SavedRun | null): string[] {
-  const { failed, unconfirmed } = run?.file.upload_results ?? { failed: 0, unconfirmed: 0 };
-  const notes: string[] = [];
-  if (failed > 0) {
-    notes.push(
-      `  ${failed} ${plural(failed, "result")} didn't reach TraceRoot, so the uploaded run is missing ${failed === 1 ? "that case" : "those cases"}.`,
-    );
-  }
-  if (unconfirmed > 0) {
-    notes.push(
-      `  TraceRoot hadn't confirmed ${unconfirmed} ${plural(unconfirmed, "result")} when the run stopped, so the uploaded run may be missing ${unconfirmed === 1 ? "that case" : "those cases"}.`,
-    );
-  }
-  return notes;
 }
 
 /** The token rows that always print, as `—` when no call reported them. */

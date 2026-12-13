@@ -19,7 +19,8 @@
  *    then the comparison;
  * 6. for an uploaded run, one read of the cost TraceRoot priced it at and its run number, after the
  *    runner has exited and the report is built, bounded at 3 seconds, and cut short by Ctrl+C (see
- *    {@link readUploaded}).
+ *    {@link readUploaded}). The command then exits as soon as its output is written, since a read
+ *    cut off while it connects would keep the process open for seconds more.
  *
  * Everything that comes from the run or the lookup is printed through `clean()`, so an escape
  * sequence in an evaluation name, a case id or a runner's message can't act on the terminal.
@@ -54,8 +55,8 @@ import {
   type Report,
   SDK_NAMES,
   type SavedEvaluation,
-  displayPath,
   type Upload,
+  displayPath,
   notUploaded,
   renderSummary,
   toDocument,
@@ -65,6 +66,7 @@ import {
   type RunLoad,
   type SavedRun,
   type Verdict,
+  canCatchRegression,
   compareRuns,
   loadRun,
   partialRunReason,
@@ -74,6 +76,7 @@ import {
   ExitCode,
   type Writers,
   defaultWriters,
+  exitOnceWritten,
   logProgress,
   reportError,
   writeJson,
@@ -82,7 +85,7 @@ import { clean } from "../registry/enhancers/eval-reads.js";
 import { onceOption } from "../registry/flags.js";
 import { terminalColumns, wrapLine } from "../render/wrap.js";
 import { cliCommand, shellWord } from "../setup/invocation.js";
-import { makeSecret } from "../setup/secret.js";
+import { type Secret, makeSecret, redact } from "../setup/secret.js";
 import { canRedraw } from "../setup/tty.js";
 import type { StackLanguage } from "../setup/types.js";
 import { DEFAULT_HOST } from "./constants.js";
@@ -136,8 +139,8 @@ export interface UploadAccess {
    */
   readFlags: string[];
   /**
-   * Whether the command that opens an uploaded run must name the project: it must unless the CLI
-   * here would read the run with the upload key (see {@link readNeedsProject}).
+   * Whether the command that opens an uploaded run must name the project: it must when the CLI
+   * here would read the run under a login (see {@link readNeedsProject}).
    */
   readNeedsProject: boolean;
 }
@@ -156,8 +159,9 @@ const HELP = [
   "runs recorded on TraceRoot.",
   "",
   "--baseline latest compares with the evaluation's latest earlier complete run",
-  "saved here, picked once the run has finished. A run id gives a comparison that",
-  "can be repeated, as in CI.",
+  "saved here, picked once the run has finished. It goes by the evaluation's name:",
+  "a run of any file with an evaluation of that name counts. A run id gives a",
+  "comparison that can be repeated, as in CI.",
   "",
   "The regression check shows only the scores that changed when it passes, and",
   "every score when it fails or with --verbose.",
@@ -212,7 +216,7 @@ export function registerEvalsRun(evals: Command): void {
         opts: { baseline?: string; upload?: boolean; verbose?: boolean },
         command: Command,
       ) => {
-        process.exitCode = await runEvalsRun({
+        const code = await runEvalsRun({
           file,
           baseline: opts.baseline,
           json: command.optsWithGlobals().json === true,
@@ -222,6 +226,10 @@ export function registerEvalsRun(evals: Command): void {
           env: process.env,
           writers: defaultWriters,
         });
+        process.exitCode = code;
+        if (opts.upload === true) {
+          exitOnceWritten(code);
+        }
       },
     );
 }
@@ -234,43 +242,71 @@ function uploadAccess(command: Command): UploadAccess {
   const context = contextFromCommand(command);
   const key = apiKeyFromCommand(command);
   const host = context.auth.hostUrl;
+  const repeatsEnvFile = key.source === "env-file" || host.source === "env-file";
+  const envFile = command.optsWithGlobals().envFile as string | undefined;
+  // The command that opens the run reads nothing from an env file it doesn't repeat, not even a
+  // login that outranks what's set here.
+  const { credential } = repeatsEnvFile
+    ? context.auth
+    : contextFromCommand(command, { loadEnvFile: () => ({}) }).auth;
   return {
     apiKey: key.value,
     host: host.value ?? DEFAULT_HOST,
     timeoutMs: context.timeoutMs,
-    readFlags: readFlags(key.source, host, command.optsWithGlobals().envFile as string | undefined),
-    readNeedsProject: readNeedsProject(context.auth.credential),
+    readFlags: readFlags(
+      key.source,
+      host,
+      repeatsEnvFile ? envFile : undefined,
+      readsWithAnotherKey(credential, key),
+    ),
+    readNeedsProject: readNeedsProject(credential, key),
   };
 }
 
 /**
- * Whether the command that opens an uploaded run must name the project: it must unless the CLI
- * here would read the run with the upload key. The credential it would read with is the upload key
- * whenever it is an API key, since the CLI ranks the keys alike for both. A browser login or
- * `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and a read
- * under a login needs a project.
+ * Whether the command that opens an uploaded run must name the project: it must when the CLI here
+ * would read the run under a browser login or a session in `TRACEROOT_TOKEN`, which outranks
+ * `TRACEROOT_API_KEY`, the config file's key and `./.env`'s; a read under a login needs a project.
+ * A read under the upload key needs none, and neither does one under another API key, which
+ * `TRACEROOT_TOKEN` can hold: the command then asks for the upload key
+ * ({@link readsWithAnotherKey}).
  */
-function readNeedsProject(credential: ResolvedCredential): boolean {
-  return credential.kind !== "api-key";
+function readNeedsProject(credential: ResolvedCredential, uploadKey: ResolvedField): boolean {
+  return credential.value !== uploadKey.value && credential.kind !== "api-key";
+}
+
+/**
+ * Whether the CLI here would read the run with an API key other than the upload key, as when
+ * `TRACEROOT_TOKEN` holds one. Such a key reads its own project whatever `--project` says, so the
+ * command that opens the run has to ask for the upload key.
+ */
+function readsWithAnotherKey(credential: ResolvedCredential, uploadKey: ResolvedField): boolean {
+  return credential.kind === "api-key" && credential.value !== uploadKey.value;
 }
 
 /**
  * The flags a later command needs to read an uploaded run from the same host with the same key.
  * Only a flag holds for this command alone, so only the flags that gave the key or the host are
- * repeated: `--host` and `--env-file` as given, and `--api-key <key>` for a key given with
+ * repeated: `--host` and `envFile` as given, and `--api-key <key>` for a key given with
  * `--api-key`, which is never printed. A key or host from the environment, the config file or
- * `./.env` reaches the later command the same way. Whether it also needs `--project` depends on the
- * credential, not on these flags (see {@link readNeedsProject}).
+ * `./.env` reaches the later command the same way, unless another key outranks it there
+ * ({@link readsWithAnotherKey}), which `--api-key <key>` settles too. Whether it also needs
+ * `--project` depends on the credential, not on these flags (see {@link readNeedsProject}).
  */
-function readFlags(key: AuthSource, host: ResolvedField, envFile: string | undefined): string[] {
+function readFlags(
+  key: AuthSource,
+  host: ResolvedField,
+  envFile: string | undefined,
+  anotherKey: boolean,
+): string[] {
   const flags: string[] = [];
   if (host.source === "flag" && host.value !== undefined) {
     flags.push(`--host ${shellWord(host.value)}`);
   }
-  if ((key === "env-file" || host.source === "env-file") && envFile !== undefined) {
+  if (envFile !== undefined) {
     flags.push(`--env-file ${shellWord(envFile)}`);
   }
-  if (key === "flag") {
+  if (key === "flag" || anotherKey) {
     flags.push("--api-key <key>");
   }
   return flags;
@@ -292,6 +328,42 @@ function readFlags(key: AuthSource, host: ResolvedField, envFile: string | undef
  * runner couldn't be found or failed.
  */
 export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
+  try {
+    return await runAndReport(options);
+  } catch (error) {
+    throw withoutKeyInError(error, options.upload);
+  }
+}
+
+/**
+ * An error the command failed with, its message scrubbed of the upload key, as the report is
+ * ({@link withoutUploadKey}). A message can quote what the run saved, as the error for a malformed
+ * field in a run file quotes the field's value, and a scorer can put the key in one.
+ */
+function withoutKeyInError(error: unknown, upload: UploadAccess | null): unknown {
+  const key = upload?.apiKey;
+  if (key !== undefined && error instanceof Error) {
+    error.message = withoutKey(error.message, key);
+  }
+  return error;
+}
+
+/**
+ * `text` scrubbed of `key`, and of a start of it that runs into a `...` clip marker. The run-file
+ * error cuts a quoted value short, with `...`, before this sees it, so the key there can be whole
+ * but for its last characters, which a scrub of the whole key misses. A start shorter than 8
+ * characters is left, as {@link redact} leaves a key that short.
+ */
+function withoutKey(text: string, key: string): string {
+  let out = redact(text, [makeSecret(key)]);
+  for (let length = key.length - 1; length >= 8; length -= 1) {
+    out = out.split(`${key.slice(0, length)}...`).join("<redacted>...");
+  }
+  return out;
+}
+
+/** What {@link runEvalsRun} does, before its error is scrubbed of the upload key. */
+async function runAndReport(options: EvalsRunOptions): Promise<number> {
   const { cwd, env, writers } = options;
   const file = resolve(cwd, options.file);
   requireFile(file, options.file);
@@ -373,7 +445,7 @@ export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
   }
 
   Object.assign(report, await readUploaded(report));
-  print(report, options);
+  print(withoutUploadKey(report), options);
   if (failed !== null && !options.json) {
     reportError(failed, {}, writers);
   }
@@ -724,8 +796,10 @@ function compareFinished(
  * when several finished none is picked, and the reason names each one's latest earlier run, or
  * says it has none, to give by id instead. The runs this run saved are never picked, even if one
  * was listed in `earlier`. Only the run picked has its case lines read, and when it or they can't
- * be read, nothing is compared: the run is never swapped for an older one. The run picked goes into
- * the report's `baseline` once it is read, and what the search found into its `latest`.
+ * be read, nothing is compared: the run is never swapped for an older one. Nor is a run in which
+ * every case errored and nothing passed, which any run would pass against: nothing counts as
+ * compared with it ({@link canCatchRegression}). The run picked goes into the report's `baseline`
+ * once it is read, and what the search found into its `latest`.
  */
 function compareWithLatest(report: Report, runs: ReadEvaluation[], earlier: RunSnapshot): Verdict {
   const names = [...new Set(runs.map(({ event }) => event.name))];
@@ -758,7 +832,17 @@ function compareWithLatest(report: Report, runs: ReadEvaluation[], earlier: RunS
     );
   }
   report.baseline = { id: picked.id, path: picked.path, run: load.run };
-  return compareWithBaseline(report.baseline, runs, report.failure !== null);
+  const verdict = compareWithBaseline(report.baseline, runs, report.failure !== null);
+  const { cases } = load.run;
+  // The summary never offers such a run as a baseline, so `latest` doesn't pass a run against one.
+  // A run with no cases is left to the comparison.
+  if (verdict.outcome !== "not_comparable" && cases.length > 0 && !canCatchRegression(cases)) {
+    return notComparable(
+      "every case errored there and no case and scorer pair passed, so no regression could show",
+      load.run.file.artifact.payloads,
+    );
+  }
+  return verdict;
 }
 
 /**
@@ -852,7 +936,9 @@ async function readUploaded(report: Report): Promise<Pick<Report, "priced" | "ru
     return none;
   }
   const ids = report.runs.flatMap(({ event, run }) =>
-    event.run_id !== null && run?.file.close_confirmed !== false ? [event.run_id] : [],
+    event.run_id !== null && run?.file.upload_results.close_confirmed !== false
+      ? [event.run_id]
+      : [],
   );
   if (ids.length === 0) {
     return none;
@@ -890,6 +976,59 @@ function print(report: Report, options: EvalsRunOptions): void {
       verbose: options.verbose === true,
     });
   }
+}
+
+/**
+ * The report as it is printed, with every string the run gave it scrubbed of the upload key: in
+ * its runs, the baseline, the verdict and the failure. A task or scorer that calls a service with
+ * the key can raise an error that quotes it, as one quoting a request's Authorization header does,
+ * and the summary and the `--json` document print errors, case ids, names and reasons from the
+ * run. The runner's own output is scrubbed as it is written ({@link runEvalRunner}); this does the
+ * same for what the run saved. It runs before anything is formatted, so a value the summary clips
+ * can't keep part of the key either. The verdict was made from the run as saved.
+ */
+function withoutUploadKey(report: Report): Report {
+  if (report.upload === null) {
+    return report;
+  }
+  const key = report.upload.target.apiKey;
+  const secrets = [key];
+  const reason = report.verdict?.not_comparable_reason ?? null;
+  const verdict = scrubbed(report.verdict, secrets);
+  return {
+    ...report,
+    runs: scrubbed(report.runs, secrets),
+    baseline: scrubbed(report.baseline, secrets),
+    // The reason `--baseline latest` gives for a run it can't read is the run-file error, which can
+    // have cut the key short.
+    verdict:
+      verdict === null || reason === null
+        ? verdict
+        : { ...verdict, not_comparable_reason: withoutKey(reason, key.reveal()) },
+    failure: scrubbed(report.failure, secrets),
+    latest: scrubbed(report.latest, secrets),
+    // A saved run file's name can hold it too.
+    unreadable: scrubbed(report.unreadable, secrets),
+  };
+}
+
+/**
+ * A copy of plain data, as read from JSON, with each string scrubbed of `secrets`, an object's
+ * property names included: a score's value can be an object keyed by any string.
+ */
+function scrubbed<T>(value: T, secrets: readonly Secret[]): T {
+  if (typeof value === "string") {
+    return redact(value, secrets) as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item: unknown) => scrubbed(item, secrets)) as T;
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [redact(key, secrets), scrubbed(item, secrets)]),
+    ) as T;
+  }
+  return value;
 }
 
 /**
