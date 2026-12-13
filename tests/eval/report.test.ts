@@ -525,7 +525,7 @@ describe("renderSummary's LLM use", () => {
         "output tokens      246 (8 of 10 calls)",
         "total tokens       3,646 (8 of 10 calls)",
         "cached input read  1,024",
-        "  A figure followed by (n of m calls) counts only those calls, so it's a lower bound.",
+        "  A figure followed by (n of m calls) leaves out the other calls, so it's a lower bound.",
         "  These cover 1 of the run's 2 cases.",
       ].join("\n"),
     );
@@ -615,7 +615,7 @@ describe("renderSummary's LLM use", () => {
         "output tokens  8 (1 of 2 calls)   90",
         "total tokens   28 (1 of 2 calls)  1,110",
         "cost           unknown            $0.000234 (2 of 3 calls)",
-        "  A figure followed by (n of m calls) counts only those calls, so it's a lower bound.",
+        "  A figure followed by (n of m calls) leaves out the other calls, so it's a lower bound.",
         "  A cost is unknown when no call reported one.",
       ].join("\n"),
     );
@@ -1284,7 +1284,7 @@ describe.each(LANGUAGES)(
       "To read the uploaded run from the terminal:\n  traceroot evals runs get evr_1 --project p_1\n";
     const NEUTRAL_ONE = "TraceRoot adds cost and token use once it has processed the traces.\n";
     const LOWER_BOUND =
-      "  A figure followed by (n of m calls) counts only those calls, so it's a lower bound.\n";
+      "  A figure followed by (n of m calls) leaves out the other calls, so it's a lower bound.\n";
     const SO_FAR =
       "  The estimated cost is what TraceRoot has priced so far; evals runs get shows the latest.";
 
@@ -1549,16 +1549,41 @@ describe.each(LANGUAGES)(
       );
     });
 
-    it("calls a role's cost and the total unknown when TraceRoot recorded none of the calls the SDK counted", () => {
+    it("calls a role's cost unknown when TraceRoot recorded none of the calls the SDK counted, and the total a lower bound", () => {
       const noCalls: Bucket = { cost: null, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" };
       const text = summary(
         uploaded(["agent"], new Map([["evr_1", read({ scorers: noCalls, combined: TASK })]])),
       );
 
       expect(text).toContain(
-        ["estimated cost  $0.00351  unknown", "  estimated total: unknown", ""].join("\n"),
+        [
+          "estimated cost  $0.00351  unknown",
+          "  estimated total: $0.00351 (20 of 26 calls)",
+          LOWER_BOUND,
+        ].join("\n"),
       );
-      expect(text).not.toContain("estimated total: $");
+    });
+
+    it.each([
+      { found: "calls it has no price for", llm_calls: 20, state: "unpriced" as const },
+      { found: "none of the calls the SDK counted", llm_calls: 0, state: "no_calls" as const },
+    ])("gives a paid tool's cost for a role with $found", ({ llm_calls, state }) => {
+      const task: Bucket = { cost: 0.05, llm_calls, priced_llm_calls: 0, state };
+      const combined: Bucket = {
+        cost: 0.050463,
+        llm_calls: llm_calls + 6,
+        priced_llm_calls: 6,
+        state: llm_calls === 0 ? "complete" : "partial",
+      };
+      const text = summary(uploaded(["agent"], new Map([["evr_1", read({ task, combined })]])));
+
+      expect(text).toContain(
+        [
+          "estimated cost  $0.05 (0 of 20 calls)  $0.000463",
+          "  estimated total: $0.0505 (6 of 26 calls)",
+          LOWER_BOUND,
+        ].join("\n"),
+      );
     });
 
     it("gives a paid tool's cost for a role with no LLM call", () => {

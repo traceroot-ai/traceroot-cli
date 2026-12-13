@@ -1138,12 +1138,13 @@ function evaluationUsage(
   if (reportedCost) {
     rows.push(row("cost", (bucket) => partial(bucket, "cost", cost(bucket))));
   }
-  // Each estimated cell's bucket. A role TraceRoot recorded none of the SDK's calls for gets null,
-  // which reads unknown, not none, and so does the total, which would leave that role out.
-  const unseen = roles.some(isUnseen);
+  // Each estimated cell's bucket, with the calls the SDK counted that TraceRoot recorded none of.
+  const unseen = roles.map(unseenCalls);
   const priced =
-    estimate === null ? [] : roles.map((role) => (isUnseen(role) ? null : role.priced));
-  const total = estimate !== null && roles.length > 1 ? [unseen ? null : estimate.combined] : [];
+    estimate === null ? [] : roles.map((role, i) => withUnseen(role.priced, unseen[i] ?? 0));
+  const allUnseen = unseen.reduce((sum, calls) => sum + calls, 0);
+  const total =
+    estimate !== null && roles.length > 1 ? [withUnseen(estimate.combined, allUnseen)] : [];
   const estimates = [...priced, ...total];
   const cells = priced.map(estimatedCost);
   const totalCells = total.map(estimatedCost);
@@ -1156,7 +1157,7 @@ function evaluationUsage(
     estimates.some(isPartlyPriced)
   ) {
     notes.push(
-      "  A figure followed by (n of m calls) counts only those calls, so it's a lower bound.",
+      "  A figure followed by (n of m calls) leaves out the other calls, so it's a lower bound.",
     );
   }
   for (const { name, counted } of roles) {
@@ -1206,9 +1207,22 @@ interface Role {
   priced: Bucket;
 }
 
-/** Whether TraceRoot recorded none of the calls the SDK counted for a role. */
-function isUnseen({ counted, priced }: Role): boolean {
-  return priced?.state === "no_calls" && (counted?.llm_calls ?? 0) > 0;
+/** How many calls the SDK counted for a role, when TraceRoot recorded none of them; otherwise 0. */
+function unseenCalls({ counted, priced }: Role): number {
+  return priced?.state === "no_calls" ? (counted?.llm_calls ?? 0) : 0;
+}
+
+/**
+ * A bucket with `unseen` calls that TraceRoot recorded none of: its cost leaves them out, and
+ * without a cost it's null, which reads unknown, not none.
+ */
+function withUnseen(bucket: Bucket, unseen: number): Bucket {
+  if (unseen === 0 || bucket === null || bucket === undefined) {
+    return bucket;
+  }
+  return (bucket.cost ?? null) === null
+    ? null
+    : { ...bucket, state: "partial", llm_calls: (bucket.llm_calls ?? 0) + unseen };
 }
 
 /** Each saved run's LLM use, summed from its cases. A run that can't be read has none. */
@@ -1293,7 +1307,8 @@ function estimateOf(
  * A bucket of TraceRoot's priced cost as its table cell. A missing price is never a number: calls
  * TraceRoot couldn't price are unknown, with how many there were, a cost it hasn't priced yet is
  * pending, and a run it has no trace for says so. A cost that covers only some of the calls is
- * followed by how many.
+ * followed by how many. It can cover none: a paid tool has a cost with no LLM call priced, or none
+ * recorded.
  */
 function estimatedCost(bucket: Bucket): string {
   if (bucket === null || bucket === undefined) {
@@ -1307,17 +1322,17 @@ function estimatedCost(bucket: Bucket): string {
     case "unavailable":
       return "no trace";
     case "no_calls":
-      // With no LLM call recorded, what a paid tool cost.
-      return bucket.cost === null || bucket.cost === undefined ? "—" : money(bucket.cost);
     case "unpriced":
-      return `unknown (${priced} of ${calls} calls)`;
     case "partial":
     case "complete": {
-      if (bucket.cost === null || bucket.cost === undefined) {
-        return "unknown";
+      if (bucket.cost !== null && bucket.cost !== undefined) {
+        const amount = money(bucket.cost);
+        return isPartlyPriced(bucket) ? `${amount} (${priced} of ${calls} calls)` : amount;
       }
-      const amount = money(bucket.cost);
-      return isPartlyPriced(bucket) ? `${amount} (${priced} of ${calls} calls)` : amount;
+      if (bucket.state === "no_calls") {
+        return "—";
+      }
+      return bucket.state === "unpriced" ? `unknown (${priced} of ${calls} calls)` : "unknown";
     }
     default:
       return "unknown";
@@ -1325,12 +1340,13 @@ function estimatedCost(bucket: Bucket): string {
 }
 
 /**
- * Whether a bucket's cost covers some of its calls but not all of them. A bucket that is partial
- * only because some cases have no trace priced every call it recorded, so its cost carries no count.
+ * Whether a bucket has a cost that leaves out some of its calls, or all of them. A bucket that is
+ * partial only because some cases have no trace priced every call it recorded, so its cost carries
+ * no count.
  */
 function isPartlyPriced(bucket: Bucket): boolean {
   return (
-    bucket?.state === "partial" &&
+    (bucket?.state === "partial" || bucket?.state === "unpriced") &&
     bucket.cost !== null &&
     bucket.cost !== undefined &&
     (bucket.priced_llm_calls ?? 0) < (bucket.llm_calls ?? 0)
