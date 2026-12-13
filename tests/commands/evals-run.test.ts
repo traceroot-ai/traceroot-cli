@@ -2019,6 +2019,19 @@ describe("evals run --upload", () => {
         flags: `--project ${STUB_PROJECT_ID} --api-key <key>`,
       }),
     },
+    {
+      // The session in the file outranks TRACEROOT_TOKEN, but the command doesn't repeat the file.
+      given:
+        "TRACEROOT_API_KEY, with a login in the --env-file and another API key in TRACEROOT_TOKEN,",
+      access: () => {
+        write(join(project, "login.env"), "TRACEROOT_TOKEN=session-0001\n");
+        return {
+          env: { ...uploadEnv(), TRACEROOT_TOKEN: OTHER_KEY },
+          args: ["--env-file", "login.env"],
+          flags: `--project ${STUB_PROJECT_ID} --api-key <key>`,
+        };
+      },
+    },
   ])(
     "prints a command that opens the run when $given gave the key or the host",
     async (scenario) => {
