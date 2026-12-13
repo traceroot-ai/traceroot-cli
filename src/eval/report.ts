@@ -73,9 +73,11 @@ const LISTED_ERRORS = 10;
 const LISTED_IDS = 3;
 
 /**
- * How far apart two means can be and still read as the same, as a share of the larger one, or of 1
- * when both are smaller: within this is floating-point noise, as between equal means summed in
- * another order. A mean can be tiny, as a cost in dollars is, so a change far below 0.001 is real.
+ * How far apart two means can be and still read as the same, as a share of their scores' average
+ * size, or of 1 when that's smaller: within this is floating-point noise, as between equal means
+ * summed in another order. The share is of the scores, not of the mean, since scores that cancel out
+ * leave their noise in a mean near 0. A mean can be tiny, as a cost in dollars is, so a change far
+ * below 0.001 is real.
  */
 const SAME_MEAN = 1e-12;
 
@@ -236,6 +238,12 @@ export function notUploaded(runs: SavedEvaluation[]): SavedEvaluation[] {
 }
 
 /**
+ * What scores are divided by while they're summed, so a sum of huge ones stays a number. Dividing by
+ * a power of two changes no digit, so every other mean is what a plain sum gives.
+ */
+const SUM_SCALE = 2 ** 32;
+
+/**
  * Each score's mean over a run's cases, computed the way both SDKs compute the means they report:
  * a finite number or a boolean counts toward the mean, a boolean as 1 or 0, and any other value
  * only toward how many values the score got. Whether a value passed is read from its `passed`,
@@ -261,7 +269,7 @@ export function scoreMeans(cases: CaseLine[]): ScoreMean[] {
       total.count += 1;
       const value = typeof score.value === "boolean" ? Number(score.value) : score.value;
       if (typeof value === "number" && Number.isFinite(value)) {
-        total.sum += value;
+        total.sum += value / SUM_SCALE;
         total.mean_count += 1;
         if (!scored.has(score.scorer_name)) {
           scored.add(score.scorer_name);
@@ -279,7 +287,7 @@ export function scoreMeans(cases: CaseLine[]): ScoreMean[] {
   }
   return [...totals].map(([name, { sum, ...total }]) => ({
     name,
-    mean: total.mean_count === 0 ? null : sum / total.mean_count,
+    mean: total.mean_count === 0 ? null : (sum / total.mean_count) * SUM_SCALE,
     ...total,
   }));
 }
@@ -771,6 +779,8 @@ interface MeanRow {
   name: string;
   before: number | null | undefined;
   after: number | null | undefined;
+  /** The average size of the score's values, each without its sign, in the run where it's larger. */
+  size: number;
   /**
    * Whether the score is in both runs under different scorer versions, compared as sets, so its
    * two means may measure different things.
@@ -818,6 +828,16 @@ function meanTable(baseline: SavedRun, current: SavedRun, verdict: Verdict, view
 function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
   const means = (cases: CaseLine[]) =>
     new Map(scoreMeans(cases).map(({ name, mean }) => [name, mean]));
+  const sizes = (cases: CaseLine[]) =>
+    means(
+      cases.map((item) => ({
+        ...item,
+        scores: item.scores.map((score) => ({
+          ...score,
+          value: typeof score.value === "number" ? Math.abs(score.value) : score.value,
+        })),
+      })),
+    );
   // The scorer versions a score's values carry in a run, an unversioned scorer's null among them.
   const versions = (cases: CaseLine[], name: string) =>
     new Set(
@@ -827,6 +847,8 @@ function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
     );
   const was = means(baseline);
   const now = means(current);
+  const wasSize = sizes(baseline);
+  const nowSize = sizes(current);
   return [...new Set([...now.keys(), ...was.keys()])].map((name) => {
     const old = versions(baseline, name);
     const fresh = versions(current, name);
@@ -835,6 +857,7 @@ function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
       name,
       before: was.get(name),
       after: now.get(name),
+      size: Math.max(wasSize.get(name) ?? 0, nowSize.get(name) ?? 0),
       rescored: was.has(name) && now.has(name) && differ,
     };
   });
@@ -845,19 +868,19 @@ function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
  * it, its scorer versions differ, or its two means aren't the same ({@link sameMean}). A score in
  * both runs with no mean in either, under the same versions, is unchanged.
  */
-function isChanged({ before, after, rescored }: MeanRow): boolean {
+function isChanged({ before, after, size, rescored }: MeanRow): boolean {
   if (rescored || before === undefined || after === undefined) {
     return true;
   }
   if (before === null || after === null) {
     return before !== after;
   }
-  return !sameMean(before, after);
+  return !sameMean(before, after, size);
 }
 
-/** Whether two means differ by no more than {@link SAME_MEAN} allows. */
-function sameMean(a: number, b: number): boolean {
-  return Math.abs(a - b) <= SAME_MEAN * Math.max(1, Math.abs(a), Math.abs(b));
+/** Whether two means differ by no more than {@link SAME_MEAN} allows for scores of this size. */
+function sameMean(a: number, b: number, size: number): boolean {
+  return Math.abs(a - b) <= SAME_MEAN * Math.max(1, size);
 }
 
 /**
@@ -908,14 +931,14 @@ function someIds(ids: readonly string[]): string {
  * a mean for it; `—` when either run has no mean for it, as when the score is missing from one;
  * and otherwise the difference, signed, or `0` when they are the same ({@link sameMean}).
  */
-function meanChange({ before, after, rescored }: MeanRow): string {
+function meanChange({ before, after, size, rescored }: MeanRow): string {
   if (rescored) {
     return "new version";
   }
   if (before === null || before === undefined || after === null || after === undefined) {
     return "—";
   }
-  if (sameMean(before, after)) {
+  if (sameMean(before, after, size)) {
     return "0";
   }
   const change = after - before;

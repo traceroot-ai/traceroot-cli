@@ -674,6 +674,36 @@ describe("renderSummary's regression check", () => {
     expect(large).toContain("tokens  300,000   300,000  0");
   });
 
+  it("hides a mean that moves only because scores that cancel out were summed in another order", () => {
+    const run = (id: string, scores: number[]) =>
+      agent(
+        id,
+        scores.map((value) => [score("delta", value, null)]),
+      );
+    // Both sum to 0, but for the last digits 1e8 leaves no room for.
+    const text = verboseCheck(
+      judged(run(BASE_ID, [1e8, 0.1, -1e8, 0.2, -0.3]), run(NEW_ID, [0.1, 0.2, -0.3, 1e8, -1e8])),
+    );
+
+    expect(text).toMatch(/^delta .* 0$/m);
+  });
+
+  it("compares means whose sums are past the largest number", () => {
+    const run = (id: string, ...scores: number[]) =>
+      agent(
+        id,
+        scores.map((value) => [score("huge", value, null)]),
+      );
+    const changeOf = (before: number[], after: number[]) =>
+      /^huge .* (\S+)$/m.exec(
+        verboseCheck(judged(run(BASE_ID, ...before), run(NEW_ID, ...after))),
+      )?.[1];
+
+    expect(changeOf([1e308, 1e308], [1e308, 1e308])).toBe("0");
+    expect(changeOf([1e308, 1e307], [1e308, 1e308])).toMatch(/^\+4[45],?[\d,]+$/);
+    expect(changeOf([1e308, 1e308], [-1e308, -1e308])).toBe("-∞");
+  });
+
   it("tables every score on a failed check, then the pairs that newly fail", () => {
     const base = agent(BASE_ID, [
       [score("judge", true, true), score("length", 0.8, null)],
