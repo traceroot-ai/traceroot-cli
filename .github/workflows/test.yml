@@ -35,6 +35,10 @@ jobs:
         timeout-minutes: 15
         run: npm test
 
+      - name: Verify the packed skill catalog online and offline
+        timeout-minutes: 5
+        run: node tests/smoke/skills/packed.mjs
+
   evals-run-smoke:
     name: Evals run smoke
     runs-on: ubuntu-24.04

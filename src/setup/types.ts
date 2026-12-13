@@ -46,7 +46,7 @@ export interface ProjectSelection {
   projectId: string;
   projectName: string;
   workspaceId: string;
-  origin: "existing" | "created" | "from-session" | "from-flag" | "from-whoami";
+  origin: "from-session" | "from-whoami";
 }
 
 /**

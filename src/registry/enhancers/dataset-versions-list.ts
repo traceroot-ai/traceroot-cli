@@ -71,6 +71,7 @@ export function renderVersionList(
 }
 
 export const datasetVersionsList: Enhancer = {
+  description: "List published dataset versions and their case counts, newest first.",
   flags(cmd: Command): void {
     addPageFlags(cmd, "list_dataset_versions", "versions");
   },
