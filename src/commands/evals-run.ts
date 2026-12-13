@@ -241,13 +241,24 @@ export function registerEvalsRun(evals: Command): void {
 function uploadAccess(command: Command): UploadAccess {
   const context = contextFromCommand(command);
   const key = apiKeyFromCommand(command);
-  const { credential, hostUrl: host } = context.auth;
+  const host = context.auth.hostUrl;
+  const repeatsEnvFile = key.source === "env-file" || host.source === "env-file";
   const envFile = command.optsWithGlobals().envFile as string | undefined;
+  // The command that opens the run reads nothing from an env file it doesn't repeat, not even a
+  // login that outranks what's set here.
+  const { credential } = repeatsEnvFile
+    ? context.auth
+    : contextFromCommand(command, { loadEnvFile: () => ({}) }).auth;
   return {
     apiKey: key.value,
     host: host.value ?? DEFAULT_HOST,
     timeoutMs: context.timeoutMs,
-    readFlags: readFlags(key.source, host, envFile, readsWithAnotherKey(credential, key)),
+    readFlags: readFlags(
+      key.source,
+      host,
+      repeatsEnvFile ? envFile : undefined,
+      readsWithAnotherKey(credential, key),
+    ),
     readNeedsProject: readNeedsProject(credential, key),
   };
 }
@@ -275,7 +286,7 @@ function readsWithAnotherKey(credential: ResolvedCredential, uploadKey: Resolved
 /**
  * The flags a later command needs to read an uploaded run from the same host with the same key.
  * Only a flag holds for this command alone, so only the flags that gave the key or the host are
- * repeated: `--host` and `--env-file` as given, and `--api-key <key>` for a key given with
+ * repeated: `--host` and `envFile` as given, and `--api-key <key>` for a key given with
  * `--api-key`, which is never printed. A key or host from the environment, the config file or
  * `./.env` reaches the later command the same way, unless another key outranks it there
  * ({@link readsWithAnotherKey}), which `--api-key <key>` settles too. Whether it also needs
@@ -291,7 +302,7 @@ function readFlags(
   if (host.source === "flag" && host.value !== undefined) {
     flags.push(`--host ${shellWord(host.value)}`);
   }
-  if ((key === "env-file" || host.source === "env-file") && envFile !== undefined) {
+  if (envFile !== undefined) {
     flags.push(`--env-file ${shellWord(envFile)}`);
   }
   if (key === "flag" || anotherKey) {
@@ -995,6 +1006,8 @@ function withoutUploadKey(report: Report): Report {
         : { ...verdict, not_comparable_reason: withoutKey(reason, key.reveal()) },
     failure: scrubbed(report.failure, secrets),
     latest: scrubbed(report.latest, secrets),
+    // A saved run file's name can hold it too.
+    unreadable: scrubbed(report.unreadable, secrets),
   };
 }
 

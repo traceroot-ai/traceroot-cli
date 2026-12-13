@@ -36,6 +36,12 @@ export interface DurationMean {
 }
 
 /**
+ * What scores are divided by while they're summed, so a sum of huge ones stays a number. Dividing by
+ * a power of two changes no digit, so every other mean is what a plain sum gives.
+ */
+const SUM_SCALE = 2 ** 32;
+
+/**
  * Each score's mean over a run's cases, computed the way both SDKs compute the means they report:
  * a finite number or a boolean counts toward the mean, a boolean as 1 or 0, and any other value
  * only toward how many values the score got. Whether a value passed is read from its `passed`,
@@ -61,7 +67,7 @@ export function scoreMeans(cases: CaseLine[]): ScoreMean[] {
       total.count += 1;
       const value = typeof score.value === "boolean" ? Number(score.value) : score.value;
       if (typeof value === "number" && Number.isFinite(value)) {
-        total.sum += value;
+        total.sum += value / SUM_SCALE;
         total.mean_count += 1;
         if (!scored.has(score.scorer_name)) {
           scored.add(score.scorer_name);
@@ -79,7 +85,7 @@ export function scoreMeans(cases: CaseLine[]): ScoreMean[] {
   }
   return [...totals].map(([name, { sum, ...total }]) => ({
     name,
-    mean: total.mean_count === 0 ? null : sum / total.mean_count,
+    mean: total.mean_count === 0 ? null : (sum / total.mean_count) * SUM_SCALE,
     ...total,
   }));
 }

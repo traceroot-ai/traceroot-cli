@@ -2340,7 +2340,7 @@ describe("evals run --upload", () => {
     }
   });
 
-  it("keeps the key out of the reason --baseline latest gives for a run it can't read", async () => {
+  it("keeps the key out of the reason --baseline latest gives for a run it can't read, and the name of one", async () => {
     pythonProject();
     // The reason cuts the quoted value short at 57 characters, here 10 characters into the key.
     const padding = "x".repeat(45);
@@ -2353,6 +2353,7 @@ describe("evals run --upload", () => {
       run_id: "run_second",
       replace: uploadedAs("evr_stub_1"),
     });
+    write(join(project, ".traceroot", "eval", "runs", `${STUB_API_KEY}.json`), "{");
     const args = ["x_eval.py", "--upload", "--baseline", "latest"];
 
     const human = await evalsRunWith(uploadEnv(), ...args);
@@ -2360,6 +2361,7 @@ describe("evals run --upload", () => {
 
     expect(human.status).toBe(2);
     expect(human.stdout).toContain(`found ["${padding}<redacted>...`);
+    expect(human.stdout).toContain("Couldn't read a saved run file: <redacted>.\n");
     expect(machine.status).toBe(2);
     expect(json(machine.stdout)).toMatchObject({
       verdict: {
@@ -2727,6 +2729,19 @@ describe("evals run --upload", () => {
         args: [],
         flags: `--project ${STUB_PROJECT_ID} --api-key <key>`,
       }),
+    },
+    {
+      // The session in the file outranks TRACEROOT_TOKEN, but the command doesn't repeat the file.
+      given:
+        "TRACEROOT_API_KEY, with a login in the --env-file and another API key in TRACEROOT_TOKEN,",
+      access: () => {
+        write(join(project, "login.env"), "TRACEROOT_TOKEN=session-0001\n");
+        return {
+          env: { ...uploadEnv(), TRACEROOT_TOKEN: OTHER_KEY },
+          args: ["--env-file", "login.env"],
+          flags: `--project ${STUB_PROJECT_ID} --api-key <key>`,
+        };
+      },
     },
   ])(
     "prints a command that opens the run when $given gave the key or the host",
