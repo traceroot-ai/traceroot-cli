@@ -1152,7 +1152,7 @@ function evaluationUsage(
   if (reportedCost) {
     rows.push(row("cost", (bucket) => partial(bucket, "cost", cost(bucket))));
   }
-  // Each estimated cell's bucket, with the calls the SDK counted that TraceRoot recorded none of.
+  // Each estimated cell's bucket, with the calls the SDK counted that TraceRoot hasn't recorded.
   const unseen = roles.map(unseenCalls);
   const priced =
     estimate === null ? [] : roles.map((role, i) => withUnseen(role.priced, unseen[i] ?? 0));
@@ -1221,22 +1221,36 @@ interface Role {
   priced: Bucket;
 }
 
-/** How many calls the SDK counted for a role, when TraceRoot recorded none of them; otherwise 0. */
+/**
+ * How many more calls the SDK counted for a role than TraceRoot recorded, as when the rest of a
+ * trace hasn't arrived. 0 for a role whose cell shows no cost and no count of calls, as one that is
+ * still processing.
+ */
 function unseenCalls({ counted, priced }: Role): number {
-  return priced?.state === "no_calls" ? (counted?.llm_calls ?? 0) : 0;
+  switch (priced?.state) {
+    case "no_calls":
+    case "unpriced":
+    case "partial":
+    case "complete":
+      return Math.max(0, (counted?.llm_calls ?? 0) - (priced.llm_calls ?? 0));
+    default:
+      return 0;
+  }
 }
 
 /**
- * A bucket with `unseen` calls that TraceRoot recorded none of: its cost leaves them out, and
- * without a cost it's null, which reads unknown, not none.
+ * A bucket with `unseen` more calls, which TraceRoot hasn't recorded, so its cost leaves them out.
+ * One with no call recorded and no cost is null, which reads unknown, not none.
  */
 function withUnseen(bucket: Bucket, unseen: number): Bucket {
   if (unseen === 0 || bucket === null || bucket === undefined) {
     return bucket;
   }
-  return (bucket.cost ?? null) === null
-    ? null
-    : { ...bucket, state: "partial", llm_calls: (bucket.llm_calls ?? 0) + unseen };
+  const llm_calls = (bucket.llm_calls ?? 0) + unseen;
+  if ((bucket.cost ?? null) === null) {
+    return bucket.state === "no_calls" ? null : { ...bucket, llm_calls };
+  }
+  return { ...bucket, state: "partial", llm_calls };
 }
 
 /** Each saved run's LLM use, summed from its cases. A run that can't be read has none. */
