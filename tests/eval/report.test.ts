@@ -1586,6 +1586,37 @@ describe.each(LANGUAGES)(
       );
     });
 
+    it("says how many calls a cost covers when TraceRoot recorded fewer than the SDK counted", () => {
+      const task: Bucket = { cost: 0.002, llm_calls: 5, priced_llm_calls: 5, state: "complete" };
+      const unpriced: Bucket = { cost: null, llm_calls: 2, priced_llm_calls: 0, state: "unpriced" };
+      const combined: Bucket = { cost: 0.002, llm_calls: 7, priced_llm_calls: 5, state: "partial" };
+      const text = summary(
+        uploaded(["agent"], new Map([["evr_1", read({ task, scorers: unpriced, combined })]])),
+      );
+
+      expect(text).toContain(
+        [
+          "estimated cost  $0.002 (5 of 20 calls)  unknown (0 of 6 calls)",
+          "  estimated total: $0.002 (5 of 26 calls)",
+          LOWER_BOUND,
+        ].join("\n"),
+      );
+    });
+
+    it("gives a cost no count when TraceRoot recorded more calls than the SDK counted, and priced them all", () => {
+      const task: Bucket = { cost: 0.004, llm_calls: 22, priced_llm_calls: 22, state: "complete" };
+      const combined: Bucket = {
+        cost: 0.004463,
+        llm_calls: 28,
+        priced_llm_calls: 28,
+        state: "complete",
+      };
+      const text = summary(uploaded(["agent"], new Map([["evr_1", read({ task, combined })]])));
+
+      expect(text).toContain("estimated cost  $0.004  $0.000463\n  estimated total: $0.00446\n");
+      expect(text).not.toContain("lower bound");
+    });
+
     it("gives a paid tool's cost for a role with no LLM call", () => {
       const tool: Bucket = { cost: 0.04, llm_calls: 0, priced_llm_calls: 0, state: "no_calls" };
       const text = summary(
