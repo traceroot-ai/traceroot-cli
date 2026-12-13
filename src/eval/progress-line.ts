@@ -34,7 +34,7 @@ import {
  */
 const RESERVED_COLUMNS = 5;
 
-/** The fewest columns a shortened evaluation name keeps before the whole line is cut instead. */
+/** The fewest columns a shortened evaluation name keeps before it is left out instead. */
 const MIN_NAME_COLUMNS = 8;
 
 const ELLIPSIS = "…";
@@ -146,8 +146,9 @@ export function startProgressLine(options: ProgressLineOptions): ProgressLine {
 
 /**
  * The line's text, cut to fit `columns` so it never wraps: a line that wrapped would leave its
- * first row behind at every redraw. When it is too long, the evaluation's name is shortened first,
- * so the counts stay in view, and only when even a short name doesn't fit is the whole line cut.
+ * first row behind at every redraw. When it is too long, the evaluation's name is shortened, then
+ * left out, so it never pushes the counts out of view. Only a line too long without it is cut, at
+ * its end, where the elapsed time is.
  */
 export function fitLine(text: ProgressText, elapsedLabel: string, columns: number): string {
   const room = Math.max(1, columns - RESERVED_COLUMNS);
@@ -164,7 +165,7 @@ export function fitLine(text: ProgressText, elapsedLabel: string, columns: numbe
   if (forName >= MIN_NAME_COLUMNS) {
     return `${shorten(text.subject, forName)}${separator}${rest}`;
   }
-  return shorten(whole, room);
+  return shorten(rest, room);
 }
 
 /**

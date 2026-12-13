@@ -1,52 +1,39 @@
 # Python instrumentation
 
-## Initialize once, on the path that runs the application
+## Initialize once
 
-Call `traceroot.initialize()` where it runs when the application is **run** — inside the entry
-point's `if __name__ == "__main__":` block — and not at module scope. Module scope runs on import,
-and a project's test suite imports its entry point: initialize there and every test that reaches an
-instrumented function exports a trace of its own, each one indistinguishable from the
-application's afterwards. Load the env vars on that same path, beside it.
+Load the app's environment and call `traceroot.initialize()` before its first model call or observed function. For a script with a main guard, insert initialization before the existing application code inside that guard. Keep only the integrations the project uses.
 
-The order that matters is not the import order. `initialize()` has to run before the first model
-call and before the first `@observe`-decorated function runs: `@observe` starts the SDK itself when
-nothing else has, and a second `initialize()` after that is skipped with a warning, so the
-integrations named here would never be applied. Auto-instrumentation patches the provider library's
-own methods through `wrapt`, which takes effect whatever the import order — so leave the provider
-imports where they are.
+Reuse the app's environment loader if it already supplies the key. If setup selected a file, use its path relative to this module. This example assumes setup selected `.env.local` beside the script.
 
 ```python
+from pathlib import Path
+
 from dotenv import load_dotenv
 
 import traceroot
 from traceroot import Integration
 
 if __name__ == "__main__":
-    load_dotenv()
+    load_dotenv(Path(__file__).resolve().parent / ".env.local")
     traceroot.initialize(
         integrations=[
-            Integration.OPENAI,      # auto-instruments all OpenAI calls
-            Integration.LANGCHAIN,   # auto-instruments LangChain/LangGraph
-            Integration.ANTHROPIC,   # auto-instruments Anthropic calls
+            Integration.OPENAI,
+            Integration.LANGCHAIN,
+            Integration.ANTHROPIC,
         ]
-        # Use only the integrations present in the project
     )
-    main()  # whatever this entry point already does
 ```
 
-Two shapes cannot do this. A module another process imports in order to run it — uvicorn,
-gunicorn, a queue worker — has no such block, so initialize at the framework's own startup hook
-instead. And an application that needs its own credentials while it is still being imported has to
-keep the load at module scope.
+A console script calls its configured function directly. Put initialization inside that function. Under `uvicorn app:app`, use the application's lifespan startup if it runs before the first instrumented call. For Django, use `AppConfig.ready()` if it runs early enough, or the serving `asgi.py` or `wsgi.py` entry point if app imports already make instrumented calls. For prefork Celery workers, use `worker_process_init` in each child.
 
-Whatever the shape, the `__main__` block does not on its own keep the tests from exporting.
-`@observe` starts the SDK by itself whenever `TRACEROOT_API_KEY` is in the environment, however it
-got there — a shell export, a CI secret, a `load_dotenv()` some other module runs on import — so
-run the project's own checks with `TRACEROOT_ENABLED=false` in the environment
-(`TRACEROOT_ENABLED=false pytest`) so that they do not export. None of this belongs in the
-project's test configuration — not a `conftest.py`, not a fixture, not a `pytest.ini`.
+Keep the app's existing environment load order if it reads credentials during import. Run its tests with `TRACEROOT_ENABLED=false`, including tests that import the entry point or call observed functions.
 
 `TRACEROOT_API_KEY` is read from the environment automatically. No need to pass it explicitly.
+
+### Environment
+
+Do not set `TRACEROOT_ENVIRONMENT` and expect a Python service to be tagged. The SDK declares the name in `env.py` and never reads it, and `initialize()` has no `environment` argument, so `traceroot.environment` is never written. That is the attribute the backend stores. `update_current_trace(metadata={"environment": ...})` writes `traceroot.trace.metadata`. It does not set `traceroot.environment`.
 
 ### Supported integrations
 
@@ -54,6 +41,10 @@ traceroot auto-instruments many model providers and agent frameworks (OpenAI, An
 LangChain/LangGraph, and more). The installed SDK is the current list — read it with the one command below rather than fetching
 a docs page, which costs a network round trip to learn something the package already knows.
 Coverage changes over time, so don't assume a library is unsupported without looking.
+
+Until the SDK is installed there is nothing to introspect, so work from the published list at
+https://traceroot.ai/docs/integrations/overview for the analyze step only — once it is
+installed, the enum below is authoritative.
 
 Pass only the `Integration.*` members for libraries the project actually uses. The enum names
 aren't always the obvious ones (e.g. Gemini is `Integration.GOOGLE_GENAI`), so rather than
@@ -87,6 +78,13 @@ def search(query: str) -> list:
 @observe(name="async_step", type="span")
 async def async_step(input: str) -> str:
     return await process(input)
+
+# A generator keeps the span open until it is exhausted.
+# A function that returns a stream object ends the span at the return.
+@observe(name="stream", type="llm")
+def stream_answer(query: str):
+    for chunk in client.stream(query):
+        yield chunk
 ```
 
 ### `@observe` parameters
@@ -120,7 +118,7 @@ from traceroot import update_current_span, update_current_trace
 update_current_span(
     input={"query": "hello"},
     output={"response": "world"},
-    model="gpt-4o",
+    model="gpt-6-luna",
     model_parameters={"temperature": 0.7, "max_tokens": 1024},
     usage={"input_tokens": 100, "output_tokens": 50},
     prompt=[{"role": "user", "content": "hello"}],
@@ -134,7 +132,9 @@ update_current_trace(
 )
 ```
 
-## Flush in short-lived scripts
+## Flush before exit
+
+Scripts and CLIs call flush at the end. A short-lived or serverless handler returns without the process exiting, so it flushes before return. A long-running server also calls it from the SIGTERM and SIGINT handler, then exits. Python registers `atexit`, and that hook does not run on SIGTERM, so a rolling deploy drops the last batch.
 
 ```python
 if __name__ == "__main__":

@@ -71,7 +71,7 @@ import {
 import { SetupError, backendUnsupported } from "./errors.js";
 import type { RunProcess } from "./exec.js";
 import { changedSince, isPathIgnored, readGitState } from "./git.js";
-import { cliCommand, setupCommand } from "./invocation.js";
+import { cliCommand, setupCommand, shellWord } from "./invocation.js";
 import {
   buildInvocation,
   launchAgent,
@@ -127,6 +127,7 @@ import type {
 } from "./types.js";
 import {
   TROUBLESHOOTING_URL,
+  withoutControlChars,
   wizardAside,
   wizardEmphasis,
   wizardLine,
@@ -136,7 +137,6 @@ import {
   wizardStepLine,
   wizardValue,
   wizardWarn,
-  withoutControlChars,
 } from "./wizard.js";
 
 /**
@@ -910,11 +910,6 @@ const authenticate: StageDefinition = {
       timeoutMs: 15_000,
     });
     const who = await client.whoami();
-    ctx.configFile = saveCliConfig(deps, {
-      api_key: pasted,
-      host_url: host,
-      project_id: who.project_id,
-    });
     adoptKeySession(ctx, host, pasted, who, "pasted-key", () => deps.now());
     return "ok";
   },
@@ -928,9 +923,8 @@ const authenticate: StageDefinition = {
  * does not depend on where the key came from, and a second copy is a second
  * place a field can reach one route and not the other.
  *
- * The key already implies a project (traceroot keys are project-scoped today),
- * so it is recorded as the default selection. SELECT_CONTEXT may still override
- * it from `--project`.
+ * The key fixes the project. SELECT_CONTEXT checks an explicit `--project`
+ * against that identity before setup uses the key.
  */
 function adoptKeySession(
   ctx: SetupContext,
@@ -1465,7 +1459,7 @@ async function userCredentialSignIn(
     options.workspaceId,
     existing?.who.project_id,
   );
-  await confirmProjectSwitch(ctx, deps, existing, chosen.project, projects, "authenticate");
+  await confirmProjectSwitch(ctx, deps, existing, chosen, projects, "authenticate");
 
   // Two keys, because they go to two places with different rights.
   //
@@ -1486,7 +1480,7 @@ async function userCredentialSignIn(
   // earlier run wrote to its config; the application's is the one in the env
   // file read above, kept unless it belongs elsewhere or can manage keys. A first
   // run has neither, so it mints both, as it always has.
-  const projectId = chosen.project.projectId;
+  const projectId = chosen.projectId;
   const configured = await configuredCliKey(deps, host, projectId);
   const cli = configured ?? (await mintProjectKey(ctx, deps, api, projectId, "admin"));
   const kept =
@@ -1524,22 +1518,17 @@ async function userCredentialSignIn(
     host,
     uiBaseUrl: who.ui_base_url,
     userKey: key,
-    workspaceId: chosen.project.workspaceId,
+    workspaceId: chosen.workspaceId,
     workspaceName: who.workspace_name,
     via: "user-credential",
   };
-  ctx.project = {
-    ...chosen.project,
-    // "settled during authentication", which is what actually happened, and
-    // which stops SELECT_CONTEXT from asking again.
-    origin: "from-session",
-  };
+  ctx.project = chosen;
   // The application's key, not the CLI's. Everything downstream that writes a
   // credential into the repository or hands one to a child process reads this.
   ctx.credential = application;
   ctx.checkpoint.uiBaseUrl = who.ui_base_url;
   ctx.checkpoint.integrationsUrl = who.integrations_url;
-  ctx.checkpoint.workspaceId = chosen.project.workspaceId;
+  ctx.checkpoint.workspaceId = chosen.workspaceId;
   // The key the report and the closing notice are about is the one the
   // application carries, so the recorded id and hint are the application's.
   if (application.keyId !== null) {
@@ -1548,7 +1537,7 @@ async function userCredentialSignIn(
   ctx.checkpoint.projectKeyHint = application.key.hint;
   recordProject(ctx, () => deps.now());
 
-  wizardProgress(ctx, `Project ${chosen.project.projectName}.`);
+  wizardProgress(ctx, `Project ${chosen.projectName}.`);
   if (kept !== null) {
     wizardProgress(ctx, "Reusing the existing project API key.");
   }
@@ -1734,45 +1723,26 @@ const selectContext: StageDefinition = {
     ctx.project !== undefined &&
     (ctx.project.origin === "from-session" || ctx.flags.project === undefined),
   async run(ctx, deps) {
-    const session = requireSession(ctx);
+    // User sessions already chose a project during sign-in. A project key
+    // cannot list the account's projects, but whoami identified its own.
+    const project = requireProject(ctx);
     const wanted = ctx.flags.project;
-    const api = deps.createSetupApi({ host: session.host, apiKey: session.userKey.reveal() });
-
-    let projects: Awaited<ReturnType<SetupApi["listProjects"]>>;
-    try {
-      projects = await api.listProjects();
-    } catch (err) {
-      if (!(err instanceof BackendUnavailableError)) {
-        throw err;
-      }
-      // No projects API on this deployment. The credential already resolves to
-      // exactly one project, which is the only honest answer available.
-      if (ctx.project === undefined) {
-        throw backendUnsupported(
-          "select_context",
-          "Project selection",
-          `Use a project-scoped API key: \`${setupCommand()} --api-key <project key>\`.`,
-        );
-      }
-      if (
-        wanted !== undefined &&
-        wanted !== ctx.project.projectId &&
-        wanted !== ctx.project.projectName
-      ) {
-        throw backendUnsupported(
-          "select_context",
-          `Selecting the project '${wanted}'`,
-          `This deployment resolves the project from the API key. Use a key scoped to '${wanted}', or drop --project.`,
-        );
-      }
-      wizardProgress(ctx, `Project: ${ctx.project.projectName} (from the API key)`);
-      recordProject(ctx, () => deps.now());
-      return "skipped";
+    if (wanted !== undefined && wanted !== project.projectId && wanted !== project.projectName) {
+      const { host } = requireSession(ctx);
+      const authHost = deps.resolvedAuth.authHost.value ?? host;
+      const login = `${cliCommand("login")} --host ${shellWord(host)} --auth-host ${shellWord(authHost)}`;
+      throw new SetupError({
+        stage: "select_context",
+        code: "AMBIGUOUS",
+        message: `The API key belongs to project '${withoutControlChars(project.projectName)}' (${project.projectId}), which differs from --project.`,
+        remedy: [
+          "Use an API key for the project you want, or sign in with a browser.",
+          `Run \`${login}\` from an empty directory with no API key in your shell or CLI config.`,
+          "Return to this repository and rerun setup for the same host with the intended project ID. Leave out --api-key and any --env-file that supplies a key.",
+        ].join("\n"),
+      });
     }
-
-    const chosen = await chooseProject(ctx, deps, api, projects, "select_context");
-    ctx.project = { ...chosen.project, origin: chosen.origin };
-    recordProject(ctx, () => deps.now());
+    wizardProgress(ctx, `Project: ${withoutControlChars(project.projectName)} (from the API key)`);
     return "ok";
   },
 };
@@ -1927,11 +1897,8 @@ export function projectOptions(projects: readonly ProjectSummary[]): SelectOptio
  * Picks the project a repository will report to, given everything the caller
  * can already see.
  *
- * Shared by both sign-in paths because the decision is identical whichever
- * credential got us the list: honour `--project`, take the only one if there is
- * only one, offer a choice when a human is present, and refuse to guess when
- * one is not. The `stage` parameter exists so the error blames the stage the
- * user is actually in.
+ * On user sign-in, honour `--project`, take a sole project, or offer a
+ * choice when a human is present.
  *
  * A repository that already reports to a project has already answered: that
  * project is where the choice starts, and where a run with nobody to ask stays.
@@ -1954,10 +1921,7 @@ async function chooseProject(
   workspaceId?: string,
   /** The project the repository already reports to; see {@link repositoryKey}. */
   currentProjectId?: string,
-): Promise<{
-  project: { projectId: string; projectName: string; workspaceId: string };
-  origin: ProjectSelection["origin"];
-}> {
+): Promise<ProjectSelection> {
   const wanted = ctx.flags.project;
   // In an order this function defines rather than the server's. The list
   // endpoint leaves the projects inside a workspace unordered, so a row's
@@ -1966,10 +1930,11 @@ async function chooseProject(
   const projects = listed.filter((p) => p.workspace_is_demo !== true).sort(byNameThenId);
   const current = projects.find((p) => p.project_id === currentProjectId);
 
-  const summarize = (p: ProjectSummary) => ({
+  const summarize = (p: ProjectSummary): ProjectSelection => ({
     projectId: p.project_id,
     projectName: p.project_name,
     workspaceId: p.workspace_id,
+    origin: "from-session",
   });
 
   if (wanted !== undefined) {
@@ -1988,7 +1953,7 @@ async function chooseProject(
       throw new SetupError({
         stage,
         code: "AMBIGUOUS",
-        message: `More than one project is named '${wanted}'.`,
+        message: "More than one project matches --project.",
         remedy: [
           "Choose one by its id with --project:",
           ...matches.map(
@@ -2001,20 +1966,20 @@ async function chooseProject(
       throw new SetupError({
         stage,
         code: "AMBIGUOUS",
-        message: `No project named '${wanted}' was found in this workspace.`,
+        message: "No project matches --project in this workspace.",
         remedy:
           projects.length === 0
             ? "Create one in the traceroot dashboard, then rerun setup."
             : `Available projects: ${projects.map((p) => p.project_name).join(", ")}`,
       });
     }
-    return { project: summarize(match), origin: "from-flag" };
+    return summarize(match);
   }
 
   const first = projects[0];
 
   if (projects.length === 1 && first !== undefined) {
-    return { project: summarize(first), origin: "existing" };
+    return summarize(first);
   }
 
   if (first === undefined) {
@@ -2044,7 +2009,7 @@ async function chooseProject(
       name === "" ? basename(ctx.root) : name,
       targetWorkspace,
     );
-    return { project: summarize(created), origin: "created" };
+    return summarize(created);
   }
 
   if (!ctx.canPrompt) {
@@ -2053,7 +2018,7 @@ async function chooseProject(
         ctx,
         `Using project ${describeProject(current)}, which this repository already reports to.`,
       );
-      return { project: summarize(current), origin: "existing" };
+      return summarize(current);
     }
     throw new SetupError({
       stage,
@@ -2083,7 +2048,7 @@ async function chooseProject(
       message: `'${answer}' is not one of the listed projects.`,
     });
   }
-  return { project: summarize(picked), origin: "existing" };
+  return summarize(picked);
 }
 
 /**
@@ -2250,12 +2215,21 @@ const acquireProjectKey: StageDefinition = {
     const session = requireSession(ctx);
     const project = requireProject(ctx);
 
+    // Persist a pasted key only after checking that it matches --project.
+    if (session.via === "pasted-key") {
+      ctx.configFile = saveCliConfig(deps, {
+        api_key: session.userKey.reveal(),
+        host_url: session.host,
+        project_id: project.projectId,
+      });
+    }
+
     // The user's own key is already scoped to this project (the single-credential
     // shape traceroot ships today). Minting a second key would be pure noise —
     // unless the key would go over the env file's own, or is one that can
     // manage keys; see `settleSessionKey`.
     let settledEnvFile = false;
-    if (ctx.project?.origin === "from-whoami" || ctx.project?.origin === "existing") {
+    if (project.origin === "from-whoami") {
       const userKey = session.userKey;
       const client = deps.createClient({
         host: session.host,
@@ -2409,12 +2383,7 @@ async function settleSessionKey(
       ],
       "acquire_project_key",
       {
-        namedBy:
-          session.via === "flag"
-            ? "--api-key"
-            : ctx.flags.project === undefined
-              ? undefined
-              : "--project",
+        namedBy: session.via === "flag" ? "--api-key" : undefined,
         move: [
           "To move this repository to that project, pass that project's key:",
           `  ${setupCommand()} --api-key <key>`,

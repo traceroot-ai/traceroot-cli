@@ -42,6 +42,16 @@ describe("installBundledSkill", () => {
     expect(result.overwritten).toBe(false);
   });
 
+  it("installs the CLI skill from the bundled assets", () => {
+    const sourceDir = bundledSkillDir("traceroot-cli");
+    const targetDir = join(root, ".agents", "skills", "traceroot-cli");
+    const result = installBundledSkill({ sourceDir, targetDir, force: false, dryRun: false });
+    expect(result.files).toContain("SKILL.md");
+    expect(readFileSync(join(targetDir, "SKILL.md"))).toEqual(
+      readFileSync(join(sourceDir, "SKILL.md")),
+    );
+  });
+
   it("does not overwrite an existing directory without force", () => {
     const target = join(root, "skill");
     mkdirSync(target, { recursive: true });
