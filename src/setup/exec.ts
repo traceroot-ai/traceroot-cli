@@ -110,6 +110,12 @@ export interface RunProcessOptions {
   /** `inherit` hands the terminal to the child (interactive agents). */
   stdio: "inherit" | "capture";
   /**
+   * Leaves the child's stderr out of a captured `output`, for a caller that
+   * parses it: `git status` warns there about a directory it cannot open and
+   * still exits 0, and the warning would read as part of the porcelain.
+   */
+  discardStderr?: boolean;
+  /**
    * Called with each captured chunk as it arrives.
    *
    * Capture alone buffers until exit, which is useless for a long-running
@@ -431,7 +437,11 @@ export const runProcess: RunProcess = (options) =>
         detached,
         windowsVerbatimArguments: target.windowsVerbatimArguments,
         stdio: capture
-          ? [options.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"]
+          ? [
+              options.stdin === undefined ? "ignore" : "pipe",
+              "pipe",
+              options.discardStderr === true ? "ignore" : "pipe",
+            ]
           : [options.stdin === undefined ? "inherit" : "pipe", "inherit", "inherit"],
       });
     } catch {

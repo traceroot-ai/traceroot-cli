@@ -1,9 +1,16 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { runProcess } from "../../src/setup/exec.js";
 import type { IgnoreState } from "../../src/setup/git.js";
-import { isPathIgnored, parsePorcelain, withoutOwnWrites } from "../../src/setup/git.js";
+import {
+  isPathIgnored,
+  parsePorcelain,
+  readGitState,
+  withoutOwnWrites,
+} from "../../src/setup/git.js";
 
 const NUL = String.fromCharCode(0);
 
@@ -33,6 +40,52 @@ describe("reading the worktree's changed files", () => {
     const out = ` M my file.ts${NUL}`;
     expect(parsePorcelain(out)).toEqual(["my file.ts"]);
   });
+});
+
+describe("reading the worktree's state from git", () => {
+  // The machine's own git config, such as `status.showUntrackedFiles`, must not
+  // decide what this sees, and a surrounding hook's or `rebase -x`'s GIT_DIR
+  // must not point it at another repository.
+  const env = {
+    ...process.env,
+    GIT_DIR: undefined,
+    GIT_WORK_TREE: undefined,
+    GIT_INDEX_FILE: undefined,
+    GIT_COMMON_DIR: undefined,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "tr-git-state-"));
+    execFileSync("git", ["init", "-q"], { cwd: root, env });
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "does not read a warning git printed on stderr as a changed file",
+    async () => {
+      // git warns on stderr about a directory it cannot open and still exits 0.
+      // Read as part of the porcelain, the warning became a changed file named
+      // "ning: could not open directory 'locked/'…", glued to the first real
+      // record. chmod 000 has no effect on win32 or when running as root.
+      const locked = join(root, "locked");
+      mkdirSync(locked);
+      writeFileSync(join(locked, "data"), "x");
+      writeFileSync(join(root, "new.txt"), "x");
+      chmodSync(locked, 0o000);
+      try {
+        const state = await readGitState({ cwd: root, runProcess, env });
+        expect(state.changedFiles).toEqual(["new.txt"]);
+      } finally {
+        chmodSync(locked, 0o755);
+      }
+    },
+  );
 });
 
 describe("asking git whether a path is ignored", () => {
