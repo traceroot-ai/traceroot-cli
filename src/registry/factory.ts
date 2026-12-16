@@ -349,7 +349,8 @@ function coerce(prop: string, schema: ParamSchema, raw: unknown): unknown {
     return checkRange(flag, Number.parseInt(raw, 10), schema);
   }
   if (schema.type === "number") {
-    const value = Number(raw);
+    // Decimal only: `Number()` reads a blank string as 0, and hex and binary too.
+    const value = /^[-+]?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?$/i.test(raw) ? Number(raw) : Number.NaN;
     if (!Number.isFinite(value)) throw new CliError(`${flag} must be a number`, ExitCode.usage);
     return checkRange(flag, value, schema);
   }

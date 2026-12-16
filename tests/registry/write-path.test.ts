@@ -468,3 +468,50 @@ describe("boolean flags (detectors update/create)", () => {
     expect(h.body()).toMatchObject({ enabled: false, enable_rca: false });
   });
 });
+
+describe("number flags (alerts update)", () => {
+  function harness() {
+    const fake = createFakeFetch(() => jsonResponse({ id: "alert-1" }));
+    const program = buildProgram({
+      registry: {
+        fetchImpl: fake.fetchImpl,
+        writers: { out: new StringSink(), err: new StringSink() },
+      },
+    });
+    const run = (...argv: string[]) =>
+      program.parseAsync(["--api-key", "k", "--host", "https://api.test", ...argv], {
+        from: "user",
+      });
+    const body = () => JSON.parse(String(fake.calls[0]?.init.body)) as Record<string, unknown>;
+    return { fake, run, body };
+  }
+  const update = ["alerts", "update", "alert-1", "--project-id", "p-1"];
+
+  it.each([
+    ["1500", 1500],
+    ["-2.5", -2.5],
+    [".5", 0.5],
+    ["1E3", 1000],
+    ["5.", 5],
+    ["+5", 5],
+    ["1e+3", 1000],
+  ])("--threshold %j sends %j", async (value, expected) => {
+    const h = harness();
+    await h.run(...update, "--threshold", value);
+    expect(h.body().threshold).toBe(expected);
+  });
+
+  // `Number()` reads a blank string as 0, so an unset shell variable would
+  // silently set the threshold to 0; it also reads hex and binary.
+  it.each(["", "  ", "0x10", "0b101", "Infinity", "1e999"])(
+    "--threshold %j is a usage error and never dispatches",
+    async (value) => {
+      const h = harness();
+      const err = await h.run(...update, "--threshold", value).catch((e) => e);
+      expect(err).toBeInstanceOf(CliError);
+      expect((err as CliError).exitCode).toBe(ExitCode.usage);
+      expect((err as CliError).message).toBe("--threshold must be a number");
+      expect(h.fake.calls.length).toBe(0);
+    },
+  );
+});
