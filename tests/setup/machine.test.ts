@@ -46,8 +46,8 @@ import {
   runSetupMachine,
   uniqueKeyName,
 } from "../../src/setup/machine.js";
-import { AGENT_OUTPUT_PATH } from "../../src/setup/transcript.js";
 import type { TraceLister } from "../../src/setup/trace.js";
+import { AGENT_OUTPUT_PATH } from "../../src/setup/transcript.js";
 import { SETUP_STAGES, type SetupContext, type SetupFlags } from "../../src/setup/types.js";
 import { wizardEmphasis } from "../../src/setup/wizard.js";
 import { sleep } from "../../src/util/sleep.js";
@@ -2220,6 +2220,18 @@ describe("the pasted key", () => {
     });
   }
 
+  it("does not save a pasted key for a different --project", async () => {
+    pythonRepo();
+    const { deps, savedToConfig } = pastePath(KEY);
+    const { ctx } = makeCtx({ canPrompt: true, flags: { project: "p_other" } });
+
+    const result = await runSetupMachine(ctx, deps);
+
+    expect(result.error?.stage).toBe("select_context");
+    expect(savedToConfig).toEqual([]);
+    expect(existsSync(join(dir, ".env"))).toBe(false);
+  });
+
   it("saves the pasted key's project with it, over the one the config named", async () => {
     pythonRepo();
     const written: unknown[] = [];
@@ -3467,21 +3479,30 @@ describe("a repository that already reports to a project", () => {
     expect(readFileSync(join(dir, ".env"), "utf8")).toBe(ENV_WITH_KEY);
   });
 
-  it("stops a run nobody watches before a key it did not name moves the repository", async () => {
-    // A key in the CLI's config, or exported from a shell profile, was not
-    // chosen by this run.
-    pythonRepo();
-    writeFileSync(join(dir, ".env"), ENV_WITH_KEY);
-    const world = server(["tr-acme-key", TEST_ACME], ["tr-app-key", TEST_GLOBEX]);
-    const each = setupRun(world, { listed: [], auth: configKey("tr-acme-key"), canPrompt: false });
+  it.each([undefined, "test"])(
+    "keeps another project's .env key in unattended setup (--project %s)",
+    async (project) => {
+      // A key in the CLI's config, or exported from a shell profile, was not
+      // chosen by this run. A matching name can identify both projects.
+      pythonRepo();
+      writeFileSync(join(dir, ".env"), ENV_WITH_KEY);
+      const world = server(["tr-acme-key", TEST_ACME], ["tr-app-key", TEST_GLOBEX]);
+      const each = setupRun(world, {
+        listed: [],
+        auth: configKey("tr-acme-key"),
+        flags: { project },
+        canPrompt: false,
+      });
 
-    const result = await runSetupMachine(each.ctx, each.deps);
+      const result = await runSetupMachine(each.ctx, each.deps);
 
-    expect(result.error?.code).toBe("UNSAFE_OVERWRITE");
-    expect(result.error?.message).toContain("'test' in Globex (w_2)");
-    expect(result.error?.remedy).toContain("traceroot setup --api-key <key>");
-    expect(readFileSync(join(dir, ".env"), "utf8")).toBe(ENV_WITH_KEY);
-  });
+      expect(each.calls).not.toContain("listProjects");
+      expect(result.error?.code).toBe("UNSAFE_OVERWRITE");
+      expect(result.error?.message).toContain("'test' in Globex (w_2)");
+      expect(result.error?.remedy).toContain("traceroot setup --api-key <key>");
+      expect(readFileSync(join(dir, ".env"), "utf8")).toBe(ENV_WITH_KEY);
+    },
+  );
 
   it("moves it when --api-key named the key in this run, and says so", async () => {
     pythonRepo();
@@ -4084,6 +4105,11 @@ describe("a repository that already reports to a project", () => {
   });
 });
 
+/** A project admin key can mint a separate ingest key for the application. */
+function adminKeyClient() {
+  return fakeApiClient({ whoamiResult: whoami({ key_scope: "admin" }) });
+}
+
 describe("project credential", () => {
   it("reuses a valid key already in the project's .env rather than minting another", async () => {
     pythonRepo();
@@ -4091,13 +4117,8 @@ describe("project credential", () => {
     let minted = 0;
     const deps = makeDeps({
       auth: authWithKey(),
-      // Force the mint/reuse branch by making the user key resolve elsewhere.
-      client: fakeApiClient({ whoamiResult: whoami() }),
       traces: [traceRow()],
       setupApi: fakeSetupApi({
-        listProjects: async () => [
-          { project_id: "p_1", project_name: "demo", workspace_id: "w_1" },
-        ],
         listApiKeys: async () => [],
         createApiKey: async () => {
           minted += 1;
@@ -4114,46 +4135,13 @@ describe("project credential", () => {
     expect(ctx.credential?.origin).toBe("reused");
   });
 
-  it("refuses to overwrite a key that points at a different project", async () => {
-    pythonRepo();
-    writeFileSync(join(dir, ".env"), "TRACEROOT_API_KEY=tr-other-project-key-77\n");
-    const deps = makeDeps({
-      auth: authWithKey(),
-      client: fakeApiClient({
-        // The env key authenticates, but to a different project.
-        whoamiResult: async () => whoami({ project_id: "p_other", project_name: "other" }),
-      }),
-      traces: [traceRow()],
-      setupApi: fakeSetupApi({
-        listProjects: async () => [
-          { project_id: "p_1", project_name: "demo", workspace_id: "w_1" },
-          { project_id: "p_other", project_name: "other", workspace_id: "w_1" },
-        ],
-      }),
-    });
-    const { ctx } = makeCtx({ flags: { project: "demo" } });
-    const result = await runSetupMachine(ctx, deps);
-
-    expect(result.error?.code).toBe("UNSAFE_OVERWRITE");
-    expect(result.error?.message).toContain("other");
-    // By its id, which no name with a space, or a namesake, can get wrong.
-    expect(result.error?.remedy).toContain("\n  traceroot setup --project p_other\n");
-    // The file must be untouched.
-    expect(readFileSync(join(dir, ".env"), "utf8")).toContain("tr-other-project-key-77");
-  });
-
   it("mints a uniquely-named key and never prints it", async () => {
     pythonRepo();
     const deps = makeDeps({
       auth: authWithKey(),
-      client: fakeApiClient({
-        whoamiResult: async () => whoami({ project_id: "p_other" }),
-      }),
+      client: adminKeyClient(),
       traces: [traceRow()],
       setupApi: fakeSetupApi({
-        listProjects: async () => [
-          { project_id: "p_1", project_name: "demo", workspace_id: "w_1" },
-        ],
         listApiKeys: async () => [
           {
             id: "ak_0",
@@ -4193,11 +4181,8 @@ describe("project credential", () => {
     pythonRepo();
     const deps = makeDeps({
       auth: authWithKey(),
-      client: fakeApiClient({ whoamiResult: async () => whoami({ project_id: "p_other" }) }),
+      client: adminKeyClient(),
       setupApi: fakeSetupApi({
-        listProjects: async () => [
-          { project_id: "p_1", project_name: "demo", workspace_id: "w_1" },
-        ],
         listApiKeys: async () => {
           throw new BackendUnavailableError("/api/v1/public/api-keys", 404);
         },
@@ -4316,20 +4301,38 @@ describe("the credential the instrumented application will read", () => {
     expect(ctx.credentialEnvFile).toBe(join(dir, ".env"));
   });
 
-  it("writes nothing for a key already in the `.env` beside the application", async () => {
+  it.each([undefined, "p_1", "demo"])(
+    "uses the .env key without listing projects (--project %s)",
+    async (project) => {
+      pythonRepo();
+      initGit();
+      writeFileSync(join(dir, ".env"), `TRACEROOT_API_KEY=${KEY}\n`);
+      const { ctx, events } = makeCtx({ flags: { agent: "claude", project } });
+
+      const result = await runSetupMachine(ctx, configuredKeyRun(authFrom("auto-env-file")));
+
+      expect(result.error).toBeNull();
+      expect(ctx.project?.projectId).toBe("p_1");
+      // The file an application's own dotenv loader reads really does hold it —
+      // and it is now the very file this stage would have written to, so being
+      // byte-for-byte unchanged is the proof that nothing was written.
+      expect(readFileSync(join(dir, ".env"), "utf8")).toBe(`TRACEROOT_API_KEY=${KEY}\n`);
+      expect(statusOf(events, "configure_repository")).toBe("skipped");
+    },
+  );
+
+  it("rejects a different --project before changing the .env key", async () => {
     pythonRepo();
-    initGit();
     writeFileSync(join(dir, ".env"), `TRACEROOT_API_KEY=${KEY}\n`);
-    const { ctx, events } = makeCtx({ flags: { agent: "claude" } });
+    const { ctx } = makeCtx({ flags: { project: "p_other" } });
 
     const result = await runSetupMachine(ctx, configuredKeyRun(authFrom("auto-env-file")));
 
-    expect(result.error).toBeNull();
-    // The file an application's own dotenv loader reads really does hold it —
-    // and it is now the very file this stage would have written to, so being
-    // byte-for-byte unchanged is the proof that nothing was written.
+    expect(result.error?.stage).toBe("select_context");
+    expect(result.error?.code).toBe("AMBIGUOUS");
+    expect(result.error?.message).toContain("p_other");
+    expect(result.error?.remedy).toContain("traceroot login");
     expect(readFileSync(join(dir, ".env"), "utf8")).toBe(`TRACEROOT_API_KEY=${KEY}\n`);
-    expect(statusOf(events, "configure_repository")).toBe("skipped");
   });
 
   it("writes nothing for a key exported in its env-assignment form", async () => {
@@ -5049,17 +5052,12 @@ describe("the two keys a run mints", () => {
     // The two paths used to assume opposite things: one minted admin because
     // "an ingest key cannot read traces", while the other already read traces
     // with an ingest key. Both now say what they want.
-    //
-    // Reached by making `whoami` resolve a different project than the one
-    // selected, which is what sends `acquire_project_key` past its reuse fast
-    // path and into the mint.
     pythonRepo();
     const { deps, keyed } = signInRun();
     const withKey: SetupDeps = {
       ...deps,
       resolvedAuth: authWithKey("tr-user-supplied-key"),
-      createClient: () =>
-        fakeApiClient({ whoamiResult: async () => whoami({ project_id: "p_other" }) }),
+      createClient: adminKeyClient,
     };
     const { ctx } = makeCtx({ flags: { agent: "claude", project: "demo" } });
 
@@ -6643,14 +6641,9 @@ describe("resume and rerun", () => {
     let revoked = 0;
     const deps = makeDeps({
       auth: authWithKey(),
-      client: fakeApiClient({
-        whoamiResult: async () => whoami({ project_id: "p_other" }),
-      }),
+      client: adminKeyClient(),
       traces: [],
       setupApi: fakeSetupApi({
-        listProjects: async () => [
-          { project_id: "p_1", project_name: "demo", workspace_id: "w_1" },
-        ],
         listApiKeys: async () => [],
         createApiKey: async ({ name }) => ({
           id: "ak_1",
@@ -6686,14 +6679,9 @@ describe("resume and rerun", () => {
     let revoked = 0;
     const deps = makeDeps({
       auth: authWithKey(),
-      client: fakeApiClient({
-        whoamiResult: async () => whoami({ project_id: "p_other" }),
-      }),
+      client: adminKeyClient(),
       traces: [],
       setupApi: fakeSetupApi({
-        listProjects: async () => [
-          { project_id: "p_1", project_name: "demo", workspace_id: "w_1" },
-        ],
         listApiKeys: async () => [],
         createApiKey: async ({ name }) => ({
           id: "ak_1",
@@ -6726,14 +6714,9 @@ describe("resume and rerun", () => {
     let revoked: string | null = null;
     const deps = makeDeps({
       auth: authWithKey(),
-      client: fakeApiClient({
-        whoamiResult: async () => whoami({ project_id: "p_other" }),
-      }),
+      client: adminKeyClient(),
       traces: [],
       setupApi: fakeSetupApi({
-        listProjects: async () => [
-          { project_id: "p_1", project_name: "demo", workspace_id: "w_1" },
-        ],
         listApiKeys: async () => [],
         createApiKey: async ({ name }) => ({
           id: "ak_1",
@@ -8473,14 +8456,9 @@ describe("why no trace arrived", () => {
     let revoked = 0;
     const deps = makeDeps({
       auth: authWithKey(),
-      client: fakeApiClient({
-        whoamiResult: async () => whoami({ project_id: "p_other" }),
-      }),
+      client: adminKeyClient(),
       traces: [],
       setupApi: fakeSetupApi({
-        listProjects: async () => [
-          { project_id: "p_1", project_name: "demo", workspace_id: "w_1" },
-        ],
         listApiKeys: async () => [],
         createApiKey: async ({ name }) => ({
           id: "ak_1",
@@ -9464,24 +9442,13 @@ describe("where a run leaves its files", () => {
     return sub;
   }
 
-  /**
-   * Deps that reach CONFIGURE_REPOSITORY with a key to write.
-   *
-   * A credential that resolved from the user's own config never gets written to
-   * a file at all — the stage is satisfied before it runs — so a test about
-   * where the file lands has to be a test about a freshly minted key.
-   */
+  /** Deps that reach CONFIGURE_REPOSITORY with a key to write. */
   function mintingDeps(run?: SetupDeps["runProcess"]): SetupDeps {
     return makeDeps({
       auth: authWithKey(),
-      client: fakeApiClient({
-        whoamiResult: async () => whoami({ project_id: "p_other" }),
-      }),
+      client: adminKeyClient(),
       traces: [traceRow()],
       setupApi: fakeSetupApi({
-        listProjects: async () => [
-          { project_id: "p_1", project_name: "demo", workspace_id: "w_1" },
-        ],
         listApiKeys: async () => [],
         createApiKey: async ({ name }) => ({
           id: "ak_1",
