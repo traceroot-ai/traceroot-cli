@@ -31,7 +31,7 @@ import { DEFAULT_HOST } from "../../src/commands/constants.js";
 import { setupContext } from "../../src/commands/setup/run.js";
 import { loadConfigOrThrow, writeConfig as writeCliConfig } from "../../src/config/manager.js";
 import { type ResolvedAuth, resolveAuth } from "../../src/config/resolve.js";
-import { CliError, ExitCode } from "../../src/output.js";
+import { CliError, ExitCode, reportError } from "../../src/output.js";
 import { serviceArtifactDir } from "../../src/setup/artifacts.js";
 import { newCheckpoint, readCheckpoint, writeCheckpoint } from "../../src/setup/checkpoint.js";
 import { SETUP_EXIT_CODES } from "../../src/setup/errors.js";
@@ -4333,6 +4333,22 @@ describe("the credential the instrumented application will read", () => {
     expect(result.error?.message).toContain("p_other");
     expect(result.error?.remedy).toContain("traceroot login");
     expect(readFileSync(join(dir, ".env"), "utf8")).toBe(`TRACEROOT_API_KEY=${KEY}\n`);
+  });
+
+  it("redacts the active key when it is passed as --project", async () => {
+    writeFileSync(join(dir, ".env"), `TRACEROOT_API_KEY=${KEY}\n`);
+    const { ctx, out, err } = makeCtx({ json: true, flags: { project: KEY } });
+    ctx.emit = jsonEmitter(ctx.writers);
+
+    const result = await runSetupMachine(ctx, configuredKeyRun(authFrom("auto-env-file")));
+
+    expect(result.error?.code).toBe("AMBIGUOUS");
+    // Render the same error as the CLI does without --json.
+    reportError(result.error, {}, ctx.writers);
+    for (const text of [err.data, out.data, readCheckpoint(dir)?.lastError?.message]) {
+      expect(text).toContain("<redacted>");
+      expect(text).not.toContain(KEY);
+    }
   });
 
   it("writes nothing for a key exported in its env-assignment form", async () => {

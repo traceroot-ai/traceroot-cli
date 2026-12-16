@@ -90,7 +90,7 @@ import {
   resolveSdkVersion,
   sdkPackageFor,
 } from "./sdk.js";
-import { type Secret, makeSecret } from "./secret.js";
+import { type Secret, makeSecret, redact } from "./secret.js";
 import { type SelectFn, type SelectOption, interactiveSelect } from "./select.js";
 import { type LineSpinner, startLineSpinner } from "./spinner.js";
 import {
@@ -1728,10 +1728,11 @@ const selectContext: StageDefinition = {
     const project = requireProject(ctx);
     const wanted = ctx.flags.project;
     if (wanted !== undefined && wanted !== project.projectId && wanted !== project.projectName) {
+      const safeWanted = redact(withoutControlChars(wanted), [requireSession(ctx).userKey]);
       throw new SetupError({
         stage: "select_context",
         code: "AMBIGUOUS",
-        message: `The API key belongs to project '${withoutControlChars(project.projectName)}' (${project.projectId}), but --project requested '${withoutControlChars(wanted)}'.`,
+        message: `The API key belongs to project '${withoutControlChars(project.projectName)}' (${project.projectId}), but --project requested '${safeWanted}'.`,
         remedy: `Use the requested project's API key, or run \`${cliCommand("login")}\` without an API key and retry setup.`,
       });
     }
