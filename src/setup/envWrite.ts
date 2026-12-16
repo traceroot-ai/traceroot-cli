@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_HOST } from "../commands/constants.js";
+import { parseEnvValue } from "../config/envFile.js";
 
 /**
  * Writing the project credential into a dotenv file.
@@ -203,14 +204,7 @@ export function upsertEnvContent(
       continue;
     }
     present.add(key);
-    const currentRaw = (match?.[2] ?? "").trim();
-    const current =
-      currentRaw.length >= 2 &&
-      currentRaw[0] === currentRaw[currentRaw.length - 1] &&
-      (currentRaw[0] === '"' || currentRaw[0] === "'")
-        ? currentRaw.slice(1, -1)
-        : currentRaw;
-    if (current === desired) {
+    if (parseEnvValue(match?.[2] ?? "") === desired) {
       continue; // already correct — not a write
     }
     lines[i] = `${key}=${quoteIfNeeded(desired)}`;
