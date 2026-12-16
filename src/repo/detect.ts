@@ -22,6 +22,7 @@ export interface RepoDetection {
 const LOCKFILE_MANAGERS: ReadonlyArray<[string, PackageManager]> = [
   ["pnpm-lock.yaml", "pnpm"],
   ["yarn.lock", "yarn"],
+  ["bun.lock", "bun"],
   ["bun.lockb", "bun"],
   ["package-lock.json", "npm"],
   ["uv.lock", "uv"],
