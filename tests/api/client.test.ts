@@ -129,6 +129,29 @@ describe("HTTP status → exit-code class", () => {
     expect((err as CliError).exitCode).toBe(ExitCode.network);
   });
 
+  it("maps a malformed JSON body on a 2xx to the internal exit code, naming the host", async () => {
+    const { client } = clientWith(() => new Response("<!DOCTYPE html>", { status: 200 }));
+    const err = await client.whoami().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CliError);
+    expect((err as CliError).exitCode).toBe(ExitCode.internal);
+    expect((err as CliError).message).toBe("request to https://h returned invalid JSON");
+  });
+
+  it("maps a 2xx body that fails to stream to the network exit code", async () => {
+    // The connection drops after the headers: a transport fault a retry can
+    // fix, not a malformed response.
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new TypeError("terminated"));
+      },
+    });
+    const { client } = clientWith(() => new Response(body, { status: 200 }));
+    const err = await client.whoami().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CliError);
+    expect((err as CliError).exitCode).toBe(ExitCode.network);
+    expect((err as CliError).message).toBe("request to https://h failed: terminated");
+  });
+
   it("rejects a bad host at construction with the usage exit code", () => {
     const fake = createFakeFetch(() => jsonResponse({}));
     const err = ((): unknown => {
@@ -156,6 +179,20 @@ describe("never leaks the api key", () => {
     expect(err).toBeInstanceOf(CliError);
     const e = err as CliError;
     expect(e.message).not.toContain(API_KEY);
+    expect(String(e)).not.toContain(API_KEY);
+  });
+
+  it("keeps the key out of a CliError for a body that fails to stream", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new TypeError(`boom ${API_KEY}`));
+      },
+    });
+    const { client } = clientWith(() => new Response(body, { status: 200 }));
+    const err = await client.whoami().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CliError);
+    const e = err as CliError;
+    expect(e.message).toBe("request to https://h failed: boom <redacted>");
     expect(String(e)).not.toContain(API_KEY);
   });
 
