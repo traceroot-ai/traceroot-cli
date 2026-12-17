@@ -22,9 +22,7 @@ jobs:
       - run: npm ci
 
       - name: OpenAPI codegen drift check
-        # Skipped on early branches that don't vendor the schema yet; runs once
-        # the codegen:check script exists.
-        run: npm run codegen:check --if-present
+        run: npm run codegen:check
 
       - name: Typecheck (source and tests)
         # `tsconfig.json` is the build and excludes `tests`; the second pass,
