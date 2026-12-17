@@ -138,7 +138,7 @@ export interface RunProcessOptions {
 
 export interface RunProcessResult {
   exitCode: number;
-  /** Combined stdout+stderr; empty when `stdio` is `inherit`. */
+  /** Combined stdout+stderr (stdout only with `discardStderr`); empty when `stdio` is `inherit`. */
   output: string;
   durationMs: number;
   timedOut: boolean;
