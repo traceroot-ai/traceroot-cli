@@ -5,15 +5,11 @@ OpenAPI schema. `openapi.json` is the ONLY cross-repo artifact; nothing in the
 build graph imports the backend.
 
 - Backend source: `backend/rest/openapi/public.json`
-- Backend commit: `8de2bea58` (branch `main`)
-- sha256(openapi.json): `508a8e7ca2aa5b9c43276cd61bdb8c929289eb023e007d2a60bdc0df06d53e28`
-- Vendored on: 2026-09-24
+- Backend commit: [`68dd3f4d27143d15c3ce1faddd144f58db262b40`](https://github.com/traceroot-ai/traceroot/commit/68dd3f4d27143d15c3ce1faddd144f58db262b40) (branch `main`, merge of #3797)
+- sha256(openapi.json): `ed3e30a54232b6d6da85eb6c71c7b4acd0312be6b6e8dd1baf556868c6791322`
+- Vendored on: 2026-12-11
 
-A straight copy of backend `main`, taken after the evaluation reads merged (traceroot-ai/traceroot#2262,
-#2263 and the listing reads in #2340) and after `@traceroot-ai/tools@0.5.0` was published from it. The
-seven evaluation read paths — `/datasets`, `/datasets/{dataset_id}`, `/datasets/{dataset_id}/versions`,
-`/dataset-versions/{version_id}`, `/evaluation-runs/{run_id}`, `/evaluations` and `/evaluation-runs` —
-are in it, and the registry this matches is the published 0.5.0 with its 50 tools.
+This snapshot includes the server-owned `integrations_url` for `GET /api/v1/public/whoami` from [backend PR #3797](https://github.com/traceroot-ai/traceroot/pull/3797).
 
 ## Refresh
 

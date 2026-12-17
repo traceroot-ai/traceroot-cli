@@ -12,7 +12,10 @@ type Ok200<Op> = Op extends {
   ? B
   : never;
 
-export type Whoami = Ok200<paths["/api/v1/public/whoami"]["get"]>;
+// Older and self-hosted servers omit integrations_url.
+export type Whoami = Omit<Ok200<paths["/api/v1/public/whoami"]["get"]>, "integrations_url"> & {
+  integrations_url?: string;
+};
 export type TraceList = Ok200<paths["/api/v1/public/traces"]["get"]>;
 export type TraceDetail = Ok200<paths["/api/v1/public/traces/{trace_id}"]["get"]>;
 export type TraceExport = Ok200<paths["/api/v1/public/traces/{trace_id}/export"]["get"]>;
@@ -27,6 +30,19 @@ export type EvaluationList = Ok200<paths["/api/v1/public/evaluations"]["get"]>;
 export type EvaluationRunList = Ok200<paths["/api/v1/public/evaluation-runs"]["get"]>;
 export type FindingList = Ok200<paths["/api/v1/public/detectors/findings"]["get"]>;
 export type FindingDetail = Ok200<paths["/api/v1/public/detectors/findings/{finding_id}"]["get"]>;
+export type SignalList = Ok200<paths["/api/v1/public/signals"]["get"]>;
+export type SignalDetail = Ok200<paths["/api/v1/public/signals/{signal_id}"]["get"]>;
+export type LoopList = Ok200<paths["/api/v1/public/loops"]["get"]>;
+export type LoopDetail = Ok200<paths["/api/v1/public/loops/{loop_id}"]["get"]>;
+export type LoopRunList = Ok200<paths["/api/v1/public/loops/{loop_id}/runs"]["get"]>;
+export type LoopRun = Ok200<paths["/api/v1/public/loops/{loop_id}/runs/{run_id}"]["get"]>;
+export type LoopMemory = Ok200<paths["/api/v1/public/loop-memory"]["get"]>;
+export type LoopCreated = Ok200<paths["/api/v1/public/loops"]["post"]>;
+export type LoopUpdated = Ok200<paths["/api/v1/public/loops/{loop_id}"]["patch"]>;
+export type LoopDeleted = Ok200<paths["/api/v1/public/loops/{loop_id}"]["delete"]>;
+export type LoopRunQueued = Ok200<paths["/api/v1/public/loops/{loop_id}/runs"]["post"]>;
+export type DashboardList = Ok200<paths["/api/v1/public/dashboards"]["get"]>;
+export type DashboardDetail = Ok200<paths["/api/v1/public/dashboards/{dashboard_id}"]["get"]>;
 export type DetectorList = Ok200<paths["/api/v1/public/detectors"]["get"]>;
 export type WorkspaceList = Ok200<paths["/api/v1/public/workspaces"]["get"]>;
 export type SqlResult = Ok200<paths["/api/v1/public/sql"]["post"]>;
@@ -84,10 +100,10 @@ function isErrorBody(value: unknown): value is ErrorBody {
 
 /**
  * Classifies a non-2xx HTTP status into a CLI exit-code class so scripts can tell
- * re-auth (401/403) from give-up (404) from fix-your-input (400/422) from an
- * unexpected server error. Anything else (5xx, other 4xx) is treated as
- * internal (1). Shared with the registry executor so the exit-code contract has
- * exactly one definition.
+ * re-auth (401/403) from give-up (404) from fix-your-input (400/422) from a state
+ * conflict (409) from an unexpected server error. Anything else (5xx, other 4xx)
+ * is treated as internal (1). Shared with the registry executor so the exit-code
+ * contract has exactly one definition.
  */
 export function exitCodeForStatus(status: number): number {
   if (status === 401 || status === 403) {
@@ -110,6 +126,14 @@ export function exitCodeForStatus(status: number): number {
   // and spends the next budget too.
   if (status === 429) {
     return ExitCode.network;
+  }
+  // The request was well-formed but collides with current state (a taken name, a
+  // reached limit, a status that moved since the read). Not `usage`: the input is
+  // valid and the same flags can succeed once the state changes; the remedy is to
+  // change what was asked for (another name) or that state, since an immediate
+  // retry fails the same way. Not `internal`: nothing is broken.
+  if (status === 409) {
+    return ExitCode.conflict;
   }
   return ExitCode.internal;
 }

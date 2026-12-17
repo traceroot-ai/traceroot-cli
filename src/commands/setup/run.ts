@@ -33,7 +33,7 @@ import {
   setupRoot,
   writeCheckpoint,
 } from "../../setup/checkpoint.js";
-import { skippedTraceNotice, tracesNotice } from "../../setup/ending.js";
+import { integrationsNotice, skippedTraceNotice, tracesNotice } from "../../setup/ending.js";
 import type { SetupError } from "../../setup/errors.js";
 import {
   STAGE_LABELS,
@@ -101,21 +101,21 @@ export function closingLine(result: SetupResult, ending: SetupEnding = {}): stri
       ? "Setup stopped."
       : `Setup stopped at: ${STAGE_LABELS[stage].toLowerCase()}.`;
   }
-  // Scoped, because what finished is scoped. This said "TraceRoot setup
+  // Scoped, because what finished is scoped. This said "traceroot setup
   // complete." one line under a block that had just told the user their
   // production environment still needs the key — a line that claims the whole
   // job is done directly above the half that is not. The run configured this
   // machine; that is the thing to claim, and naming it as local is also what
   // leaves the production block above it legible as the rest.
   if (result.trace !== null) {
-    return "TraceRoot local setup complete.";
+    return "traceroot local setup complete.";
   }
   // Two different endings share "ok, and no trace", and the frame must not
   // describe one as the other. A user who stopped the wait themselves has a
   // finished run; a run that stopped before the wait has work outstanding, and
   // "paused" is the word for that one only.
   return ending.traceWaitSkipped === true
-    ? "TraceRoot local setup complete — no trace seen yet."
+    ? "traceroot local setup complete — no trace seen yet."
     : `Setup paused — rerun \`${setupCommand()} --resume\` to finish.`;
 }
 
@@ -358,7 +358,7 @@ export async function runSetup(deps: RunSetupDeps): Promise<SetupResult> {
       // success, and only the half the closing line does not: that line already
       // says to rerun with `--resume`, and a third copy of it is noise.
       //
-      // "No TraceRoot in it" only in the run that made the hand-over. On a
+      // "No traceroot in it" only in the run that made the hand-over. On a
       // resume the user may have done the task, with `initialize()` in a module
       // the entry point imports where detection cannot see it, so that claim
       // would be false — and the steps are no longer "above".
@@ -366,7 +366,7 @@ export async function runSetup(deps: RunSetupDeps): Promise<SetupResult> {
       const runTask = task === null ? null : runTaskSentence(ctx, task, false);
       const said =
         ctx.handedOverThisRun === true
-          ? `No trace yet: setup changed no code, so the service has no TraceRoot in it. ${runTask === null ? "Apply the steps above." : `${runTask}.`}`
+          ? `No trace yet: setup changed no code, so the service has no traceroot in it. ${runTask === null ? "Apply the steps above." : `${runTask}.`}`
           : runTask === null
             ? "No trace yet, and setup cannot tell whether the manual steps were applied. Apply them if not, or run your application once if so."
             : `No trace yet, and setup cannot tell whether the task was done. ${runTask} if not, or run your application once if so.`;
@@ -375,7 +375,7 @@ export async function runSetup(deps: RunSetupDeps): Promise<SetupResult> {
       // The other way to end without a trace: the user stopped the wait. The
       // sentence above is the wrong one for it twice over — it tells somebody
       // who just watched an agent instrument their service that it has no
-      // TraceRoot in it, and sends them off to do an instrumentation task that
+      // traceroot in it, and sends them off to do an instrumentation task that
       // is already done.
       wizardNote(
         writers,
@@ -385,13 +385,9 @@ export async function runSetup(deps: RunSetupDeps): Promise<SetupResult> {
     }
   }
 
-  // The two blocks that close a successful run, in the order a user acts on
-  // them: this machine first, then everywhere else. Only for a run that
-  // actually got a trace — telling someone how to deploy an instrumentation
-  // that has not been shown to work yet is premature.
-  //
-  // Printed, not acknowledged. The trace is the confirmation a keypress would
-  // ask for, and nothing branched on the answer to either question.
+  // Close a run that received a trace with the trace link, the workspace
+  // Integrations link when available, and production guidance, in that order.
+  // The trace confirms local setup, so these notices need no acknowledgement.
   if (!json && result.ok && result.trace !== null) {
     wizardNote(
       writers,
@@ -401,6 +397,11 @@ export async function runSetup(deps: RunSetupDeps): Promise<SetupResult> {
       ),
       { settled: true },
     );
+    if (result.checkpoint.integrationsUrl)
+      wizardNote(writers, integrationsNotice(result.checkpoint.integrationsUrl, writers.err), {
+        settled: true,
+      });
+
     const production = productionNotice({
       language: result.checkpoint.service?.language ?? null,
       // Where the key actually is, asked of the machine rather than assembled

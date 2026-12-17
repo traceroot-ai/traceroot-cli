@@ -101,7 +101,42 @@ export const PLACEMENTS: Record<string, Placement> = {
   list_evaluations: { kind: "command", path: ["evals", "list"] },
   list_evaluation_runs: { kind: "command", path: ["evals", "runs", "list"] },
   get_evaluation_run: { kind: "command", path: ["evals", "runs", "get"] },
+  list_signals: { kind: "command", path: ["signals", "list"] },
+  get_signal: { kind: "command", path: ["signals", "get"] },
+  set_signal_status: {
+    kind: "internal",
+    note: "no CLI surface until 'signals status' exists, so a signal is resolved or reopened in the web app; the one write exempt from being a command",
+  },
+  list_loops: { kind: "command", path: ["loops", "list"] },
+  get_loop: { kind: "command", path: ["loops", "get"] },
+  create_loop: { kind: "command", path: ["loops", "create"] },
+  update_loop: { kind: "command", path: ["loops", "update"] },
+  set_loop_status: { kind: "command", path: ["loops", "status"] },
+  delete_loop: { kind: "command", path: ["loops", "delete"] },
+  run_loop: { kind: "command", path: ["loops", "run"] },
+  list_loop_runs: { kind: "command", path: ["loops", "runs", "list"] },
+  get_loop_run: { kind: "command", path: ["loops", "runs", "get"] },
+  list_loop_memory: { kind: "command", path: ["loops", "memory"] },
 };
+
+/**
+ * Flags whose name differs from the field's kebab-case spelling, keyed by field.
+ * Commander reads any flag that starts with `--no-` as switching another flag
+ * off, so a field named `no_*` cannot keep its derived spelling; the factory
+ * refuses to register one that has no entry here. The derived spelling is still
+ * accepted as a hidden alias, so a flag guessed from the API field works too.
+ */
+export const FLAG_NAMES: Record<string, string> = {
+  no_data_mode: "on-no-data",
+  dry_run: "summary-only",
+};
+
+/**
+ * Fields whose derived flag is refused rather than kept as an alias, because it would
+ * mean something else: `--dry-run` previews a command, but a Loop's `dry_run` is a
+ * setting, and the command that sets it still creates or edits the Loop.
+ */
+export const REFUSED_FLAGS: ReadonlySet<string> = new Set(["dry_run"]);
 
 /**
  * Group commands in `--help` order, with the description each group shows.
@@ -114,6 +149,9 @@ export const GROUPS: Record<string, string> = {
   traces: "Work with traces",
   detectors: "Work with detectors",
   findings: "Work with detector findings",
+  signals: "Work with signals: the recurring problems detector findings are grouped into",
+  loops: "Work with Loops: scheduled agents that read your traces and record findings as signals",
+  "loops runs": "Read a Loop's recorded runs",
   alerts: "Work with threshold alerts",
   dashboards: "Work with dashboards",
   widgets: "Work with dashboard widgets",
@@ -121,5 +159,5 @@ export const GROUPS: Record<string, string> = {
   datasets: "Work with evaluation datasets",
   "datasets versions": "Work with a dataset's published versions",
   evals: "Work with evaluations",
-  "evals runs": "Read recorded evaluation runs",
+  "evals runs": "Read evaluation runs recorded on TraceRoot",
 };

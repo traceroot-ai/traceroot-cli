@@ -95,6 +95,8 @@ describe("buildProgram", () => {
       "traces",
       "detectors",
       "findings",
+      "signals",
+      "loops",
       "alerts",
       "dashboards",
       "widgets",

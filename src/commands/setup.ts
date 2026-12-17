@@ -20,6 +20,7 @@ import { createTokenProvider } from "../auth/token.js";
 import { configPath } from "../config/manager.js";
 import { MAX_TIMEOUT_MS } from "../context.js";
 import { CliError, ExitCode, defaultWriters } from "../output.js";
+import { meetsNodeFloor } from "../util/index.js";
 import { runDoctor } from "./doctor.js";
 import { contextFromCommand } from "./shared.js";
 
@@ -114,24 +115,6 @@ export function resolveServiceOption(command: Command): string | undefined {
  */
 export const MIN_SETUP_NODE = "20.12.0";
 
-/** `major.minor.patch` as numbers, ignoring any pre-release suffix. */
-function versionTriple(version: string): [number, number, number] {
-  const part = (index: number): number => {
-    const value = Number.parseInt(version.split(".")[index] ?? "", 10);
-    return Number.isFinite(value) ? value : 0;
-  };
-  return [part(0), part(1), part(2)];
-}
-
-/** Whether `version` is at least `floor`, both `major.minor.patch`. */
-export function meetsNodeFloor(version: string, floor: string): boolean {
-  const [haveMajor, haveMinor, havePatch] = versionTriple(version);
-  const [needMajor, needMinor, needPatch] = versionTriple(floor);
-  if (haveMajor !== needMajor) return haveMajor > needMajor;
-  if (haveMinor !== needMinor) return haveMinor > needMinor;
-  return havePatch >= needPatch;
-}
-
 /**
  * Rejects a runtime that cannot load the wizard, before anything tries to.
  *
@@ -155,7 +138,7 @@ export function requireSetupNode(version: string = process.versions.node): void 
 export function registerSetup(program: Command): void {
   const setup = program
     .command("setup")
-    .description("Connect this repository to TraceRoot and see your first trace")
+    .description("Connect this repository to traceroot and see your first trace")
     // A stray operand is a usage error, not a run. commander 12 allows excess
     // arguments by default, so `traceroot setup doctr` matched no subcommand
     // and reached this action with `doctr` ignored: unattended, a typo of
@@ -169,7 +152,7 @@ export function registerSetup(program: Command): void {
     )
     .option("--language <language>", "language to instrument: python or typescript")
     .option("--service <path>", "path of the service to instrument (disambiguates a monorepo)")
-    .option("--project <name-or-id>", "TraceRoot project to send traces to")
+    .option("--project <name-or-id>", "traceroot project to send traces to")
     // On `setup`, never on the program. Program options are rendered in every
     // subcommand's "Global Options" section, so a one-shot onboarding
     // credential declared there would appear in `traceroot traces list --help`.
@@ -179,7 +162,7 @@ export function registerSetup(program: Command): void {
     .addOption(
       new Option(
         "--handoff <code>",
-        "one-shot sign-in code printed by the TraceRoot web app",
+        "one-shot sign-in code printed by the traceroot web app",
       ).hideHelp(),
     )
     .option("--no-browser", "authenticate by pasting an API key instead of using a browser")

@@ -6,6 +6,7 @@ import { CliError, ExitCode, type Writers, logProgress, logWarn } from "../../ou
 import { renderCsv } from "../../render/csv.js";
 import { createStyler } from "../../render/style.js";
 import { renderTable } from "../../render/table.js";
+import { plural } from "../../util/index.js";
 import { onceOption } from "../flags.js";
 import type { Enhancer, RenderContext, ResolveInput, Resolved } from "./types.js";
 
@@ -16,6 +17,12 @@ const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // a table cell must not be able to move the cursor or restyle the terminal.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the intent.
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
+
+// A query can open with a SQL line comment, which starts with `--` like an
+// option. An option name never has whitespace right after the dashes and never
+// holds a line break, so such an argument is the query. `--note` on its own
+// still reads as an option; `sql -- "--note"` sends it.
+const COMMENT_QUERY = /^--(?:\s|.*[\r\n])/;
 
 const maxRowsSchema = REGISTRY.find((entry) => entry.name === "run_sql")?.inputSchema.properties
   .max_rows;
@@ -56,6 +63,27 @@ export function resolveQuery(extras: string[], file: string | undefined): string
     throw new CliError("the query is empty", ExitCode.usage);
   }
   return query;
+}
+
+/** Makes `cmd` read an argument matching {@link COMMENT_QUERY} as an operand. */
+function acceptCommentQueries(cmd: Command): void {
+  const parseOptions = cmd.parseOptions.bind(cmd);
+  cmd.parseOptions = (argv) => {
+    let parsed = parseOptions(argv);
+    // A subcommand's arguments pass through here first, and it reports its own
+    // unknown options.
+    const isSubcommand = (name?: string) => cmd.commands.some((sub) => sub.name() === name);
+    if (isSubcommand(cmd.parent?.args[1]) || isSubcommand(parsed.operands[0])) return parsed;
+    let query = parsed.unknown[0];
+    while (query !== undefined && COMMENT_QUERY.test(query)) {
+      // Commander files everything after an unknown option as unknown too, so
+      // parse the rest again. Options it recognised are already out of the list.
+      const rest = parseOptions(parsed.unknown.slice(1));
+      parsed = { operands: [...parsed.operands, query, ...rest.operands], unknown: rest.unknown };
+      query = parsed.unknown[0];
+    }
+    return parsed;
+  };
 }
 
 /** `--max-rows` as a whole number inside the operation's published bounds. */
@@ -150,6 +178,7 @@ export function renderSqlResult(result: SqlResult, opts: RenderSqlOptions): void
     text = `${renderTable(names.map(sanitize), rows, { headerStyle })}\n`;
   }
 
+  const countText = `${result.row_count} ${plural(result.row_count, "row")}`;
   if (opts.output !== undefined) {
     try {
       writeFileSync(opts.output, text, "utf8");
@@ -157,26 +186,24 @@ export function renderSqlResult(result: SqlResult, opts: RenderSqlOptions): void
       const message = err instanceof Error ? err.message : String(err);
       throw new CliError(`could not write ${opts.output}: ${message}`);
     }
-    logProgress(`wrote ${result.row_count} row(s) to ${opts.output}`, writers);
+    logProgress(`wrote ${countText} to ${opts.output}`, writers);
   } else {
     writers.out.write(text);
     if (!opts.json && !opts.csv) {
-      logProgress(`${result.row_count} row(s) in ${result.elapsed_ms} ms`, writers);
+      logProgress(`${countText} in ${result.elapsed_ms} ms`, writers);
     }
   }
 
   // JSON carries `truncated` itself; the other formats would silently lose it.
   if (!opts.json && result.truncated) {
-    logWarn(
-      `result truncated to ${result.row_count} row(s); narrow the query or raise --max-rows`,
-      writers,
-    );
+    logWarn(`result truncated to ${countText}; narrow the query or raise --max-rows`, writers);
   }
 }
 
 export const sql: Enhancer = {
   description: "Run a read-only SQL query over your project's spans and traces",
   flags(cmd: Command): void {
+    acceptCommentQueries(cmd);
     cmd
       .usage("[options] [query]")
       .option("-f, --file <path>", "read the query from a file", onceOption("--file"))

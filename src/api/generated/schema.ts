@@ -649,6 +649,165 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply a production label
+         * @description Apply a project label to a production trace or one of its spans.
+         *
+         *     Use a project API key and the same idempotency key on retry. Retrying the
+         *     same trace, span, author and value returns the original assignment ID.
+         */
+        post: operations["write_label"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/loop-memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Loop Memory
+         * @description List the memory notes the project's Loops share (newest first).
+         */
+        get: operations["list_loop_memory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/loops": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Loops
+         * @description List the Loops in the caller's project (oldest first) with its capacity.
+         */
+        get: operations["list_loops"];
+        put?: never;
+        /**
+         * Create a Loop
+         * @description Create a Loop in a project the authenticated user can write to (MEMBER or higher).
+         */
+        post: operations["create_loop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/loops/{loop_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Loop
+         * @description Get one Loop of the caller's project with its instructions.
+         */
+        get: operations["get_loop"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a Loop
+         * @description Delete a Loop and its runs; its hidden detector and signals stay.
+         */
+        delete: operations["delete_loop"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit a Loop
+         * @description Edit a Loop; fields left out are untouched.
+         */
+        patch: operations["update_loop"];
+        trace?: never;
+    };
+    "/api/v1/public/loops/{loop_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Loop Runs
+         * @description List a Loop's runs (newest first).
+         */
+        get: operations["list_loop_runs"];
+        put?: never;
+        /**
+         * Run a Loop now
+         * @description Queue a run of a Loop now.
+         */
+        post: operations["run_loop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/loops/{loop_id}/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Loop Run
+         * @description Get one run of a Loop of the caller's project.
+         */
+        get: operations["get_loop_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/loops/{loop_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Pause or resume a Loop
+         * @description Pause or resume a Loop; setting the status it already has changes nothing.
+         */
+        patch: operations["set_loop_status"];
+        trace?: never;
+    };
     "/api/v1/public/projects": {
         parameters: {
             query?: never;
@@ -676,7 +835,7 @@ export interface paths {
          *
          *     Returns:
          *         PublicProjectListResponse: The accessible projects (id, name,
-         *             workspace_id, workspace_name).
+         *             workspace_id, workspace_name, workspace_is_demo).
          */
         get: operations["list_projects"];
         put?: never;
@@ -842,6 +1001,96 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Signals
+         * @description List the signals in the caller's project (newest first). Merged signals are left out.
+         */
+        get: operations["list_signals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/signals/{signal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Signal
+         * @description Get one signal of the caller's project.
+         *
+         *     Lists up to 20 of the signal's recent traces inside the plan's retention
+         *     window, latest trace start first. A hit of a detector's signal names its
+         *     finding; a Loop's findings are not detector findings, so their hits carry a
+         *     null ``finding_id`` and open with their trace. A merged signal names the
+         *     signal it moved to.
+         */
+        get: operations["get_signal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/signals/{signal_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Resolve or reopen a signal
+         * @description Resolve or reopen a signal. Dismissing is not possible here.
+         *
+         *     Requires MEMBER role or higher in the project's workspace (the write
+         *     service decides). Resolving needs a ``reason``; the reason ``other`` also
+         *     needs a ``note``. A resolved signal opens again by itself when its
+         *     detector finds the problem in a trace that started after the resolve. Send
+         *     ``expected_status`` to refuse the change when someone else changed the
+         *     status first. Setting the status the signal already has changes nothing.
+         *
+         *     Args:
+         *         request (Request): Incoming request (rate-limit plumbing).
+         *         response (Response): Outgoing response (rate-limit plumbing).
+         *         auth (AccountStampedAuth): Account-scope user auth (session token or
+         *             CLI access JWT); its resolved ``user_id`` becomes the actor.
+         *         signal_id (str): The signal to change.
+         *         payload (SignalStatusRequest): The project, the target status, and
+         *             the reason, note and expected status.
+         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
+         *
+         *     Returns:
+         *         SignalStatusResponse: The signal with its new status.
+         *
+         *     Raises:
+         *         HTTPException: The write service's 400/403/404/409 verbatim, or a
+         *             503 when its response is ambiguous.
+         */
+        patch: operations["set_signal_status"];
+        trace?: never;
+    };
     "/api/v1/public/sql": {
         parameters: {
             query?: never;
@@ -900,6 +1149,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/trace-deletions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request deletion of a user's traces
+         * @description Request the deletion of one user's trace data in this project. Needs an `admin` API key.
+         *
+         *     The request covers only the user's traces stored when it is made, including any that are
+         *     rewritten later, with their spans, detector runs and findings, signal assignments, RCAs,
+         *     signal hits and labels. It also deletes the agent traces of the detectors and RCAs that
+         *     ran on those traces, and of the follow-up turns in those RCAs' chat sessions. The turns
+         *     themselves stay, with their text blanked.
+         *
+         *     Nothing is deleted until the traces have had nothing written to them for 6 hours and no
+         *     detector or RCA work on them is pending. Usage that was already counted stays counted by
+         *     the hour: a period that starts and ends on the hour, after the last write to these traces,
+         *     reads the same as before, and any other period can read lower afterwards. Two rare cases
+         *     can read higher: data sent for these traces after deletion starts, and a trace id that
+         *     another project in the workspace also stores.
+         *
+         *     The request leaves this data in place:
+         *
+         *     - Raw ingest batches. By default, batches under `events/ingest/` expire after 7 days and
+         *       failed ones under `events/failed/` after 30. Batches that older versions stored under
+         *       `events/otel/` are kept.
+         *     - Attachments.
+         *     - `spans_old`.
+         *     - Signal titles, criteria and anchor text taken from the user's hits.
+         *     - Dataset test cases copied from the user's traces.
+         *     - Chat sessions, Loop runs and memories, and their agent traces.
+         *     - The digest's agent trace.
+         *     - SDK label receipts.
+         *
+         *     If a request for the same user is already open, the response is that request. Traces
+         *     sent after a request is made are not covered by it. Once it is done, make a new request
+         *     for them.
+         *
+         *     Only a hash of the user id is kept, and it is cleared once the request is done.
+         *
+         *     The response is `202 Accepted`. Poll `GET /api/v1/public/trace-deletions/{id}` for progress.
+         */
+        post: operations["request_trace_deletion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/trace-deletions/{deletion_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the progress of a trace deletion
+         * @description Report a deletion request's status and how many traces it covers. Needs an `admin` API key.
+         */
+        get: operations["get_trace_deletion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/traces": {
         parameters: {
             query?: never;
@@ -921,13 +1244,18 @@ export interface paths {
          * @description Ingest OTLP trace data.
          *
          *     Accepts OTLP protobuf format only (optionally gzip compressed).
-         *     Protobuf is converted to camelCase JSON before storage in S3.
+         *     The body is stored in S3 exactly as received and decoded asynchronously,
+         *     so a 200 means the batch was stored and queued, not that it decoded.
          *
-         *     S3 path: events/otel/{project_id}/{yyyy}/{mm}/{dd}/{hh}/{uuid}.json
+         *     S3 path: events/ingest/{project_id}/{yyyy}/{mm}/{dd}/{hh}/{uuid}.pb.gz
+         *     (``.pb`` when the body is not gzip-compressed)
+         *
+         *     Size limits: by default the body may be at most 16 MiB as sent and 32 MiB
+         *     once unzipped. A larger request gets 413.
          *
          *     Headers:
          *         Authorization: Bearer <api_key>
-         *         Content-Encoding: gzip (optional)
+         *         Content-Encoding: gzip (optional; any other coding gets 400)
          *         Content-Type: application/x-protobuf
          *
          *     Body:
@@ -1034,7 +1362,7 @@ export interface paths {
         };
         /**
          * Export Trace
-         * @description Export the V1 bundle (trace + spans + git_context + manifest) for the caller's project.
+         * @description Export the trace bundle (trace + spans + git_context + manifest) for the caller's project.
          *
          *     Defaults to the `full` projection — an export is explicit intent to take the
          *     complete trace, so per-span input/output/metadata are included unless the
@@ -1054,7 +1382,7 @@ export interface paths {
          *             projection.
          *
          *     Returns:
-         *         PublicTraceExportResponse: The V1 export bundle (manifest, trace, spans,
+         *         PublicTraceExportResponse: The export bundle (manifest, trace, spans,
          *             git_context) at the requested projection.
          *
          *     Raises:
@@ -1255,7 +1583,8 @@ export interface paths {
          *             rate-limit identity.
          *
          *     Returns:
-         *         PublicWorkspaceListResponse: The user's workspaces (id, name, role).
+         *         PublicWorkspaceListResponse: The user's workspaces (id, name, role,
+         *             is_demo); the public demo workspace, when present, comes last.
          */
         get: operations["list_workspaces"];
         put?: never;
@@ -1368,6 +1697,20 @@ export interface components {
             used: number;
         };
         /**
+         * AlertChannels
+         * @description The notification destinations for a single alert rule.
+         */
+        AlertChannels: {
+            /**
+             * Email
+             * Format: email
+             * @description One recipient address, or null to turn email off
+             */
+            email: string | null;
+            /** Slack */
+            slack: boolean;
+        };
+        /**
          * AlertDetail
          * @description One alert with its full rule: the summary plus filters and gap handling.
          */
@@ -1376,6 +1719,8 @@ export interface components {
             aggregation: string;
             /** Alerted At */
             alerted_at: string | null;
+            /** @description Rule destinations. The email address is null for project API keys and demo viewers. */
+            channels: components["schemas"]["AlertChannels"];
             /**
              * Create Time
              * Format: date-time
@@ -1448,6 +1793,29 @@ export interface components {
             value: string | number;
         };
         /**
+         * AlertFilterItemRequest
+         * @description A row predicate an alert's measure is evaluated over.
+         */
+        AlertFilterItemRequest: {
+            /**
+             * Field
+             * @description A span field, e.g. model_name or metadata
+             */
+            field: string;
+            /**
+             * Key
+             * @description The map entry to compare; required for the metadata field
+             */
+            key?: string;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "=" | "contains";
+            /** Value */
+            value: string | number;
+        };
+        /**
          * AlertListMeta
          * @description Pagination plus the project's alert capacity.
          */
@@ -1464,10 +1832,10 @@ export interface components {
          * AlertRenotify
          * @description How often an alert re-notifies while it stays in the alerting state.
          *
-         *     Kept a single-level object rather than a discriminated union: the tool
-         *     registry generator refuses nested schema references. The cross-field
-         *     rule is enforced by a validator instead, so a contradictory stored rule
-         *     fails the detail read closed rather than passing through half-typed.
+         *     Kept a single-level object rather than a discriminated union, matching
+         *     the request-side shape. The cross-field rule is enforced by a validator
+         *     instead, so a contradictory stored rule fails the detail read closed
+         *     rather than passing through half-typed.
          */
         AlertRenotify: {
             /** Interval Minutes */
@@ -1609,18 +1977,15 @@ export interface components {
              */
             aggregation: "sum" | "avg" | "count" | "max" | "min" | "p50" | "p75" | "p90" | "p95" | "p99" | "uniq";
             /**
+             * Channels
+             * @description Delivery channels; omitted on create uses Slack only
+             */
+            channels?: components["schemas"]["AlertChannels"];
+            /**
              * Filters
              * @description Row predicates the measure is evaluated over
              */
-            filters?: {
-                /** @description A span field, e.g. model_name or metadata */
-                field: string;
-                /** @description The map entry to compare; required for the metadata field */
-                key?: string;
-                /** @enum {string} */
-                op: "=" | "contains";
-                value: string | number;
-            }[];
+            filters?: components["schemas"]["AlertFilterItemRequest"][];
             /**
              * Measure
              * @description A measure of the view, e.g. latency, cost, count
@@ -1744,6 +2109,59 @@ export interface components {
             sample_rate: number;
         };
         /**
+         * CreateLoopRequest
+         * @description Body for creating a Loop in a project.
+         */
+        CreateLoopRequest: {
+            /**
+             * Dry Run
+             * @description Run and record a summary, but write no findings; its runs still cost
+             */
+            dry_run?: boolean | null;
+            /**
+             * Instructions
+             * @description The whole prompt each run works from
+             */
+            instructions: string;
+            /**
+             * Lookback Hours
+             * @description How far back each run reads traces, in hours (1-720, default 720)
+             */
+            lookback_hours?: number | null;
+            /**
+             * Model
+             * @description The model each run uses; unset follows the project's Agent model
+             */
+            model?: string | null;
+            /**
+             * Name
+             * @description The Loop's name, unique in the project
+             */
+            name: string;
+            /** Project Id */
+            project_id: string;
+            /**
+             * Provider
+             * @description Your model provider's name; only used when source is byok
+             */
+            provider?: string | null;
+            schedule: components["schemas"]["LoopScheduleRequest"];
+            /**
+             * Source
+             * @description byok to run the model on your own provider's key
+             */
+            source?: ("system" | "byok") | null;
+        };
+        /**
+         * CreateLoopResponse
+         * @description The created Loop.
+         */
+        CreateLoopResponse: {
+            /** Created */
+            created: boolean;
+            loop: components["schemas"]["LoopDetail"];
+        };
+        /**
          * CreateProjectRequest
          * @description Body for creating a project inside a workspace.
          */
@@ -1796,7 +2214,7 @@ export interface components {
                  * Breakdown
                  * @enum {string|null}
                  */
-                breakdown?: "name" | "span_kind" | "model_name" | "environment" | null;
+                breakdown?: "name" | "span_kind" | "error_type" | "model_name" | "environment" | null;
                 /**
                  * WidgetDisplay
                  * @description Controls how the query result is rendered on the dashboard.
@@ -1814,16 +2232,16 @@ export interface components {
                      * Field
                      * @enum {string}
                      */
-                    field: "name" | "span_kind" | "status" | "model_name" | "environment" | "is_root" | "duration_ms" | "cost" | "input_tokens" | "output_tokens" | "cache_read_tokens" | "cache_write_tokens" | "total_tokens" | "metadata";
+                    field: "name" | "span_kind" | "status" | "error_type" | "model_name" | "environment" | "is_root" | "duration_ms" | "cost" | "input_tokens" | "output_tokens" | "cache_read_tokens" | "cache_write_tokens" | "total_tokens" | "metadata";
                     /** Key */
                     key?: string;
                     /**
                      * Op
                      * @enum {string}
                      */
-                    op: "=" | "contains" | ">" | ">=" | "<" | "<=";
+                    op: "=" | "contains" | "in" | ">" | ">=" | "<" | "<=";
                     /** Value */
-                    value: ((string | number) | (number | string)) | string | number;
+                    value: ((string | number | string[]) | (number | string | string[]) | (unknown[] | string | number | string[])) | string | number | string[];
                 }[];
                 /**
                  * WidgetMetric
@@ -1876,9 +2294,9 @@ export interface components {
                      * Op
                      * @enum {string}
                      */
-                    op: "=" | "contains" | ">" | ">=" | "<" | "<=";
+                    op: "=" | "contains" | "in" | ">" | ">=" | "<" | "<=";
                     /** Value */
-                    value: ((string | number) | (number | string)) | string | number;
+                    value: ((string | number | string[]) | (number | string | string[]) | (unknown[] | string | number | string[])) | string | number | string[];
                 }[];
                 /**
                  * WidgetMetric
@@ -1951,11 +2369,15 @@ export interface components {
          *
          *     Widgets keep the dashboard's order. ``window`` is the window they were all
          *     answered for — the one to name alongside any figure taken from here.
+         *     ``layout`` is the dashboard's grid placement, as ``get_dashboard`` returns
+         *     it.
          */
         DashboardDataResponse: {
             dashboard: components["schemas"]["DashboardSummary"];
             /** Failed */
             failed: number;
+            /** Layout */
+            layout?: components["schemas"]["DashboardLayoutItem"][] | null;
             /** Queried */
             queried: number;
             /** Skipped */
@@ -1967,6 +2389,9 @@ export interface components {
         /**
          * DashboardDetail
          * @description One dashboard with its widgets, ordered by creation time.
+         *
+         *     ``layout`` is the stored grid placement of the widgets that have one, or
+         *     None when the dashboard service did not report it.
          */
         DashboardDetail: {
             /**
@@ -1982,6 +2407,8 @@ export interface components {
             id: string;
             /** Is Default */
             is_default: boolean;
+            /** Layout */
+            layout?: components["schemas"]["DashboardLayoutItem"][] | null;
             /** Name */
             name: string;
             /**
@@ -1991,6 +2418,26 @@ export interface components {
             update_time: string;
             /** Widgets */
             widgets: components["schemas"]["DashboardWidgetItem"][];
+        };
+        /**
+         * DashboardLayoutItem
+         * @description One widget's place on a dashboard's grid, in grid units.
+         *
+         *     ``i`` is the widget id; ``x``/``w`` count columns of the twelve-column
+         *     grid and ``y``/``h`` count rows. A widget with no entry is placed by the
+         *     dashboard page itself, below everything that has one.
+         */
+        DashboardLayoutItem: {
+            /** H */
+            h: number;
+            /** I */
+            i: string;
+            /** W */
+            w: number;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
         };
         /**
          * DashboardListItem
@@ -2073,7 +2520,8 @@ export interface components {
          *     is a feed widget (a trace list, not an aggregate — read those with
          *     ``list_traces`` and the feed's filters); ``error`` carries a short reason
          *     and no rows — a broken widget, or a query widget past the per-request cap
-         *     with a reason naming it — so neither fails the whole dashboard.
+         *     with a reason naming it — so neither fails the whole dashboard. ``spec``
+         *     is the widget's stored spec whatever the status, so a caller can draw it.
          */
         DashboardWidgetData: {
             /** Columns */
@@ -2088,6 +2536,8 @@ export interface components {
             } | null;
             /** Rows */
             rows?: unknown[][] | null;
+            /** Spec */
+            spec?: unknown | null;
             /**
              * Status
              * @enum {string}
@@ -2161,6 +2611,17 @@ export interface components {
             /** Deleted */
             deleted: boolean;
             detector: components["schemas"]["DeletedResource"];
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * DeleteLoopResponse
+         * @description A deleted Loop (its runs go with it; its hidden detector and signals stay).
+         */
+        DeleteLoopResponse: {
+            /** Deleted */
+            deleted: boolean;
+            loop: components["schemas"]["DeletedResource"];
             /** Reason */
             reason: string;
         };
@@ -2297,6 +2758,12 @@ export interface components {
             detector_name: string;
             /** Identified */
             identified: boolean;
+            /** Signal Id */
+            signal_id?: string | null;
+            /** Signal Status */
+            signal_status?: string | null;
+            /** Signal Title */
+            signal_title?: string | null;
             /** Summary */
             summary: string;
             /** Template */
@@ -2412,6 +2879,11 @@ export interface components {
              * @default []
              */
             run_ids: string[];
+            /**
+             * Signals
+             * @default []
+             */
+            signals: components["schemas"]["FindingSignal"][];
             /** Summary */
             summary: string;
             /**
@@ -2421,6 +2893,20 @@ export interface components {
             timestamp: string;
             /** Trace Id */
             trace_id: string;
+        };
+        /**
+         * FindingSignal
+         * @description The signal one detector's hit in a finding belongs to.
+         */
+        FindingSignal: {
+            /** Detector Id */
+            detector_id: string;
+            /** Signal Id */
+            signal_id: string;
+            /** Signal Status */
+            signal_status: string;
+            /** Signal Title */
+            signal_title: string;
         };
         /**
          * FindingSummary
@@ -2438,6 +2924,11 @@ export interface components {
              * @default []
              */
             run_ids: string[];
+            /**
+             * Signals
+             * @default []
+             */
+            signals: components["schemas"]["FindingSignal"][];
             /** Summary */
             summary: string;
             /**
@@ -2536,6 +3027,284 @@ export interface components {
             next_cursor: string | null;
         };
         /**
+         * LoopCapacity
+         * @description How many Loops the project holds against its per-project cap.
+         */
+        LoopCapacity: {
+            /** Max */
+            max: number;
+            /** Used */
+            used: number;
+        };
+        /**
+         * LoopDetail
+         * @description One Loop with its instructions.
+         */
+        LoopDetail: {
+            /** Avg Cost Usd */
+            avg_cost_usd: number | null;
+            /**
+             * Create Time
+             * Format: date-time
+             */
+            create_time: string;
+            /** Detector Id */
+            detector_id: string;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Failure Streak */
+            failure_streak: number;
+            /** Id */
+            id: string;
+            /** Instructions */
+            instructions: string;
+            last_run: components["schemas"]["LoopRun"] | null;
+            /** Last Run At */
+            last_run_at: string | null;
+            /** Lookback Hours */
+            lookback_hours: number;
+            /** Model */
+            model: string | null;
+            /** Name */
+            name: string;
+            /** Next Run At */
+            next_run_at: string | null;
+            /** Provider */
+            provider: string | null;
+            /** Run Count */
+            run_count: number;
+            schedule: components["schemas"]["LoopSchedule"];
+            /** Signal Count */
+            signal_count: number;
+            /** Source */
+            source: string | null;
+            /** Status */
+            status: string;
+            /** Template */
+            template: string | null;
+            /**
+             * Update Time
+             * Format: date-time
+             */
+            update_time: string;
+        };
+        /**
+         * LoopListMeta
+         * @description Pagination plus the project's Loop capacity.
+         */
+        LoopListMeta: {
+            capacity: components["schemas"]["LoopCapacity"];
+            /** Limit */
+            limit: number;
+            /** Page */
+            page: number;
+            /** Total */
+            total: number;
+        };
+        /**
+         * LoopMemoryNote
+         * @description A memory note the project's Loops share. ``loop_id`` is the Loop that last wrote it.
+         */
+        LoopMemoryNote: {
+            /** Content */
+            content: string;
+            /** Expired */
+            expired: boolean;
+            /** Expires At */
+            expires_at: string | null;
+            /** Id */
+            id: string;
+            /** Key */
+            key: string;
+            /** Loop Id */
+            loop_id: string | null;
+            /** Loop Name */
+            loop_name: string | null;
+            /**
+             * Update Time
+             * Format: date-time
+             */
+            update_time: string;
+            /** Updated By Run Id */
+            updated_by_run_id: string | null;
+        };
+        /**
+         * LoopRun
+         * @description One run of a Loop.
+         *
+         *     A ``quiet`` run finished without recording any findings. ``slot_at`` is the
+         *     scheduled time the run was for, null for a manual run. ``trace_reads`` counts
+         *     each time the run read a trace or a session, repeats and failed reads included.
+         */
+        LoopRun: {
+            /** Cost Usd */
+            cost_usd: number | null;
+            /**
+             * Create Time
+             * Format: date-time
+             */
+            create_time: string;
+            /** Error */
+            error: string | null;
+            /** Finding Keys */
+            finding_keys: string[];
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: string;
+            /** Loop Id */
+            loop_id: string;
+            model_used: components["schemas"]["LoopRunModel"] | null;
+            /** Seq */
+            seq: number;
+            /** Slot At */
+            slot_at: string | null;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "running" | "succeeded" | "quiet" | "failed" | "timed_out" | "skipped_blocked" | "skipped_paused" | "skipped_no_traces";
+            /** Summary */
+            summary: string | null;
+            /** Tool Calls */
+            tool_calls: number | null;
+            /** Trace Reads */
+            trace_reads: number;
+            /** Trigger */
+            trigger: string;
+        };
+        /**
+         * LoopRunModel
+         * @description The model a Loop run ran on.
+         */
+        LoopRunModel: {
+            /** Model */
+            model: string | null;
+            /** Provider */
+            provider: string | null;
+            /** Source */
+            source: string | null;
+        };
+        /**
+         * LoopSchedule
+         * @description When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.
+         *
+         *     A field the kind does not use is null. ``weekday`` is 1 for Monday to 7 for Sunday.
+         */
+        LoopSchedule: {
+            /** Hour */
+            hour?: number | null;
+            /** Interval Hours */
+            interval_hours?: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "interval" | "daily" | "weekly";
+            /** Timezone */
+            timezone?: string | null;
+            /** Weekday */
+            weekday?: number | null;
+        };
+        /**
+         * LoopScheduleRequest
+         * @description When a Loop runs: every N hours, or daily / weekly at an hour in an IANA timezone.
+         */
+        LoopScheduleRequest: {
+            /**
+             * Hour
+             * @description Hour of the day (0-23); required when kind is daily or weekly
+             */
+            hour?: number;
+            /**
+             * Interval Hours
+             * @description Hours between runs (1-24); required when kind is interval
+             */
+            interval_hours?: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "interval" | "daily" | "weekly";
+            /**
+             * Timezone
+             * @description IANA timezone name; required when kind is daily or weekly
+             */
+            timezone?: string;
+            /**
+             * Weekday
+             * @description 1 (Monday) to 7 (Sunday); required when kind is weekly
+             */
+            weekday?: number;
+        };
+        /**
+         * LoopStatusRequest
+         * @description Body for pausing or resuming a Loop. paused_by_system is the scheduler's verdict.
+         */
+        LoopStatusRequest: {
+            /** Project Id */
+            project_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "paused";
+        };
+        /**
+         * LoopSummary
+         * @description A Loop with its roll-ups: last run, run count, mean run cost and signal count.
+         *
+         *     ``detector_id`` is the Loop's hidden detector; the signals it raises carry it.
+         */
+        LoopSummary: {
+            /** Avg Cost Usd */
+            avg_cost_usd: number | null;
+            /**
+             * Create Time
+             * Format: date-time
+             */
+            create_time: string;
+            /** Detector Id */
+            detector_id: string;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Failure Streak */
+            failure_streak: number;
+            /** Id */
+            id: string;
+            last_run: components["schemas"]["LoopRun"] | null;
+            /** Last Run At */
+            last_run_at: string | null;
+            /** Lookback Hours */
+            lookback_hours: number;
+            /** Model */
+            model: string | null;
+            /** Name */
+            name: string;
+            /** Next Run At */
+            next_run_at: string | null;
+            /** Provider */
+            provider: string | null;
+            /** Run Count */
+            run_count: number;
+            schedule: components["schemas"]["LoopSchedule"];
+            /** Signal Count */
+            signal_count: number;
+            /** Source */
+            source: string | null;
+            /** Status */
+            status: string;
+            /** Template */
+            template: string | null;
+            /**
+             * Update Time
+             * Format: date-time
+             */
+            update_time: string;
+        };
+        /**
          * PaginationMeta
          * @description Pagination metadata for list responses.
          */
@@ -2558,6 +3327,12 @@ export interface components {
             name: string;
             /** Workspace Id */
             workspace_id: string;
+            /**
+             * Workspace Is Demo
+             * @description True when the project is in the public demo workspace.
+             * @default false
+             */
+            workspace_is_demo: boolean;
             /** Workspace Name */
             workspace_name: string;
         };
@@ -2720,6 +3495,32 @@ export interface components {
             meta: components["schemas"]["PaginationMeta"];
         };
         /**
+         * PublicLoopListResponse
+         * @description Paginated list of the project's Loops (oldest first).
+         */
+        PublicLoopListResponse: {
+            /** Data */
+            data: components["schemas"]["LoopSummary"][];
+            meta: components["schemas"]["LoopListMeta"];
+        };
+        /**
+         * PublicLoopMemoryResponse
+         * @description The project's Loop memory notes, newest first.
+         */
+        PublicLoopMemoryResponse: {
+            /** Data */
+            data: components["schemas"]["LoopMemoryNote"][];
+        };
+        /**
+         * PublicLoopRunListResponse
+         * @description Paginated list of a Loop's runs (newest first).
+         */
+        PublicLoopRunListResponse: {
+            /** Data */
+            data: components["schemas"]["LoopRun"][];
+            meta: components["schemas"]["PaginationMeta"];
+        };
+        /**
          * PublicProjectListResponse
          * @description Account-scope discovery: the projects the user can access.
          *
@@ -2730,6 +3531,15 @@ export interface components {
         PublicProjectListResponse: {
             /** Data */
             data: components["schemas"]["ProjectListItem"][];
+        };
+        /**
+         * PublicSignalListResponse
+         * @description Paginated list of the project's signals for the public API (newest first).
+         */
+        PublicSignalListResponse: {
+            /** Data */
+            data: components["schemas"]["SignalSummary"][];
+            meta: components["schemas"]["PaginationMeta"];
         };
         /**
          * PublicTestCase
@@ -2908,6 +3718,11 @@ export interface components {
          *     the public trace endpoints, so advertising it here would be misleading.
          */
         RCAResult: {
+            /**
+             * Inherited
+             * @default false
+             */
+            inherited: boolean;
             /** Result */
             result: string | null;
             /** Status */
@@ -3018,6 +3833,23 @@ export interface components {
             run_path: string;
             /** Run Url */
             run_url: string;
+        };
+        /**
+         * RunLoopRequest
+         * @description Body for starting a Loop run now.
+         */
+        RunLoopRequest: {
+            /** Project Id */
+            project_id: string;
+        };
+        /**
+         * RunLoopResponse
+         * @description The queued run.
+         */
+        RunLoopResponse: {
+            /** Created */
+            created: boolean;
+            run: components["schemas"]["LoopRun"];
         };
         /**
          * RunMetricItem
@@ -3229,6 +4061,243 @@ export interface components {
             user_id: string | null;
         };
         /**
+         * SignalDetail
+         * @description One signal, including when it was resolved, whether it was merged and the
+         *     traces it hit most recently.
+         *
+         *     A merged signal is still answered, with ``merged_into_id`` naming the signal
+         *     its findings moved to; lists leave merged signals out. ``recent_hits`` holds
+         *     up to 20 hits, latest trace start first, whose trace started inside the
+         *     plan's retention window, so each ``trace_id`` can be fetched.
+         */
+        SignalDetail: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Detector Id */
+            detector_id: string;
+            /** Detector Name */
+            detector_name: string | null;
+            /**
+             * First Seen At
+             * Format: date-time
+             */
+            first_seen_at: string;
+            /** Hit Count */
+            hit_count: number;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Merged Into Id */
+            merged_into_id: string | null;
+            /** Rca State */
+            rca_state?: string | null;
+            /** Recent Hits */
+            recent_hits: components["schemas"]["SignalHit"][];
+            /** Reopen Count */
+            reopen_count: number;
+            /** Resolved At */
+            resolved_at: string | null;
+            /** Signal Id */
+            signal_id: string;
+            /** Source */
+            source: components["schemas"]["SignalSourceDetector"] | components["schemas"]["SignalSourceLoop"] | components["schemas"]["SignalSourceDeletedLoop"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "resolved" | "dismissed";
+            /** Title */
+            title: string;
+        };
+        /**
+         * SignalHit
+         * @description One trace a signal hit.
+         *
+         *     On a detector's signal, ``finding_id`` is the finding the detector produced
+         *     on the trace, read with ``GET /api/v1/public/detectors/findings/{finding_id}``.
+         *     On a Loop's or a deleted Loop's signal it is null: a Loop's findings are not
+         *     detector findings, so the hit opens with its trace,
+         *     ``GET /api/v1/public/traces/{trace_id}``.
+         *
+         *     ``trace_start_time`` is when the trace started: the time the hits are sorted
+         *     and bounded on, and the one ``GET /api/v1/public/traces/{trace_id}`` checks
+         *     against the retention window.
+         */
+        SignalHit: {
+            /** Finding Id */
+            finding_id: string | null;
+            /** Trace Id */
+            trace_id: string;
+            /**
+             * Trace Start Time
+             * Format: date-time
+             */
+            trace_start_time: string;
+        };
+        /**
+         * SignalSourceDeletedLoop
+         * @description A signal raised by a Loop that has since been deleted.
+         */
+        SignalSourceDeletedLoop: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "deleted_loop";
+        };
+        /**
+         * SignalSourceDetector
+         * @description A signal raised by a detector, the one ``detector_id`` names.
+         */
+        SignalSourceDetector: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "detector";
+        };
+        /**
+         * SignalSourceLoop
+         * @description A signal raised by a Loop. ``detector_id`` is then the Loop's own detector,
+         *     not one the detector reads return; the Loop's findings open with their trace.
+         */
+        SignalSourceLoop: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "loop";
+            /** Loop Id */
+            loop_id: string;
+            /** Loop Name */
+            loop_name: string;
+        };
+        /**
+         * SignalStatusRequest
+         * @description Body for resolving or reopening a signal.
+         *
+         *     Only ``resolved`` and ``open`` are settable here. A dismissed signal never
+         *     reopens on a new finding, so dismissing stays a decision a person makes in
+         *     the web app. Resolving needs a ``reason``; the reason ``other`` also needs
+         *     a ``note``. The write service is the single validator of those rules.
+         */
+        SignalStatusRequest: {
+            /**
+             * Expected Status
+             * @description The status the caller last read. When the signal's current status differs, nothing is written and the answer is a 409.
+             * @enum {string}
+             */
+            expected_status?: "open" | "resolved" | "dismissed";
+            /**
+             * Note
+             * @description A free-text note; required when reason is "other"
+             */
+            note?: string;
+            /** Project Id */
+            project_id: string;
+            /**
+             * Reason
+             * @description Why the signal is resolved; required when status is "resolved"
+             * @enum {string}
+             */
+            reason?: "fixed_elsewhere" | "fixed_by_pr" | "already_fixed_before" | "other";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "resolved" | "open";
+        };
+        /**
+         * SignalStatusResponse
+         * @description The signal after the write. ``changed`` is empty when it already had that status.
+         */
+        SignalStatusResponse: {
+            /** Changed */
+            changed: string[];
+            signal: components["schemas"]["SignalStatusRow"];
+            /** Updated */
+            updated: boolean;
+        };
+        /**
+         * SignalStatusRow
+         * @description A signal as the status write returns it.
+         */
+        SignalStatusRow: {
+            /** Detector Id */
+            detector_id: string;
+            /** Project Id */
+            project_id: string;
+            /** Reopen Count */
+            reopen_count: number;
+            /**
+             * Resolved At
+             * Format: date-time
+             */
+            resolved_at: string | null;
+            /** Signal Id */
+            signal_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "resolved" | "dismissed";
+            /** Title */
+            title: string;
+        };
+        /**
+         * SignalSummary
+         * @description A signal: a recurring problem that one detector's or Loop's findings are grouped into.
+         *
+         *     ``source`` names what raised the signal: a detector, a Loop, or a deleted
+         *     Loop. ``detector_name`` names detectors only and is null for a Loop's
+         *     signal. ``reopen_count`` counts the automatic reopens (a new finding after
+         *     the signal was resolved). ``rca_state`` is the state of the root cause
+         *     analysis of the current opening, null when none ran for it.
+         */
+        SignalSummary: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Detector Id */
+            detector_id: string;
+            /** Detector Name */
+            detector_name: string | null;
+            /**
+             * First Seen At
+             * Format: date-time
+             */
+            first_seen_at: string;
+            /** Hit Count */
+            hit_count: number;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Rca State */
+            rca_state?: string | null;
+            /** Reopen Count */
+            reopen_count: number;
+            /** Signal Id */
+            signal_id: string;
+            /** Source */
+            source: components["schemas"]["SignalSourceDetector"] | components["schemas"]["SignalSourceLoop"] | components["schemas"]["SignalSourceDeletedLoop"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "resolved" | "dismissed";
+            /** Title */
+            title: string;
+        };
+        /**
          * SpanResponse
          * @description A span skeleton plus its per-span I/O blobs (``input``/``output``/``metadata``).
          *
@@ -3257,6 +4326,11 @@ export interface components {
             cost_details: {
                 [key: string]: number;
             };
+            /**
+             * Error Type
+             * @default
+             */
+            error_type: string;
             /** Git Source File */
             git_source_file?: string | null;
             /** Git Source Function */
@@ -3309,6 +4383,10 @@ export interface components {
         /**
          * SqlColumn
          * @description One column of a result, named and typed as ClickHouse reported it.
+         *
+         *     A result with no rows carries no metadata from the driver, so the service
+         *     asks the server to describe the statement it just ran. Either way the name
+         *     and the type are the server's own, so neither is ever absent.
          */
         SqlColumn: {
             /** Name */
@@ -3357,10 +4435,6 @@ export interface components {
             row_count: number;
             /** Rows */
             rows: unknown[][];
-            /** Statistics */
-            statistics?: {
-                [key: string]: unknown;
-            };
             /**
              * Truncated
              * @description True when more rows matched than were returned
@@ -3394,6 +4468,64 @@ export interface components {
             columns: components["schemas"]["SqlSchemaColumn"][];
             /** Name */
             name: string;
+        };
+        /** TraceDeletion */
+        TraceDeletion: {
+            /**
+             * Completed At
+             * @description When the deletion finished, in UTC; null until then.
+             */
+            completed_at?: string | null;
+            /**
+             * Id
+             * @description The request id. Use it to read the request's progress.
+             */
+            id: string;
+            /**
+             * Requested At
+             * Format: date-time
+             * @description When the request was made, in UTC.
+             */
+            requested_at: string;
+            /**
+             * Status
+             * @description `pending` until the deletion starts, `deleting` while it runs, `done` once it has finished.
+             * @enum {string}
+             */
+            status: "pending" | "deleting" | "done";
+            /**
+             * Traces
+             * @description How many of the user's traces the request covers; null until they are found.
+             */
+            traces?: number | null;
+        };
+        /** TraceDeletionAccepted */
+        TraceDeletionAccepted: {
+            /**
+             * Id
+             * @description The request id. Use it to read the request's progress.
+             */
+            id: string;
+            /**
+             * Requested At
+             * Format: date-time
+             * @description When the request was made, in UTC.
+             */
+            requested_at: string;
+            /**
+             * Status
+             * @description `pending` until the deletion starts, `deleting` while it runs, `done` once it has finished.
+             * @enum {string}
+             */
+            status: "pending" | "deleting" | "done";
+        };
+        /** TraceDeletionRequest */
+        TraceDeletionRequest: {
+            /**
+             * User Id
+             * @description The user id your traces carry, set with the SDK's user id. Sent in the body, never the URL.
+             */
+            user_id: string;
         };
         /**
          * TraceFeedInPredicate
@@ -3476,18 +4608,15 @@ export interface components {
              */
             aggregation?: "sum" | "avg" | "count" | "max" | "min" | "p50" | "p75" | "p90" | "p95" | "p99" | "uniq";
             /**
+             * Channels
+             * @description Replace the alert's delivery channels
+             */
+            channels?: components["schemas"]["AlertChannels"];
+            /**
              * Filters
              * @description Row predicates the measure is evaluated over
              */
-            filters?: {
-                /** @description A span field, e.g. model_name or metadata */
-                field: string;
-                /** @description The map entry to compare; required for the metadata field */
-                key?: string;
-                /** @enum {string} */
-                op: "=" | "contains";
-                value: string | number;
-            }[];
+            filters?: components["schemas"]["AlertFilterItemRequest"][];
             /**
              * Measure
              * @description A measure of the view, e.g. latency, cost, count
@@ -3624,6 +4753,62 @@ export interface components {
             updated: boolean;
         };
         /**
+         * UpdateLoopRequest
+         * @description Body for editing a Loop. Status has its own route.
+         */
+        UpdateLoopRequest: {
+            /**
+             * Dry Run
+             * @description Run and record a summary, but write no findings; its runs still cost
+             */
+            dry_run?: boolean;
+            /**
+             * Instructions
+             * @description The whole prompt each run works from
+             */
+            instructions?: string;
+            /**
+             * Lookback Hours
+             * @description How far back each run reads traces, in hours (1-720)
+             */
+            lookback_hours?: number;
+            /**
+             * Model
+             * @description The model each run uses; null follows the project's Agent model
+             */
+            model?: string | null;
+            /**
+             * Name
+             * @description The Loop's name, unique in the project
+             */
+            name?: string;
+            /** Project Id */
+            project_id: string;
+            /**
+             * Provider
+             * @description Your model provider's name; only used when source is byok
+             */
+            provider?: string | null;
+            /** Schedule */
+            schedule?: components["schemas"]["LoopScheduleRequest"];
+            /**
+             * Source
+             * @description byok to run the model on your own provider's key
+             */
+            source?: ("system" | "byok") | null;
+        };
+        /**
+         * UpdateLoopResponse
+         * @description The Loop after the write.
+         */
+        UpdateLoopResponse: {
+            /** Changed */
+            changed: string[];
+            loop: components["schemas"]["LoopDetail"];
+            /** Updated */
+            updated: boolean;
+        };
+        /**
          * UpdateProjectRequest
          * @description Body for editing a project (requires ADMIN in its workspace).
          */
@@ -3670,7 +4855,7 @@ export interface components {
                  * Breakdown
                  * @enum {string|null}
                  */
-                breakdown?: "name" | "span_kind" | "model_name" | "environment" | null;
+                breakdown?: "name" | "span_kind" | "error_type" | "model_name" | "environment" | null;
                 /**
                  * WidgetDisplay
                  * @description Controls how the query result is rendered on the dashboard.
@@ -3688,16 +4873,16 @@ export interface components {
                      * Field
                      * @enum {string}
                      */
-                    field: "name" | "span_kind" | "status" | "model_name" | "environment" | "is_root" | "duration_ms" | "cost" | "input_tokens" | "output_tokens" | "cache_read_tokens" | "cache_write_tokens" | "total_tokens" | "metadata";
+                    field: "name" | "span_kind" | "status" | "error_type" | "model_name" | "environment" | "is_root" | "duration_ms" | "cost" | "input_tokens" | "output_tokens" | "cache_read_tokens" | "cache_write_tokens" | "total_tokens" | "metadata";
                     /** Key */
                     key?: string;
                     /**
                      * Op
                      * @enum {string}
                      */
-                    op: "=" | "contains" | ">" | ">=" | "<" | "<=";
+                    op: "=" | "contains" | "in" | ">" | ">=" | "<" | "<=";
                     /** Value */
-                    value: ((string | number) | (number | string)) | string | number;
+                    value: ((string | number | string[]) | (number | string | string[]) | (unknown[] | string | number | string[])) | string | number | string[];
                 }[];
                 /**
                  * WidgetMetric
@@ -3750,9 +4935,9 @@ export interface components {
                      * Op
                      * @enum {string}
                      */
-                    op: "=" | "contains" | ">" | ">=" | "<" | "<=";
+                    op: "=" | "contains" | "in" | ">" | ">=" | "<" | "<=";
                     /** Value */
-                    value: ((string | number) | (number | string)) | string | number;
+                    value: ((string | number | string[]) | (number | string | string[]) | (unknown[] | string | number | string[])) | string | number | string[];
                 }[];
                 /**
                  * WidgetMetric
@@ -3878,14 +5063,30 @@ export interface components {
          *     Name fields are nullable: they depend on what the internal key-validation
          *     contract returns, and the backend never fabricates them. The full API token
          *     is never included — only ``key_hint``.
+         *
+         *     ``key_scope`` is the exception to the nullability above, deliberately. A
+         *     holder asking what their key may do needs an answer, not a maybe: a null
+         *     would have to be handled by every caller and would mean the same thing the
+         *     narrow scope already means. It is a closed set of values rather than a free
+         *     string so a client can exhaust it.
          */
         WhoamiResponse: {
             /** Host */
             host: string;
+            /**
+             * Integrations Url
+             * @description Public UI link to the authenticated key's workspace Integrations page.
+             */
+            integrations_url: string;
             /** Key Hint */
             key_hint: string | null;
             /** Key Name */
             key_name: string | null;
+            /**
+             * Key Scope
+             * @enum {string}
+             */
+            key_scope: "ingest" | "admin";
             /** Project Id */
             project_id: string;
             /** Project Name */
@@ -3996,9 +5197,9 @@ export interface components {
              * Op
              * @enum {string}
              */
-            op: "=" | "contains" | ">" | ">=" | "<" | "<=";
+            op: "=" | "contains" | "in" | ">" | ">=" | "<" | "<=";
             /** Value */
-            value: ((string | number) | (number | string)) | string | number;
+            value: ((string | number | string[]) | (number | string | string[]) | (unknown[] | string | number | string[])) | string | number | string[];
         };
         /**
          * WidgetMetric
@@ -4056,12 +5257,18 @@ export interface components {
         /**
          * WidgetRef
          * @description The identity of the widget a data read answered, with its dashboard.
+         *
+         *     ``spec`` is the stored spec the read ran, as ``get_widget`` returns it.
          */
         WidgetRef: {
             /** Dashboard Id */
             dashboard_id: string;
+            /** Dashboard Name */
+            dashboard_name?: string | null;
             /** Id */
             id: string;
+            /** Spec */
+            spec?: unknown | null;
             /** Title */
             title: string;
             /** Type */
@@ -4109,6 +5316,12 @@ export interface components {
         WorkspaceListItem: {
             /** Id */
             id: string;
+            /**
+             * Is Demo
+             * @description True for the public demo workspace, which every user can read. It is listed last and is not one of the user's own workspaces.
+             * @default false
+             */
+            is_demo: boolean;
             /** Name */
             name: string;
             /** Role */
@@ -4125,6 +5338,33 @@ export interface components {
             name: string;
             /** Role */
             role: string;
+        };
+        /**
+         * WriteLabelRequest
+         * @description Apply an existing project label to a user trace or span.
+         */
+        WriteLabelRequest: {
+            /**
+             * Author Id
+             * @description Project-scoped ID of the end user who applied the label.
+             */
+            author_id: string;
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Span Id */
+            span_id?: string | null;
+            /** Trace Id */
+            trace_id: string;
+            /** Value */
+            value: string;
+        };
+        /**
+         * WriteLabelResponse
+         * @description The saved assignment ID, also returned on retries.
+         */
+        WriteLabelResponse: {
+            /** Id */
+            id: string;
         };
     };
     responses: never;
@@ -6490,6 +7730,868 @@ export interface operations {
             };
         };
     };
+    write_label: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriteLabelRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteLabelResponse"];
+                };
+            };
+            /** @description Invalid label request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Label target outside retention */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project label or eligible target not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Idempotency key used for a different assignment */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Failed to verify label target */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_loop_memory: {
+        parameters: {
+            query?: {
+                /** @description Include notes past their expiry */
+                include_expired?: boolean;
+                /** @description Most notes to return */
+                limit?: number;
+                /** @description Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project. */
+                project_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicLoopMemoryResponse"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Loops are not enabled on this deployment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_loops: {
+        parameters: {
+            query?: {
+                /** @description Items per page */
+                limit?: number;
+                /** @description 0-based page index */
+                page?: number;
+                /** @description Case-insensitive substring match on the Loop name */
+                search_query?: string | null;
+                /** @description Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project. */
+                project_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicLoopListResponse"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Loops are not enabled on this deployment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_loop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateLoopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateLoopResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Insufficient role or wrong credential kind */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Name already in use, or the project has reached its Loop limit */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Write service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_loop: {
+        parameters: {
+            query?: {
+                /** @description Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project. */
+                project_id?: string | null;
+            };
+            header?: never;
+            path: {
+                loop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoopDetail"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Loop not found, or Loops are not enabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_loop: {
+        parameters: {
+            query: {
+                /** @description The project the resource belongs to */
+                project_id: string;
+                /** @description Why the resource is being deleted; recorded on the audit row */
+                reason: string;
+            };
+            header?: never;
+            path: {
+                loop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteLoopResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Insufficient role or wrong credential kind */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Write service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_loop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                loop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLoopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateLoopResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Insufficient role or wrong credential kind */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Name already in use */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Write service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_loop_runs: {
+        parameters: {
+            query?: {
+                /** @description Items per page */
+                limit?: number;
+                /** @description 0-based page index */
+                page?: number;
+                /** @description Only runs with this status */
+                status?: ("pending" | "running" | "succeeded" | "quiet" | "failed" | "timed_out" | "skipped_blocked" | "skipped_paused" | "skipped_no_traces") | null;
+                /** @description Only runs that recorded this signal */
+                signal_id?: string | null;
+                /** @description Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project. */
+                project_id?: string | null;
+            };
+            header?: never;
+            path: {
+                loop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicLoopRunListResponse"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Loop not found, or Loops are not enabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    run_loop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                loop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunLoopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunLoopResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Insufficient role or wrong credential kind */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description A run is already in progress, the Loop is paused, or the Free plan's Loop runs are used up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Write service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_loop_run: {
+        parameters: {
+            query?: {
+                /** @description Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project. */
+                project_id?: string | null;
+            };
+            header?: never;
+            path: {
+                loop_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoopRun"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Loop or run not found, or Loops are not enabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_loop_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                loop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoopStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateLoopResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Insufficient role or wrong credential kind */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The Loop was deleted during the write */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Write service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_projects: {
         parameters: {
             query?: {
@@ -6927,6 +9029,214 @@ export interface operations {
             };
         };
     };
+    list_signals: {
+        parameters: {
+            query?: {
+                /** @description Items per page */
+                limit?: number;
+                /** @description 0-based page index */
+                page?: number;
+                /** @description Only signals with this status */
+                status?: ("open" | "resolved" | "dismissed") | null;
+                /** @description Only signals of this detector */
+                detector_id?: string | null;
+                /** @description Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project. */
+                project_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSignalListResponse"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_signal: {
+        parameters: {
+            query?: {
+                /** @description Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project. */
+                project_id?: string | null;
+            };
+            header?: never;
+            path: {
+                signal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignalDetail"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signal not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_signal_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                signal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignalStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignalStatusResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Insufficient role or wrong credential kind */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The status changed since the caller read it, or the signal was merged */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Write service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     run_sql: {
         parameters: {
             query?: {
@@ -7103,6 +9413,133 @@ export interface operations {
             };
         };
     };
+    request_trace_deletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TraceDeletionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceDeletionAccepted"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The API key is not admin-scoped */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_trace_deletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deletion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceDeletion"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The API key is not admin-scoped */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No such deletion in this project */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_traces: {
         parameters: {
             query?: {
@@ -7236,6 +9673,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Unsupported media type */
             415: {
                 headers: {
@@ -7263,9 +9709,11 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Authentication service unavailable */
+            /** @description Authentication service unavailable, or the batch could not be queued */
             503: {
                 headers: {
+                    /** @description Seconds to wait before sending the batch again. Sent only when the batch could not be queued. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

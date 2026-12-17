@@ -3,6 +3,7 @@
 // as a blank, and a page that is not the whole result set says so.
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../../../src/cli.js";
+import { CliError, ExitCode } from "../../../src/output.js";
 import {
   renderVersion,
   versionLabel,
@@ -10,7 +11,7 @@ import {
 import { renderVersionList } from "../../../src/registry/enhancers/dataset-versions-list.js";
 import { renderDataset } from "../../../src/registry/enhancers/datasets-get.js";
 import { renderDatasetList } from "../../../src/registry/enhancers/datasets-list.js";
-import { limitBounds } from "../../../src/registry/enhancers/eval-reads.js";
+import { type PagedState, limitBounds } from "../../../src/registry/enhancers/eval-reads.js";
 import { renderRun, resultsLine } from "../../../src/registry/enhancers/eval-runs-get.js";
 import { renderRunList } from "../../../src/registry/enhancers/eval-runs-list.js";
 import { latestRun, renderEvaluationList } from "../../../src/registry/enhancers/evals-list.js";
@@ -83,10 +84,11 @@ describe("datasets list", () => {
       w,
     );
     expect(err.data).toContain("there are more");
-    expect(err.data).toContain("--limit");
+    // The next page is one flag away, and the warning names it with the cursor.
+    expect(err.data).toContain("--cursor more");
   });
 
-  it("pluralises by the count, and gives no advice to raise a --limit already at its maximum", () => {
+  it("pluralises by the count", () => {
     const { w, err } = sinks();
     renderDatasetList(
       { datasets: [{ dataset_id: "ds_1", name: "a" }], next_cursor: "more" },
@@ -94,7 +96,30 @@ describe("datasets list", () => {
       w,
     );
     expect(err.data).toContain("showing 1 dataset (--limit 200)");
-    expect(err.data).not.toContain("raise --limit");
+  });
+
+  it("escapes a cursor before printing it, as any other server text", () => {
+    const { w, err } = sinks();
+    renderDatasetList(
+      { datasets: [{ dataset_id: "ds_1", name: "a" }], next_cursor: "c\u001b]0;x\u0007" },
+      {},
+      w,
+    );
+    expect(err.data).not.toContain("\u001b");
+    expect(err.data).not.toContain("\u0007");
+    expect(err.data).toContain("--cursor c");
+  });
+
+  it("with no cursor to continue from, gives no advice to raise a --limit already at its maximum", () => {
+    const { w, err } = sinks();
+    const datasets = Array.from({ length: 200 }, (_, i) => ({
+      dataset_id: `ds_${i}`,
+      name: `d${i}`,
+    }));
+    renderDatasetList({ datasets }, { limit: 200 }, w);
+    expect(err.data).toContain("there may be more");
+    expect(err.data).not.toContain("try --limit");
+    expect(err.data).not.toContain("--cursor");
     expect(err.data).toContain("200 is the most a page holds");
   });
 
@@ -108,7 +133,7 @@ describe("datasets list", () => {
     }));
     renderDatasetList({ datasets, next_cursor: null }, {}, w);
     expect(err.data).toContain("50 datasets");
-    expect(err.data).not.toContain("there are more");
+    expect(err.data).not.toMatch(/there (are|may be) more/);
   });
 
   it("falls back to page size only when the server sends no cursor field", () => {
@@ -118,7 +143,7 @@ describe("datasets list", () => {
       name: `d${i}`,
     }));
     renderDatasetList({ datasets }, {}, w);
-    expect(err.data).toContain("there are more");
+    expect(err.data).toContain("showing 50 datasets and there may be more; try --limit 200");
   });
 
   it("stays quiet when the server reports no next page", () => {
@@ -129,11 +154,37 @@ describe("datasets list", () => {
 });
 
 describe("datasets get", () => {
+  it("prints the dataset as aligned `Label:  value` lines", () => {
+    const { w, out } = sinks();
+    renderDataset(
+      {
+        dataset_id: "ds_1",
+        name: "a",
+        key: "k",
+        description: "d",
+        current_dataset_version_id: "dsv_1",
+        updated_at: "2026-09-01T23:30:00Z",
+      },
+      w,
+      "UTC",
+    );
+    expect(out.data).toBe(
+      [
+        "Dataset ID:       ds_1",
+        "Name:             a",
+        "Key:              k",
+        "Description:      d",
+        "Current version:  dsv_1",
+        "Updated:          2026-09-01 23:30:00 UTC",
+        "",
+      ].join("\n"),
+    );
+  });
+
   it("points at the next step when there is no published version", () => {
     const { w, out, err } = sinks();
     renderDataset({ dataset_id: "ds_9f04", name: "tool-selection" }, w);
-    expect(out.data).toContain("current version");
-    expect(out.data).toContain("(none)");
+    expect(out.data).toMatch(/Current version:\s+\(none\)\n/);
     expect(err.data).toContain("nothing to read yet");
   });
 
@@ -144,10 +195,10 @@ describe("datasets get", () => {
       w,
       "Asia/Tokyo",
     );
-    expect(out.data).toMatch(/updated\s+2026-09-02 08:30:00/);
+    expect(out.data).toMatch(/Updated:\s+2026-09-02 08:30:00/);
     const bare = sinks();
     renderDataset({ dataset_id: "ds_1", name: "a" }, bare.w);
-    expect(bare.out.data).toMatch(/updated\s+—/);
+    expect(bare.out.data).toMatch(/Updated:\s+—/);
   });
 
   it("says nothing extra once a version exists", () => {
@@ -243,12 +294,20 @@ describe("datasets versions get", () => {
       {},
       w,
     );
-    expect(out.data).toContain("v3 (golden)");
+    expect(out.data).toContain(
+      "Version ID:  dsv_1\nVersion:     v3 (golden)\nDataset ID:  ds_2a97\n",
+    );
     expect(out.data).toContain("CASE ID");
     expect(err.data).toContain("2 cases");
   });
 
-  it("says out loud that a capped page has an unreachable tail", () => {
+  it("prints a missing version name or dataset id as a dash", () => {
+    const { w, out } = sinks();
+    renderVersion({ dataset_version_id: "dsv_1", items: [], next_cursor: null }, {}, w);
+    expect(out.data).toContain("Version ID:  dsv_1\nVersion:     —\nDataset ID:  —\n");
+  });
+
+  it("says when a page is not the whole version, and names the --cursor for the next", () => {
     const { w, err } = sinks();
     renderVersion(
       { dataset_version_id: "dsv_1", items: many, next_cursor: "more" },
@@ -257,6 +316,8 @@ describe("datasets versions get", () => {
     );
     expect(err.data).toContain("there are more");
     expect(err.data).toContain("--limit 25");
+    expect(err.data).toContain("--cursor more");
+    expect(err.data).not.toContain("not reachable");
   });
 
   it("labels a version without repeating a label that is already the derived name", () => {
@@ -282,6 +343,39 @@ describe("evals runs get", () => {
     not_scored_count: 0,
   };
 
+  it("prints the run's fields as aligned `Label:  value` lines under its heading", () => {
+    const { w, out } = sinks();
+    renderRun(base, w);
+    expect(out.data.split("\n").slice(0, 6)).toEqual([
+      "support-triage · run #12 · completed",
+      "Candidate:    git:9f2a1c",
+      "Environment:  ci",
+      "Dataset ID:   ds_2a97",
+      "Version ID:   dsv_1",
+      `Results:      ${resultsLine(base)}`,
+    ]);
+  });
+
+  it("prints a missing candidate, environment or dataset as a dash", () => {
+    const { w, out } = sinks();
+    renderRun(
+      {
+        ...base,
+        candidate_version: null,
+        environment: null,
+        dataset_id: null,
+        dataset_version_id: null,
+      },
+      w,
+    );
+    expect(out.data.split("\n").slice(1, 5)).toEqual([
+      "Candidate:    —",
+      "Environment:  —",
+      "Dataset ID:   —",
+      "Version ID:   —",
+    ]);
+  });
+
   it("labels derived metrics as per-case means", () => {
     const { w, out } = sinks();
     renderRun(
@@ -303,14 +397,14 @@ describe("evals runs get", () => {
 
   it("prints an absent count as an em dash, never 0", () => {
     expect(resultsLine({ evaluation_name: "e", status: "running" })).toBe(
-      "— reported · — scored · — task errors · — scorer errors · — errored · — not scored",
+      "— reported · — scored · — task errors · — scorer errors · — errored",
     );
   });
 
   it("counts the cases that errored, separately from the SDK's own error tallies", () => {
     // errored_count is derived from the stored results' statuses, while the task
     // and scorer tallies are what the SDK reported; a run can carry both, and the
-    // errored cases must not vanish into "not scored".
+    // errored cases must not vanish from the line.
     const line = resultsLine({
       evaluation_name: "e",
       status: "completed",
@@ -322,7 +416,20 @@ describe("evals runs get", () => {
       not_scored_count: 0,
     });
     expect(line).toContain("3 errored");
-    expect(line).toContain("0 not scored");
+  });
+
+  it("leaves out the not_scored count, which the SDKs give every case that didn't error, scores and all", () => {
+    const line = resultsLine({
+      evaluation_name: "e",
+      status: "completed",
+      result_count: 6,
+      scored_count: 6,
+      task_error_count: 0,
+      scorer_error_count: 0,
+      errored_count: 0,
+      not_scored_count: 6,
+    });
+    expect(line).toBe("6 reported · 6 scored · 0 task errors · 0 scorer errors · 0 errored");
   });
 
   it("shows passed and failed when results carry them, and leaves them out otherwise", () => {
@@ -371,7 +478,7 @@ describe("evals runs get", () => {
     expect(out.data).not.toMatch(/coverage|NOT FINAL/);
   });
 
-  it("counts every way a case can fail to score", () => {
+  it("counts every way a case can error", () => {
     const { w, out } = sinks();
     renderRun(
       {
@@ -385,7 +492,7 @@ describe("evals runs get", () => {
     );
     expect(out.data).toContain("2 task errors");
     expect(out.data).toContain("1 scorer error");
-    expect(out.data).toContain("3 not scored");
+    expect(out.data).not.toContain("not scored");
   });
 
   it("tells a categorical score apart from one nothing reported", () => {
@@ -540,6 +647,69 @@ describe("evals runs list", () => {
   });
 });
 
+describe("an empty page with nothing after it", () => {
+  type Render = (
+    nextCursor: null | undefined,
+    state: PagedState,
+    w: ReturnType<typeof sinks>["w"],
+  ) => void;
+
+  const reads: [string, string, string, Render][] = [
+    [
+      "datasets list",
+      "no datasets",
+      "no more datasets after this cursor",
+      (next_cursor, state, w) => renderDatasetList({ datasets: [], next_cursor }, state, w),
+    ],
+    [
+      "datasets versions list",
+      "no versions published for this dataset",
+      "no more versions after this cursor",
+      (next_cursor, state, w) => renderVersionList({ versions: [], next_cursor }, state, w),
+    ],
+    [
+      "datasets versions get",
+      "this version has no test cases",
+      "no test cases after this cursor",
+      (next_cursor, state, w) =>
+        renderVersion({ dataset_version_id: "dsv_1", items: [], next_cursor }, state, w),
+    ],
+    [
+      "evals list",
+      "no evaluations",
+      "no more evaluations after this cursor",
+      (next_cursor, state, w) => renderEvaluationList({ evaluations: [], next_cursor }, state, w),
+    ],
+    [
+      "evals runs list",
+      "no evaluation runs",
+      "no more evaluation runs after this cursor",
+      (next_cursor, state, w) => renderRunList({ runs: [], next_cursor }, state, w),
+    ],
+  ];
+
+  it.each(reads)(
+    "'%s' reads as an empty set, or after a cursor as the end of one",
+    (_read, none, afterCursor, render) => {
+      // A last page may carry a null next_cursor or no such field, at any page size.
+      for (const [nextCursor, limit] of [
+        [undefined, undefined],
+        [null, 25],
+      ] as const) {
+        const first = sinks();
+        render(nextCursor, { limit }, first.w);
+        expect(first.err.data).toContain(none);
+        expect(first.err.data).not.toContain(afterCursor);
+
+        const later = sinks();
+        render(nextCursor, { limit, cursor: "c_1" }, later.w);
+        expect(later.err.data).toContain(afterCursor);
+        expect(later.err.data).not.toContain(none);
+      }
+    },
+  );
+});
+
 describe("wiring", () => {
   function harness(payload: unknown) {
     const fake = createFakeFetch(() => jsonResponse(payload));
@@ -572,7 +742,7 @@ describe("wiring", () => {
     );
   });
 
-  it("'datasets versions get' help describes the page it reads, not a cursor it lacks", () => {
+  it("'datasets versions get' help describes the page it reads and the cursor that reads the next", () => {
     const program = buildProgram({
       registry: {
         fetchImpl: createFakeFetch(() => jsonResponse({})).fetchImpl,
@@ -584,7 +754,39 @@ describe("wiring", () => {
       ?.commands.find((c) => c.name() === "versions")
       ?.commands.find((c) => c.name() === "get");
     expect(get?.description()).toContain("--limit");
-    expect(get?.description()).not.toMatch(/cursor/i);
+    expect(get?.description()).toContain("--cursor");
+    expect(get?.options.map((o) => o.long)).toContain("--cursor");
+  });
+
+  it("'datasets versions get' sends --cursor with the page size", async () => {
+    const h = harness({ dataset_version_id: "dsv_1", items: [], next_cursor: null });
+    await h.run("datasets", "versions", "get", "dsv_1", "--limit", "2", "--cursor", "tc_2");
+    expect(h.fake.calls[0]?.url).toBe(
+      "https://api.test/api/v1/public/dataset-versions/dsv_1?limit=2&cursor=tc_2",
+    );
+  });
+
+  it("every cursor-paged evaluation read takes --cursor and rejects a blank one as a usage error before any request", async () => {
+    for (const argv of [
+      ["datasets", "list"],
+      ["datasets", "versions", "list", "ds_1"],
+      ["datasets", "versions", "get", "dsv_1"],
+      ["evals", "list"],
+      ["evals", "runs", "list"],
+    ]) {
+      const ok = harness({});
+      await ok.run(...argv, "--cursor", "c_1");
+      expect(new URL(ok.fake.calls[0]?.url ?? "").searchParams.get("cursor")).toBe("c_1");
+
+      for (const blank of ["", "   "]) {
+        const h = harness({});
+        const err = await h.run(...argv, "--cursor", blank).catch((e) => e);
+        expect(err).toBeInstanceOf(CliError);
+        expect((err as CliError).message).toBe("--cursor must not be empty");
+        expect((err as CliError).exitCode).toBe(ExitCode.usage);
+        expect(h.fake.calls).toHaveLength(0);
+      }
+    }
   });
 
   it("no evaluation read takes --project-id: the project comes from the global --project", async () => {
@@ -654,6 +856,7 @@ describe("wiring", () => {
     await h.run("datasets", "versions", "get", "dsv_1", "--json");
     expect(JSON.parse(h.out.data)).toEqual(payload);
     expect(h.err.data).toContain("there are more");
+    expect(h.err.data).toContain("--cursor more");
   });
 
   it("--json stays silent on stderr when the page is the whole result", async () => {
