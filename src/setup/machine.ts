@@ -71,7 +71,7 @@ import {
 import { SetupError, backendUnsupported } from "./errors.js";
 import type { RunProcess } from "./exec.js";
 import { changedSince, isPathIgnored, readGitState } from "./git.js";
-import { cliCommand, setupCommand } from "./invocation.js";
+import { cliCommand, setupCommand, shellWord } from "./invocation.js";
 import {
   buildInvocation,
   launchAgent,
@@ -90,7 +90,7 @@ import {
   resolveSdkVersion,
   sdkPackageFor,
 } from "./sdk.js";
-import { type Secret, makeSecret, redact } from "./secret.js";
+import { type Secret, makeSecret } from "./secret.js";
 import { type SelectFn, type SelectOption, interactiveSelect } from "./select.js";
 import { type LineSpinner, startLineSpinner } from "./spinner.js";
 import {
@@ -1722,18 +1722,24 @@ const selectContext: StageDefinition = {
   isSatisfied: (ctx) =>
     ctx.project !== undefined &&
     (ctx.project.origin === "from-session" || ctx.flags.project === undefined),
-  async run(ctx) {
+  async run(ctx, deps) {
     // User sessions already chose a project during sign-in. A project key
     // cannot list the account's projects, but whoami identified its own.
     const project = requireProject(ctx);
     const wanted = ctx.flags.project;
     if (wanted !== undefined && wanted !== project.projectId && wanted !== project.projectName) {
-      const safeWanted = redact(withoutControlChars(wanted), [requireSession(ctx).userKey]);
+      const { host } = requireSession(ctx);
+      const authHost = deps.resolvedAuth.authHost.value ?? host;
+      const login = `${cliCommand("login")} --host ${shellWord(host)} --auth-host ${shellWord(authHost)}`;
       throw new SetupError({
         stage: "select_context",
         code: "AMBIGUOUS",
-        message: `The API key belongs to project '${withoutControlChars(project.projectName)}' (${project.projectId}), but --project requested '${safeWanted}'.`,
-        remedy: `Use the requested project's API key, or run \`${cliCommand("login")}\` without an API key and retry setup.`,
+        message: `The API key belongs to project '${withoutControlChars(project.projectName)}' (${project.projectId}), which differs from --project.`,
+        remedy: [
+          "Use an API key for the project you want, or sign in with a browser.",
+          `Run \`${login}\` from an empty directory with no API key in your shell or CLI config.`,
+          "Return to this repository and rerun setup for the same host with the intended project ID. Leave out --api-key and any --env-file that supplies a key.",
+        ].join("\n"),
       });
     }
     wizardProgress(ctx, `Project: ${withoutControlChars(project.projectName)} (from the API key)`);
@@ -1947,7 +1953,7 @@ async function chooseProject(
       throw new SetupError({
         stage,
         code: "AMBIGUOUS",
-        message: `More than one project is named '${wanted}'.`,
+        message: "More than one project matches --project.",
         remedy: [
           "Choose one by its id with --project:",
           ...matches.map(
@@ -1960,7 +1966,7 @@ async function chooseProject(
       throw new SetupError({
         stage,
         code: "AMBIGUOUS",
-        message: `No project named '${wanted}' was found in this workspace.`,
+        message: "No project matches --project in this workspace.",
         remedy:
           projects.length === 0
             ? "Create one in the traceroot dashboard, then rerun setup."

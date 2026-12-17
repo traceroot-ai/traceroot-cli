@@ -902,7 +902,7 @@ describe("authentication", () => {
 
   it("tells an account with no projects to run a command that creates one", async () => {
     // `--project` only selects a project that already exists, so a remedy
-    // naming it led to a second error, "No project named '<name>' was found".
+    // naming it led to a second error when no project matched the flag.
     // The command is read out of the remedy and run as the user would run it,
     // in a terminal that can ask, so the remedy cannot drift from what it names.
     pythonRepo();
@@ -3080,7 +3080,7 @@ describe("a repository that already reports to a project", () => {
     const result = await runSetupMachine(each.ctx, each.deps);
 
     expect(result.error?.code).toBe("AMBIGUOUS");
-    expect(result.error?.message.split("\n")[0]).toBe("More than one project is named 'test'.");
+    expect(result.error?.message.split("\n")[0]).toBe("More than one project matches --project.");
     expect(result.error?.remedy).toBe(
       [
         "Choose one by its id with --project:",
@@ -3091,6 +3091,19 @@ describe("a repository that already reports to a project", () => {
     expect(projectQuestion(each.asked)).toBeUndefined();
     expect(mints(each.calls)).toEqual([]);
     expect(each.configured).toEqual([]);
+  });
+
+  it("omits an unmatched --project value after browser sign-in", async () => {
+    pythonRepo();
+    const pastedKey = "tr-unrelated-project-key";
+    const each = setupRun(server(), { listed: [ALPHA], flags: { project: pastedKey } });
+
+    const result = await runSetupMachine(each.ctx, each.deps);
+
+    expect(result.error?.code).toBe("AMBIGUOUS");
+    expect(result.error?.message).not.toContain(pastedKey);
+    expect(result.error?.message).toContain("No project matches --project in this workspace.");
+    expect(each.calls).toContain("listProjects");
   });
 
   it("takes a --project id among namesakes without asking", async () => {
@@ -4321,35 +4334,58 @@ describe("the credential the instrumented application will read", () => {
     },
   );
 
-  it("rejects a different --project before changing the .env key", async () => {
-    pythonRepo();
-    writeFileSync(join(dir, ".env"), `TRACEROOT_API_KEY=${KEY}\n`);
-    const { ctx } = makeCtx({ flags: { project: "p_other" } });
+  it.each([
+    [
+      "https://api.example.test",
+      "traceroot login --host https://api.example.test --auth-host https://api.example.test",
+    ],
+    [
+      "https://auth.example.test",
+      "traceroot login --host https://api.example.test --auth-host https://auth.example.test",
+    ],
+  ])(
+    "offers browser login on the same deployment when --project differs (auth host %s)",
+    async (authHost, login) => {
+      pythonRepo();
+      const before = `TRACEROOT_API_KEY=${KEY}\n`;
+      writeFileSync(join(dir, ".env"), before);
+      const { ctx } = makeCtx({ flags: { project: "p_other" } });
+      const auth = authFrom("auto-env-file");
+      auth.authHost = { value: authHost, source: "flag" };
 
-    const result = await runSetupMachine(ctx, configuredKeyRun(authFrom("auto-env-file")));
+      const result = await runSetupMachine(ctx, configuredKeyRun(auth));
 
-    expect(result.error?.stage).toBe("select_context");
-    expect(result.error?.code).toBe("AMBIGUOUS");
-    expect(result.error?.message).toContain("p_other");
-    expect(result.error?.remedy).toContain("traceroot login");
-    expect(readFileSync(join(dir, ".env"), "utf8")).toBe(`TRACEROOT_API_KEY=${KEY}\n`);
-  });
+      expect(result.error?.stage).toBe("select_context");
+      expect(result.error?.code).toBe("AMBIGUOUS");
+      expect(result.error?.exitCode).toBe(10);
+      expect(result.error?.remedy).toContain(`\`${login}\` from an empty directory`);
+      expect(result.error?.remedy).toContain("rerun setup");
+      expect(result.error?.message).toContain("The API key belongs to project 'demo' (p_1)");
+      expect(result.error?.message).not.toContain("p_other");
+      expect(readFileSync(join(dir, ".env"), "utf8")).toBe(before);
+    },
+  );
 
-  it("redacts the active key when it is passed as --project", async () => {
-    writeFileSync(join(dir, ".env"), `TRACEROOT_API_KEY=${KEY}\n`);
-    const { ctx, out, err } = makeCtx({ json: true, flags: { project: KEY } });
-    ctx.emit = jsonEmitter(ctx.writers);
+  it.each([KEY, "tr-unrelated-project-key"])(
+    "omits a key pasted into --project from stderr, JSON and the checkpoint (%s)",
+    async (pastedKey) => {
+      const before = `TRACEROOT_API_KEY=${KEY}\n`;
+      writeFileSync(join(dir, ".env"), before);
+      const { ctx, out, err } = makeCtx({ json: true, flags: { project: pastedKey } });
+      ctx.emit = jsonEmitter(ctx.writers);
 
-    const result = await runSetupMachine(ctx, configuredKeyRun(authFrom("auto-env-file")));
+      const result = await runSetupMachine(ctx, configuredKeyRun(authFrom("auto-env-file")));
 
-    expect(result.error?.code).toBe("AMBIGUOUS");
-    // Render the same error as the CLI does without --json.
-    reportError(result.error, {}, ctx.writers);
-    for (const text of [err.data, out.data, readCheckpoint(dir)?.lastError?.message]) {
-      expect(text).toContain("<redacted>");
-      expect(text).not.toContain(KEY);
-    }
-  });
+      expect(result.error?.code).toBe("AMBIGUOUS");
+      reportError(result.error, {}, ctx.writers);
+      for (const output of [err.data, out.data, readCheckpoint(dir)?.lastError?.message]) {
+        expect(output).not.toContain(KEY);
+        expect(output).not.toContain(pastedKey);
+        expect(output).toContain("The API key belongs to project 'demo' (p_1)");
+      }
+      expect(readFileSync(join(dir, ".env"), "utf8")).toBe(before);
+    },
+  );
 
   it("writes nothing for a key exported in its env-assignment form", async () => {
     // `resolveAuth` normalises the wrapper off, so the credential is bare while
