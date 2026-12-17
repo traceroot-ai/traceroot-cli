@@ -61,9 +61,10 @@ jobs:
         run: npm ci
 
       - name: Verify tag matches package.json version
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           PKG_VERSION=$(node -p "require('./package.json').version")
-          TAG="${{ github.event.release.tag_name || inputs.tag }}"
           TAG_VERSION="${TAG#v}"
           if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
             echo "::error::Release tag ($TAG_VERSION) does not match package.json version ($PKG_VERSION)"
