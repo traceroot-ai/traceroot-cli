@@ -80,7 +80,7 @@ Guidelines:
 - Explain what changed, why it changed, and how it was validated.
 - Add or update tests for behavior changes.
 - Update documentation for setup, command, or UX changes.
-- Preserve the output contract: JSON to stdout, human-readable output and errors to stderr, non-zero exit on failure, and honor `NO_COLOR`.
+- Write command results to stdout in both human and JSON modes. For example, `traceroot traces list > traces.txt` saves the table while the count stays on stderr. Send progress, warnings and errors to stderr, return a non-zero exit code on failure, and honor `NO_COLOR`.
 - Reference the issue in the PR body when relevant, for example `Closes #11`.
 - Make sure pre-commit and the relevant tests pass before requesting review.
 

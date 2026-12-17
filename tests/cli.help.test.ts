@@ -27,6 +27,16 @@ describe("traceroot --help", () => {
   });
 });
 
+describe("widget help", () => {
+  it("points to registered CLI commands for a widget's ID and data", () => {
+    const { stdout, status } = runCli("widgets", "get", "--help");
+    expect(status).toBe(0);
+    expect(stdout).toContain("dashboards get");
+    expect(stdout).toContain("widgets data");
+    expect(stdout).not.toMatch(/\b(?:get_dashboard|get_widget_data)\b/);
+  });
+});
+
 describe("subcommand help: native Options vs Global Options", () => {
   for (const cmd of [["skills", "list"], ["skills", "install"], ["instrument"], ["doctor"]]) {
     it(`groups --json/--api-key/--host/--env-file under Global Options for \`${cmd.join(" ")}\``, () => {
