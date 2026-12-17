@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { CliError, type Writers } from "../../src/output.js";
 import { resolveSkillOrPrompt } from "../../src/skills/select.js";
+import { withoutForcedColor } from "../helpers/plainColor.js";
 import { StringSink } from "../helpers/stringSink.js";
+
+withoutForcedColor();
 
 function makeWriters(): { writers: Writers; out: StringSink; err: StringSink } {
   const out = new StringSink();
