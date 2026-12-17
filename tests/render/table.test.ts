@@ -52,7 +52,10 @@ describe("renderTable", () => {
   it("removes terminal controls from headers and cells before measuring columns", () => {
     const out = renderTable(
       ["NA\n\tME", "ID"],
-      [["alpha\r\nbeta", "1\x1b[2J"], ["東京", "2\x1b]0;injected title\x07"]],
+      [
+        ["alpha\r\nbeta", "1\x1b[2J"],
+        ["東京", "2\x1b]0;injected title\x07"],
+      ],
     );
     // biome-ignore lint/suspicious/noControlCharactersInRegex: asserting that controls are absent.
     expect(out).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/);

@@ -8,14 +8,14 @@
 export function sanitizeTerminalText(value: string): string {
   // OSC sequences can carry hyperlinks or terminal commands. Remove the whole
   // sequence, including its payload, before stripping any remaining controls.
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching terminal control sequences is intentional.
   const withoutOsc = value.replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: matching terminal control sequences is intentional.
     /(?:\u001B\]|\u009D)[\s\S]*?(?:\u0007|\u001B\\|\u009C)/g,
     "",
   );
   // CSI sequences include cursor movement, screen clearing and SGR styling.
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching terminal control sequences is intentional.
   const withoutCsi = withoutOsc.replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: matching terminal control sequences is intentional.
     /(?:\u001B\[|\u009B)[0-?]*[ -/]*[@-~]/g,
     "",
   );

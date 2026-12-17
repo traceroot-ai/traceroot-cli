@@ -31,10 +31,9 @@ describe("renderTree", () => {
   });
 
   it("preserves renderer-owned ANSI styling after sanitizing span text", () => {
-    const out = renderTree(
-      [span({ span_id: "bad", name: "bad\x1b[31m", status: "ERROR" })],
-      { color: true },
-    );
+    const out = renderTree([span({ span_id: "bad", name: "bad\x1b[31m", status: "ERROR" })], {
+      color: true,
+    });
     expect(out).toContain("\x1b[91m");
     expect(out).toContain("\x1b[0m");
     expect(out).not.toContain("31m");
