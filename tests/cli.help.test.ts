@@ -47,6 +47,19 @@ describe("widget help", () => {
   });
 });
 
+describe("create command login guidance", () => {
+  it.each(["detectors", "dashboards", "widgets"])(
+    "names the browser login in %s create help",
+    (group) => {
+      const { stdout, stderr, status } = runCli(group, "create", "--help");
+      expect(status).toBe(0);
+      expect(stderr).toBe("");
+      const description = stdout.split("\nOptions:")[0]?.replace(/\s+/g, " ");
+      expect(description).toContain("Requires a user login. Run traceroot login to sign in.");
+    },
+  );
+});
+
 describe("detector help", () => {
   it("explains which templates require a prompt", () => {
     const { stdout, status } = runCli("detectors", "create", "--help");

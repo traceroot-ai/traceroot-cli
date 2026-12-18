@@ -149,15 +149,15 @@ project-scoped and need none of this.
 | `alerts delete <id>` | Permanently delete an alert. `--reason <text>` (3–500 characters, recorded on the audit row) |
 | `dashboards list` | List the project's dashboards, default first: each one's dashboard id, name, whether it is the default, widget count and last update. The `DASHBOARD ID` column is what `dashboards get` takes. |
 | `dashboards get <id>` | Show one dashboard and its widgets: each one's widget id, title, display and query. |
-| `dashboards create` | Create a dashboard. `--from-file <path>`, `--name`, `--description` |
+| `dashboards create` | Create a dashboard after signing in with `traceroot login`. `--from-file <path>`, `--name`, `--description` |
 | `dashboards update <id>` | Rename a dashboard or change its description. `--from-file <path>`, `--name`, `--description` |
 | `dashboards delete <id>` | Permanently delete a dashboard and its widgets. `--reason <text>` |
 | `widgets get <id>` | Show one saved widget: its title, type and the query spec exactly as stored. |
 | `widgets data <id>` | Run a saved query widget for a window. Trace feeds return `skipped`. To query traces with a feed's field filters, use `sql` and express the filters in a `WHERE` clause. `--range <preset>`, `--start-time`/`--end-time` |
-| `widgets create` | Add a widget to a dashboard. `--from-file <path>`, `--dashboard-id`, `--title`, `--type`, `--spec` |
+| `widgets create` | Add a widget to a dashboard after signing in with `traceroot login`. `--from-file <path>`, `--dashboard-id`, `--title`, `--type`, `--spec` |
 | `widgets update <id>` | Edit a widget's title, spec or display config. A sent spec replaces the whole spec. `--from-file <path>`, `--title`, `--spec`, `--display-config` |
 | `widgets delete <id>` | Permanently delete one widget from its dashboard. `--reason <text>` |
-| `detectors create` | Create a detector. `--from-file <path>`, `--name`, `--template`, `--prompt` |
+| `detectors create` | Create a detector after signing in with `traceroot login`. `--from-file <path>`, `--name`, `--template`, `--prompt` |
 | `detectors update <id>` | Edit a detector: prompt, enabled, sampling, RCA, output schema or trigger conditions. `--from-file <path>`, `--name`, `--prompt`, `--enabled`, `--sample-rate`, … |
 | `detectors delete <id>` | Permanently delete a detector; its findings stay readable. `--reason <text>` |
 | `projects create` | Create a project in a workspace. `--from-file <path>`, `--name`, `--workspace-id` |
