@@ -950,6 +950,14 @@ describe("the manual steps", () => {
     expect(ts).toMatch(/\n {7}\}\n/);
   });
 
+  it("preserves the application result when a TypeScript trace export fails", () => {
+    const input = { service: service({ language: "typescript", entryPoint: "src/index.ts" }) };
+    expect(manual(input)).toContain("await TraceRoot.flush().catch(");
+    const agent = task(input);
+    expect(agent).toContain("await TraceRoot.flush().catch(");
+    expect(agent).toContain("existing graceful shutdown hook");
+  });
+
   it("load the env file and install dotenv for an npm TypeScript service", () => {
     const text = manual({
       service: service({

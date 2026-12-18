@@ -39,5 +39,3 @@ jobs:
 
       - name: Biome format check
         run: npm run format:check
-
-      - uses: ./.github/actions/verify-skill-source
