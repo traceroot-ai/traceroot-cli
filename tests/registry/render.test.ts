@@ -183,14 +183,19 @@ describe("renderDefault times", () => {
   });
 
   it("reads a time the server sent without a zone as UTC, and follows the local zone", () => {
-    vi.stubEnv("TZ", "Asia/Kolkata");
+    const timeZone = "Asia/Kolkata";
+    vi.stubEnv("TZ", timeZone);
     const w = writers();
     renderDefault(
       { created_at: "2026-11-20T15:05:00.412873", updated_at: "2026-11-21T09:30:00.118000" },
       { json: false, writers: w.writers, args: {} },
     );
+    // ICU versions differ on the short name for Kolkata (IST or GMT+5:30).
+    const zoneLabel = new Intl.DateTimeFormat("en-CA", { timeZone, timeZoneName: "short" })
+      .formatToParts(new Date("2026-11-20T15:05:00Z"))
+      .find((part) => part.type === "timeZoneName")?.value;
     expect(w.out.data).toBe(
-      "Created:  2026-11-20 20:35:00 GMT+5:30\nUpdated:  2026-11-21 15:00:00 GMT+5:30\n",
+      `Created:  2026-11-20 20:35:00 ${zoneLabel}\nUpdated:  2026-11-21 15:00:00 ${zoneLabel}\n`,
     );
   });
 
