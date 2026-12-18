@@ -1,0 +1,229 @@
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { create } from "tar";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { buildProgram } from "../../src/cli.js";
+import { defaultWriters } from "../../src/output.js";
+import { fetchRevision, parseArchive } from "../../src/skills/catalog.js";
+import { resolveSkillOrPrompt } from "../../src/skills/select.js";
+import { StringSink } from "../helpers/stringSink.js";
+
+let root: string;
+let project: string;
+let out: StringSink;
+let err: StringSink;
+const writers = { ...defaultWriters };
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "tr-catalog-"));
+  project = join(root, "project");
+  mkdirSync(project);
+  vi.spyOn(process, "cwd").mockReturnValue(project);
+  vi.stubEnv("CODEX_HOME", join(root, "codex"));
+  vi.stubEnv("XDG_CACHE_HOME", join(root, "cache"));
+  defaultWriters.out = out = new StringSink();
+  defaultWriters.err = err = new StringSink();
+});
+afterEach(() => {
+  Object.assign(defaultWriters, writers);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  rmSync(root, { recursive: true, force: true });
+});
+
+function archive(
+  revision: string,
+  names: string[],
+  link = "references/notes.md",
+  configure?: (skills: string) => void,
+): Buffer {
+  const cwd = join(root, revision);
+  const skills = join(cwd, "skills");
+  mkdirSync(skills, { recursive: true });
+  const entries = names.map((name) => {
+    const dir = join(skills, name);
+    mkdirSync(join(dir, "references"), { recursive: true });
+    writeFileSync(
+      join(dir, "SKILL.md"),
+      `---\nname: ${name}\ndescription: Notes\n---\n[Notes](${link})\n`,
+    );
+    writeFileSync(join(dir, "references", "notes.md"), revision);
+    return { name, description: "Notes", bestFor: ["reading"], bundledWithCli: false };
+  });
+  writeFileSync(join(skills, "manifest.json"), JSON.stringify({ version: 1, skills: entries }));
+  configure?.(skills);
+  const file = join(cwd, "fixture.tar.gz");
+  create(
+    { file, cwd, sync: true, gzip: true, portable: true, prefix: `traceroot-skills-${revision}` },
+    ["skills"],
+  );
+  return readFileSync(file);
+}
+function invoke(...args: string[]) {
+  out.data = "";
+  err.data = "";
+  return buildProgram().parseAsync(["--json", ...args], { from: "user" });
+}
+
+it("lists and installs newly published names and reference bytes through the existing commands", async () => {
+  const a = "a".repeat(40);
+  const b = "b".repeat(40);
+  const snapshots = new Map([
+    [a, archive(a, ["one"])],
+    [b, archive(b, ["one", "two"])],
+  ]);
+  let revision = a;
+  const fetch = vi.fn(async (url: string, init: RequestInit) => {
+    expect(init.credentials).toBe("omit");
+    expect(init.redirect).toBe("error");
+    expect(Object.keys(init.headers ?? {})).toEqual(["Accept"]);
+    if (url === "https://api.github.com/repos/traceroot-ai/traceroot-skills/commits/main")
+      return new Response(revision);
+    expect(url).toBe(
+      `https://codeload.github.com/traceroot-ai/traceroot-skills/tar.gz/${revision}`,
+    );
+    return new Response(new Uint8Array(snapshots.get(revision) ?? []));
+  });
+  vi.stubGlobal("fetch", fetch);
+  await invoke("--host", "https://example.invalid", "--api-key", "fixture-only", "skills", "list");
+  expect(JSON.parse(out.data).data.map((s: { name: string }) => s.name)).toEqual(["one"]);
+  revision = b;
+  await invoke("skills", "install", "two", "--agent", "generic", "--dry-run");
+  expect(JSON.parse(out.data).data.files).toEqual(["SKILL.md", "references/notes.md"]);
+  expect(readdirSync(project)).toEqual([]);
+  await invoke("skills", "install", "two", "--agent", "generic");
+  expect(readFileSync(join(project, ".agents/skills/two/references/notes.md"), "utf8")).toBe(b);
+  expect(JSON.parse(out.data).catalog).toEqual({ source: "upstream", revision: b });
+  await expect(invoke("skills", "install", "absent", "--agent", "generic")).rejects.toMatchObject({
+    exitCode: 2,
+  });
+});
+
+it("distinguishes unavailable upstream from an invalid successful response", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("", { status: 429 })),
+  );
+  await invoke("skills", "list");
+  expect(JSON.parse(out.data).catalog.source).toBe("bundled");
+  await expect(invoke("skills", "install", "unlisted", "--agent", "generic")).rejects.toMatchObject(
+    { exitCode: 5 },
+  );
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("invalid")),
+  );
+  await expect(invoke("skills", "list")).rejects.toMatchObject({ exitCode: 1 });
+  expect(readdirSync(project)).toEqual([]);
+});
+
+it("keeps the previous installation on an interrupted archive transfer", async () => {
+  const target = join(project, ".agents/skills/one");
+  mkdirSync(target, { recursive: true });
+  writeFileSync(join(target, "SKILL.md"), "previous");
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(new Response("a".repeat(40)))
+      .mockRejectedValueOnce(new TypeError("offline")),
+  );
+  await expect(
+    invoke("skills", "install", "one", "--agent", "generic", "--force"),
+  ).rejects.toMatchObject({ exitCode: 5 });
+  expect(readFileSync(join(target, "SKILL.md"), "utf8")).toBe("previous");
+});
+
+it("honors the request timeout while reading the response", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      (_url, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new Error("timeout")), {
+            once: true,
+          });
+        }),
+    ),
+  );
+  await expect(fetchRevision(5)).rejects.toThrow(/reach the official skill catalog/);
+});
+
+it("requires a listed choice when the usual interactive default is absent", async () => {
+  const revision = "a".repeat(40);
+  const catalog = parseArchive(revision, archive(revision, ["one"]));
+  const input = { catalog, writers: { out, err }, json: false, isInteractive: true };
+  await expect(resolveSkillOrPrompt({ ...input, prompt: async () => "" })).rejects.toMatchObject({
+    exitCode: 2,
+  });
+  expect((await resolveSkillOrPrompt({ ...input, prompt: async () => "one" })).name).toBe("one");
+});
+
+it("rejects incomplete archives and references outside the selected skill", () => {
+  const revision = "a".repeat(40);
+  expect(() => parseArchive(revision, Buffer.alloc(0))).toThrow(/Invalid skill catalog/);
+  const bytes = archive(revision, ["one", "two"], "../two/references/notes.md");
+  expect(() => parseArchive(revision, bytes)).toThrow(/unresolved local reference/);
+  expect(() => parseArchive("b".repeat(40), bytes)).toThrow(/archive root/);
+});
+
+it("applies the producer's path limit before indexing nested directories", () => {
+  const revision = "a".repeat(40);
+  const archived = archive(revision, ["one"], undefined, (skills) => {
+    const dir = join(skills, "one", "a".repeat(90), "b".repeat(90), "c".repeat(90));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "notes.md"), "Notes");
+  });
+  expect(() => parseArchive(revision, archived)).toThrow(/archive path too long/);
+});
+
+it("accepts Markdown examples and local links in a published skill", () => {
+  const revision = "a".repeat(40);
+  const bytes = archive(revision, ["one"], undefined, (skills) => {
+    writeFileSync(
+      join(skills, "one", "references", "notes.md"),
+      [
+        "    [indented example](missing.md)",
+        "",
+        "> ```md",
+        "> [quoted example](missing.md)",
+        "> ```",
+        "",
+        "See [the guide](\n  ../SKILL.md#workflow) and [the same guide][guide].",
+        "",
+        "[guide]:\n  ../SKILL.md",
+        "",
+        "`references/notes.md` is relative to the skill root.",
+      ].join("\n"),
+    );
+  });
+  expect(parseArchive(revision, bytes).skills.map((skill) => skill.name)).toEqual(["one"]);
+});
+
+it.each([
+  ["multiline link", "[guide](\n  missing.md)"],
+  ["multiline definition", "[guide]:\n  missing.md"],
+  ["image", "![diagram](\n  missing.png)"],
+  ["link in a quote", "> [guide](missing.md)"],
+  ["inline reference path", "`references/missing.md`"],
+])("rejects missing Markdown targets: %s", (_form, example) => {
+  const revision = "a".repeat(40);
+  const bytes = archive(revision, ["one"], undefined, (skills) => {
+    writeFileSync(join(skills, "one", "references", "notes.md"), example);
+  });
+  expect(() => parseArchive(revision, bytes)).toThrow(/unresolved local reference/);
+});
+
+it("rejects an unsupported manifest version and oversized catalog files", () => {
+  const revision = "a".repeat(40);
+  const nextVersion = archive(revision, ["one"], undefined, (skills) => {
+    writeFileSync(join(skills, "manifest.json"), JSON.stringify({ version: 2, skills: [] }));
+  });
+  expect(() => parseArchive(revision, nextVersion)).toThrow(/unsupported manifest/);
+  const revisionB = "b".repeat(40);
+  const large = archive(revisionB, ["one"], undefined, (skills) => {
+    writeFileSync(join(skills, "one", "notes.md"), Buffer.alloc(1024 * 1024 + 1));
+  });
+  expect(() => parseArchive(revisionB, large)).toThrow(/invalid catalog file/);
+});

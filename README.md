@@ -177,7 +177,7 @@ project-scoped and need none of this.
 | `evals runs get <run-id>` | Show one run: the dataset version it pinned, how its cases came out, its per-scorer means and per-case cost and duration, and a link to open it. |
 | `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--upload`, also send the run and its traces to TraceRoot. `--baseline <run id or path>`, `--upload` |
 | `skills list` | List first-party traceroot skills and install status across supported agents. |
-| `skills install [skill]` | Copy a bundled skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
+| `skills install [skill]` | Install an official skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
 | `instrument` | Generate an agent-ready prompt to add traceroot tracing to this repo. Prompts for missing agent/output path in an interactive terminal. `--agent <agent>`, `--print`, `--output <path>`, `--force` |
 | `doctor` | Diagnose credentials, repo shape, runtime env, installed skills, and any setup run (`pass`/`warn`/`fail`). `--service <path>` |
 
@@ -525,10 +525,16 @@ envelope:
 
 ## Skills & agents
 
-Make your coding agent traceroot-aware without touching your application source. The
-CLI ships three first-party skills. Installing a skill copies bundled files from this
-package; the install step does not fetch from the network or run install scripts.
-Install targets depend on the agent:
+The CLI reads the public catalog from the main branch of
+[traceroot-ai/traceroot-skills](https://github.com/traceroot-ai/traceroot-skills).
+Each list or install checks the current commit without requiring login. Install copies the
+selected skill and all its references from that commit. New skills are available as soon
+as they land in the catalog. To update an installed copy, reinstall it explicitly.
+
+When the catalog is unreachable, the CLI identifies the packaged skills available offline. This build ships
+`traceroot-instrument-repo`, `traceroot-quickstart` and `traceroot-cli`.
+JSON output includes the source and its revision or CLI version in `catalog`. The existing
+`data` field contains the result. Setup always uses its packaged instrumentation skill.
 
 - `--agent claude` → project-local `.claude/skills/<skill>/`
 - `--agent codex` → global `$CODEX_HOME/skills/<skill>/` (defaults to `~/.codex/skills/`)
@@ -536,7 +542,7 @@ Install targets depend on the agent:
 
 `skills install` and `instrument` are interactive: run them without the required
 flags in a terminal and they prompt (skill, then agent; or agent, then output
-path), accepting a default on Enter. Pass the flags to skip the prompts.
+path). Press Enter to accept a displayed default. Pass the flags to skip the prompts.
 
 ```sh
 traceroot skills list                                              # available skills + per-agent install status

@@ -5,10 +5,12 @@ import { ALL_AGENTS, displaySkillPath } from "../../agents/index.js";
 import { type Writers, defaultWriters, writeJson } from "../../output.js";
 import { statusSymbol } from "../../render/status.js";
 import { createStyler } from "../../render/style.js";
-import { builtinSkills } from "../../skills/registry.js";
+import type { SkillCatalog } from "../../skills/catalog.js";
+import { commandCatalog } from "./catalog.js";
 
 /** Dependencies for the testable core of `skills list`. */
 export interface RunSkillsListDeps {
+  catalog: SkillCatalog;
   cwd: string;
   json: boolean;
   writers: Writers;
@@ -36,16 +38,16 @@ function evaluateAgents(cwd: string, skillName: string): AgentStatus[] {
 }
 
 /**
- * Lists the built-in traceroot skills and, for each, whether it is installed for
+ * Lists the resolved traceroot skills and, for each, whether it is installed for
  * any supported agent (Claude Code, Codex, generic). Human output is compact —
  * the top marker is ✓ when installed for at least one agent, and only the agents
  * where it is actually installed are listed. `--json` includes the full per-agent
- * state regardless. No network access.
+ * state regardless.
  */
 export function runSkillsList(deps: RunSkillsListDeps): void {
   const { cwd, json, writers } = deps;
 
-  const rows = builtinSkills().map((skill) => {
+  const rows = deps.catalog.skills.map((skill) => {
     const agents = evaluateAgents(cwd, skill.name);
     return { skill, agents, installed: agents.some((a) => a.installed) };
   });
@@ -53,6 +55,7 @@ export function runSkillsList(deps: RunSkillsListDeps): void {
   if (json) {
     writeJson(
       {
+        catalog: deps.catalog.metadata,
         data: rows.map(({ skill, agents, installed }) => ({
           name: skill.name,
           description: skill.description,
@@ -100,9 +103,11 @@ export function registerSkillsList(skills: Command): void {
   skills
     .command("list")
     .description("List available traceroot skills and their install status")
-    .action((_opts, command: Command) => {
+    .action(async (_opts, command: Command) => {
       const opts = command.optsWithGlobals();
+      const catalog = await commandCatalog(opts);
       runSkillsList({
+        catalog,
         cwd: process.cwd(),
         json: opts.json === true,
         writers: defaultWriters,

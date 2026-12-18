@@ -7,12 +7,15 @@ import { type Writers, defaultWriters, logInfo, writeJson } from "../../output.j
 import { confirm, dim, isInteractive, readLine, yellow } from "../../prompt.js";
 import { createStyler } from "../../render/style.js";
 import { bundledSkillDir } from "../../skills/bundled.js";
+import type { CatalogSkill, SkillCatalog } from "../../skills/catalog.js";
 import { installBundledSkill } from "../../skills/install.js";
-import type { BuiltinSkill } from "../../skills/registry.js";
+import { requireBuiltinSkill } from "../../skills/registry.js";
 import { resolveSkillOrPrompt } from "../../skills/select.js";
+import { commandCatalog } from "./catalog.js";
 
 /** Dependencies for the testable core of `skills install`. */
 export interface RunSkillsInstallDeps {
+  catalog: SkillCatalog;
   /** Missing/unknown is reported (with the valid names) before the agent is resolved. */
   skillName?: string;
   /** Missing means prompt (interactive) or fail (non-interactive/JSON). */
@@ -33,19 +36,14 @@ export interface RunSkillsInstallDeps {
  * skill we point at the bare `traceroot instrument` command (no flags) since it
  * prompts interactively — easier to type and read than the fully-flagged form.
  */
-function nextStep(skill: BuiltinSkill, agent: AgentAdapter): string {
+function nextStep(skill: CatalogSkill, agent: AgentAdapter): string {
   if (skill.name === "traceroot-instrument-repo") {
     return "traceroot instrument";
   }
   return agent.getUsageHint(skill.name);
 }
 
-/**
- * Installs a built-in skill into an agent's project-local skill directory.
- * Validates the skill and agent names against their allowlists before touching
- * the filesystem, never overwrites without `--force`, and writes nothing in
- * `--dry-run` mode. Emits `{ data: {...} }` in `--json` mode.
- */
+/** Install the selected catalog entry through the destination agent adapter. */
 export async function runSkillsInstall(deps: RunSkillsInstallDeps): Promise<void> {
   const { skillName, agentId, cwd, force, dryRun, json, writers } = deps;
   const interactive = deps.isInteractive ?? isInteractive();
@@ -54,6 +52,7 @@ export async function runSkillsInstall(deps: RunSkillsInstallDeps): Promise<void
   // Resolve the skill before the agent, so a missing/unknown skill is reported
   // (or prompted) first — never "missing --agent" ahead of a missing skill.
   const skill = await resolveSkillOrPrompt({
+    catalog: deps.catalog,
     skillName,
     json,
     writers,
@@ -67,7 +66,7 @@ export async function runSkillsInstall(deps: RunSkillsInstallDeps): Promise<void
     prompt,
     example: `traceroot skills install ${skill.name} --agent claude`,
   });
-  const sourceDir = bundledSkillDir(skill.name);
+
   const targetDir = agent.getSkillInstallPath(cwd, skill.name);
   const displayPath = displaySkillPath(cwd, targetDir);
 
@@ -88,12 +87,16 @@ export async function runSkillsInstall(deps: RunSkillsInstallDeps): Promise<void
     effectiveForce = true;
   }
 
-  const result = installBundledSkill({ sourceDir, targetDir, force: effectiveForce, dryRun });
+  const source = skill.files
+    ? { files: skill.files }
+    : { sourceDir: bundledSkillDir(requireBuiltinSkill(skill.name).name) };
+  const result = installBundledSkill({ ...source, targetDir, force: effectiveForce, dryRun });
 
   if (json) {
     if (dryRun) {
       writeJson(
         {
+          catalog: deps.catalog.metadata,
           data: {
             skill: skill.name,
             agent: agent.id,
@@ -109,6 +112,7 @@ export async function runSkillsInstall(deps: RunSkillsInstallDeps): Promise<void
     } else {
       writeJson(
         {
+          catalog: deps.catalog.metadata,
           data: {
             skill: skill.name,
             agent: agent.id,
@@ -171,7 +175,9 @@ export function registerSkillsInstall(skills: Command): void {
     .description("Install a traceroot skill into an agent's skill directory")
     .action(async (skillName: string | undefined, _opts, command: Command) => {
       const opts = command.optsWithGlobals();
+      const catalog = await commandCatalog(opts);
       await runSkillsInstall({
+        catalog,
         skillName,
         agentId: opts.agent as string | undefined,
         cwd: process.cwd(),
