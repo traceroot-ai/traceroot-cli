@@ -526,7 +526,7 @@ envelope:
 ## Skills & agents
 
 Make your coding agent traceroot-aware without touching your application source. The
-CLI ships two first-party skills. Installing a skill copies bundled files from this
+CLI ships three first-party skills. Installing a skill copies bundled files from this
 package; the install step does not fetch from the network or run install scripts.
 Install targets depend on the agent:
 
@@ -543,6 +543,7 @@ traceroot skills list                                              # available s
 
 traceroot skills install                                           # interactive: prompts for skill, then agent
 traceroot skills install traceroot-instrument-repo --agent claude  # add tracing to an app
+traceroot skills install traceroot-cli --agent generic             # read project data from the terminal
 traceroot skills install traceroot-quickstart --agent codex        # install for Codex (~/.codex/skills)
 
 traceroot instrument                                               # interactive: prompts for agent, then output path

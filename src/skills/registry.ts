@@ -1,7 +1,10 @@
 import { CliError, ExitCode } from "../output.js";
 
 /** The first-party skills the CLI knows how to install. This is the allowlist. */
-export type BuiltinSkillName = "traceroot-instrument-repo" | "traceroot-quickstart";
+export type BuiltinSkillName =
+  | "traceroot-instrument-repo"
+  | "traceroot-quickstart"
+  | "traceroot-cli";
 
 /** A first-party traceroot skill bundled with the CLI. */
 export interface BuiltinSkill {
@@ -27,6 +30,18 @@ export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
     name: "traceroot-quickstart",
     description: "Minimal runnable demo that produces one traceroot trace.",
     bestFor: ["verifying API keys", "seeing traceroot quickly"],
+  },
+  {
+    name: "traceroot-cli",
+    description:
+      "Read traces, evaluation runs, detector findings and signals from the terminal with the traceroot CLI.",
+    bestFor: [
+      "reading a trace",
+      "evaluation regressions",
+      "detector findings",
+      "recurring problems",
+      "SQL over spans",
+    ],
   },
 ] as const;
 
