@@ -15,6 +15,9 @@ Setup signs you in, picks or creates a project, writes a project API key into yo
 application's env file, has Claude Code or Codex add the traceroot SDK, and waits for
 the first trace. It needs Node.js 20.12 or later; every other command runs on 20.3.
 
+- Signing in with a project API key? You can omit `--project`. If you pass it,
+  the ID or name must match the key's project. To select a different project,
+  use its key or sign in with your user account.
 - Using another coding agent? Pass `--no-instrument` and setup writes the change out
   as a task for it to run.
 - Self-hosting? Point setup at your deployment with `--host` (the API origin) and
