@@ -41,7 +41,8 @@ export type RunLoad =
   | { ok: true; run: SavedRun }
   | { ok: false; reason: "missing" | "invalid"; message: string };
 
-const RUN_FILE_SUFFIX = ".json";
+/** What a run file's name ends with. */
+export const RUN_FILE_SUFFIX = ".json";
 const CASES_FILE_SUFFIX = ".cases.jsonl";
 
 /**
@@ -112,7 +113,7 @@ function failure(path: string, error: unknown): RunLoad {
 }
 
 /** Whether the file system raised `error`, which then carries a code such as `EISDIR`. */
-function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
+export function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && typeof (error as NodeJS.ErrnoException).code === "string";
 }
 
@@ -331,6 +332,17 @@ export function incomparableRunReason(run: SavedRun, side: RunSide): string | nu
     (run.file.dataset === null ? `the ${side} run records no dataset revision` : null) ??
     repeatedCaseReason(run.cases, side) ??
     repeatedNameReason(run.cases, side)
+  );
+}
+
+/**
+ * Whether comparing a run with these cases as the baseline could find a regression. One needs a case
+ * and scorer pair that passed there, or a case that didn't error there, so a run in which every case
+ * errored and no pair passed, as when every task raised, would pass any run compared with it.
+ */
+export function canCatchRegression(cases: CaseLine[]): boolean {
+  return cases.some(
+    (item) => item.status !== "errored" || item.scores.some((score) => score.passed === true),
   );
 }
 
@@ -705,7 +717,7 @@ function quote(text: string): string {
  * Compares by code unit. Not `localeCompare`: collation follows the runtime's locale data, and the
  * order has to be the same on every machine.
  */
-function byCodeUnit(a: string, b: string): number {
+export function byCodeUnit(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 

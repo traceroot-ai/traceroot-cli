@@ -1,19 +1,21 @@
 /**
- * `traceroot evals run <file> [--baseline <run id or path>] [--upload]`: runs one evaluation file
- * on this machine through its SDK's own eval runner and, given a baseline run, says whether a case
- * newly fails or newly errors. With `--upload`, the runner also sends the run and its traces to
- * TraceRoot.
+ * `traceroot evals run <file> [--baseline <run id, path or latest>] [--upload]`: runs one
+ * evaluation file on this machine through its SDK's own eval runner and, given a baseline run, says
+ * whether a case newly fails or newly errors. With `--upload`, the runner also sends the run and
+ * its traces to TraceRoot.
  *
  * The pieces live in src/eval: the lookup finds the runner, `runEvalRunner` runs it, without
- * credentials unless the run is uploaded, and reads its outcome, `compareRuns` compares the run it
- * saved with the baseline, and the report prints what the run came to. This module puts them in
- * order, builds the report from what they found, and picks the exit code:
+ * credentials unless the run is uploaded, and reads its outcome, `latestRuns` finds the latest
+ * earlier run for `--baseline latest`, `compareRuns` compares the run it saved with the baseline,
+ * and the report prints what the run came to. This module puts them in order, builds the report
+ * from what they found, and picks the exit code:
  * 1. the file, before anything else;
  * 2. the baseline, read and checked before the runner starts, so a typo doesn't cost a full run;
  * 3. with `--upload`, the API key, checked with TraceRoot before the runner starts for the same
  *    reason;
- * 4. the lookup and the run;
- * 5. the comparison;
+ * 4. the lookup, then with `--baseline latest`, the list of the runs saved so far, then the run;
+ * 5. with `--baseline latest`, the baseline, picked from that list for the evaluation that ran,
+ *    then the comparison;
  * 6. for an uploaded run, one read of the cost TraceRoot priced it at and its run number, after the
  *    runner has exited and the report is built, bounded at 3 seconds, and cut short by Ctrl+C (see
  *    {@link readUploaded}). The command then exits as soon as its output is written, since a read
@@ -38,26 +40,32 @@ import { type Whoami, createApiClient } from "../api/client.js";
 import type { AuthSource, ResolvedCredential, ResolvedField } from "../config/resolve.js";
 import type { RunOutcome } from "../eval/events.js";
 import { EVALS_RUN_EXIT_CODES, INTERRUPTED_EXIT_CODES } from "../eval/exit-codes.js";
+import { type LatestRun, type RunSnapshot, latestRuns, snapshotRuns } from "../eval/latest.js";
 import { type EvalRunner, findEvalRunner } from "../eval/lookup.js";
 import { type PricedUsage, readUploadedRuns } from "../eval/priced-cost.js";
 import { countsCasesItRuns } from "../eval/progress.js";
-import type { EvaluationCompletedEvent } from "../eval/protocol.js";
+import type { EvaluationCompletedEvent, Payloads } from "../eval/protocol.js";
 import {
   type Baseline,
   type Failure,
+  LATEST_BASELINE,
+  LATEST_FLAG,
+  RUN_ID_FLAG,
   type Report,
   SDK_NAMES,
   type SavedEvaluation,
-  displayPath,
   type Upload,
+  displayPath,
   notUploaded,
   renderSummary,
   toDocument,
 } from "../eval/report.js";
 import { INTERRUPT_SIGNALS, runEvalRunner, runnerEnv } from "../eval/spawn.js";
 import {
+  type RunLoad,
   type SavedRun,
   type Verdict,
+  canCatchRegression,
   compareRuns,
   loadRun,
   partialRunReason,
@@ -97,7 +105,7 @@ const NO_SYNCED_DATASET = "no synced dataset";
 export interface EvalsRunOptions {
   /** The evaluation file, as given. */
   file: string;
-  /** `--baseline`: a run id, or the path of a run file. */
+  /** `--baseline`: a run id, the path of a run file, or {@link LATEST_BASELINE}. */
   baseline?: string;
   json: boolean;
   /** `--upload`: what the run is uploaded with. null keeps the run on this machine. */
@@ -144,6 +152,11 @@ const HELP = [
   `way the run is saved under ${join(RUNS_DIR, "<run id>")}.json; evals runs reads`,
   "runs recorded on TraceRoot.",
   "",
+  "--baseline latest compares with the evaluation's latest earlier complete run",
+  "saved here, picked once the run has finished. It goes by the evaluation's name:",
+  "a run of any file with an evaluation of that name counts. A run id gives a",
+  "comparison that can be repeated, as in CI.",
+  "",
   "--upload also sends the run and its traces to TraceRoot. That takes a project",
   "API key, from --api-key, --env-file, TRACEROOT_API_KEY, the config file",
   "traceroot login --api-key writes, or ./.env: a browser login can't upload. The",
@@ -152,9 +165,11 @@ const HELP = [
   "",
   "Exit codes:",
   "  0    nothing newly fails or newly errors, or no baseline was given",
-  "  2    invalid arguments, or a baseline the new run can't be compared with",
+  "  2    invalid arguments, a baseline the new run can't be compared with, or",
+  "       --baseline latest after several evaluations finished",
   "  3    --upload: no project API key, or TraceRoot rejected it",
-  "  4    the baseline run doesn't exist",
+  "  4    the baseline run doesn't exist, or --baseline latest found no earlier",
+  "       complete run",
   "  5    --upload: TraceRoot can't be reached",
   `  ${EVALS_RUN_EXIT_CODES.harness}   harness: the evaluation couldn't run, or with --upload, wasn't uploaded`,
   `  ${EVALS_RUN_EXIT_CODES.regressed}   regressed: a case newly fails or newly errors`,
@@ -179,7 +194,7 @@ export function registerEvalsRun(evals: Command): void {
     .argument("<file>", "evaluation file: .py, .ts, .js or .mjs")
     .option(
       "--baseline <run>",
-      "run id or run file to compare the new run with",
+      "run id, run file, or latest, to compare the new run with",
       onceOption("--baseline"),
     )
     .option("--upload", "also upload the run and its traces to TraceRoot, with a project API key")
@@ -283,8 +298,9 @@ function readFlags(
 
 /**
  * Runs the command, prints what the run came to, and returns the exit code: 0, 18, 2 for runs that
- * can't be compared, 17 for a runner that failed after some evaluations finished or for an uploaded
- * run with an evaluation that wasn't uploaded, or the interrupting signal's status.
+ * can't be compared, 4 when `--baseline latest` found no earlier run, 17 for a runner that failed
+ * after some evaluations finished or for an uploaded run with an evaluation that wasn't uploaded,
+ * or the interrupting signal's status.
  *
  * The evaluations that finished before a runner failed are compared and printed as for a completed
  * run, and the failure is reported after them: in the `--json` document's `failure`, or as the
@@ -311,19 +327,19 @@ export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
 function withoutKeyInError(error: unknown, upload: UploadAccess | null): unknown {
   const key = upload?.apiKey;
   if (key !== undefined && error instanceof Error) {
-    error.message = withoutClippedKey(redact(error.message, [makeSecret(key)]), key);
+    error.message = withoutKey(error.message, key);
   }
   return error;
 }
 
 /**
- * `text` with a start of `key` that runs into a `...` clip marker scrubbed too. The run-file error
- * cuts a quoted value short, with `...`, before this sees it, so the key there can be whole but for
- * its last characters, which a scrub of the whole key misses. A start shorter than 8 characters is
- * left, as {@link redact} leaves a key that short.
+ * `text` scrubbed of `key`, and of a start of it that runs into a `...` clip marker. The run-file
+ * error cuts a quoted value short, with `...`, before this sees it, so the key there can be whole
+ * but for its last characters, which a scrub of the whole key misses. A start shorter than 8
+ * characters is left, as {@link redact} leaves a key that short.
  */
-function withoutClippedKey(text: string, key: string): string {
-  let out = text;
+function withoutKey(text: string, key: string): string {
+  let out = redact(text, [makeSecret(key)]);
   for (let length = key.length - 1; length >= 8; length -= 1) {
     out = out.split(`${key.slice(0, length)}...`).join("<redacted>...");
   }
@@ -335,10 +351,14 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
   const { cwd, env, writers } = options;
   const file = resolve(cwd, options.file);
   requireFile(file, options.file);
-  const baseline = options.baseline === undefined ? null : readBaseline(options.baseline, cwd);
+  const latest = options.baseline === LATEST_BASELINE;
+  const baseline =
+    options.baseline === undefined || latest ? null : readBaseline(options.baseline, cwd);
   const upload = options.upload === null ? null : await checkUpload(options.upload, env, writers);
 
   const runner = await findRunner(options.file, cwd, env);
+  // Listed before the runner starts, so the run it makes is never among them.
+  const earlier = latest ? snapshotRuns(join(cwd, RUNS_DIR)) : null;
   const running = runningLine(options.file, runner, cwd);
   logWrapped(running.text, writers, running.paths);
   const now = options.now ?? (() => performance.now());
@@ -362,6 +382,7 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
     runner,
     runs: [],
     baseline,
+    baselineAsked: options.baseline !== undefined,
     upload,
     verdict: null,
     signal: null,
@@ -369,6 +390,8 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
     elapsedMs: now() - started,
     priced: null,
     runNumbers: null,
+    latest: null,
+    unreadable: [],
   };
   let failed: CliError | null = null;
   switch (outcome.outcome) {
@@ -380,7 +403,7 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
       }
       report.failure = failure;
       failed = error;
-      compareFinished(report, outcome.evaluations, cwd);
+      compareFinished(report, outcome.evaluations, cwd, earlier);
       // A regression in what finished outranks the failure.
       report.outcome = report.outcome === "regressed" ? "regressed" : "failed";
       break;
@@ -393,7 +416,7 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
       report.runs = outcome.evaluations.map((event) => readSaved(event, cwd));
       break;
     case "completed":
-      compareFinished(report, outcome.evaluations, cwd);
+      compareFinished(report, outcome.evaluations, cwd, earlier);
       // A regression is the one finding that outranks an evaluation that wasn't uploaded.
       if (
         upload !== null &&
@@ -419,7 +442,8 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
     case "not_uploaded":
       return EVALS_RUN_EXIT_CODES.harness;
     case "not_comparable":
-      return ExitCode.usage;
+      // `--baseline latest` that found no earlier run exits as a run id with no run does.
+      return report.latest?.run === null ? ExitCode.notFound : ExitCode.usage;
     default:
       return 0;
   }
@@ -727,20 +751,103 @@ function requireSaved(event: EvaluationCompletedEvent, cwd: string): ReadEvaluat
 
 /**
  * Reads the runs the finished evaluations saved into the report and, given a baseline, compares it
- * with the new run of its evaluation. Set the report's `failure` first: it changes what the
- * comparison says when the baseline's evaluation didn't finish.
+ * with the new run of its evaluation. With `--baseline latest`, `earlier` lists the run files saved
+ * before the runner started, and the baseline is picked from them first (see
+ * {@link compareWithLatest}). Set the report's `failure` first: it changes what the comparison says
+ * when the baseline's evaluation didn't finish.
  */
 function compareFinished(
   report: Report,
   evaluations: EvaluationCompletedEvent[],
   cwd: string,
+  earlier: RunSnapshot | null,
 ): void {
   const runs = evaluations.map((event) => requireSaved(event, cwd));
   report.runs = runs;
-  if (report.baseline !== null) {
+  if (earlier !== null) {
+    report.verdict = compareWithLatest(report, runs, earlier);
+  } else if (report.baseline !== null) {
     report.verdict = compareWithBaseline(report.baseline, runs, report.failure !== null);
+  }
+  if (report.verdict !== null) {
     report.outcome = report.verdict.outcome;
   }
+}
+
+/**
+ * Picks the baseline for `--baseline latest` and compares the new run with it, as
+ * {@link compareWithBaseline} compares a run given by id. The baseline is one evaluation's run, so
+ * when several finished none is picked, and the reason names each one's latest earlier run, or
+ * says it has none, to give by id instead. The runs this run saved are never picked, even if one
+ * was listed in `earlier`. Only the run picked has its case lines read, and when it or they can't
+ * be read, nothing is compared: the run is never swapped for an older one. Nor is a run in which
+ * every case errored and nothing passed, which any run would pass against: nothing counts as
+ * compared with it ({@link canCatchRegression}). The run picked goes into the report's `baseline`
+ * once it is read, and what the search found into its `latest`.
+ */
+function compareWithLatest(report: Report, runs: ReadEvaluation[], earlier: RunSnapshot): Verdict {
+  const names = [...new Set(runs.map(({ event }) => event.name))];
+  const made = new Set(runs.map(({ event }) => event.local_run_id));
+  const found = latestRuns(earlier, names, made);
+  const [only] = found;
+  report.unreadable = only?.unreadable ?? [];
+  if (runs.length !== 1 || only === undefined) {
+    return notComparable(severalReason(runs, found), "complete");
+  }
+  report.latest = only;
+  if (only.run === null) {
+    return notComparable(
+      `no earlier complete run of ${JSON.stringify(only.evaluation)} is saved in ${RUNS_DIR}`,
+      "complete",
+    );
+  }
+  const picked = only.run;
+  // A run file that names the evaluation but doesn't parse was picked without being read further.
+  const load: RunLoad =
+    picked.file === null
+      ? { ok: false, reason: "invalid", message: picked.problem }
+      : loadRun(picked.path);
+  if (!load.ok) {
+    // The run file's payloads, as compareWithBaseline gives the baseline run file's; "complete"
+    // when the run file doesn't parse.
+    return notComparable(
+      `the latest earlier run of ${JSON.stringify(only.evaluation)}, ${picked.id}, can't be read: ${load.message}`,
+      picked.file?.artifact.payloads ?? "complete",
+    );
+  }
+  report.baseline = { id: picked.id, path: picked.path, run: load.run };
+  const verdict = compareWithBaseline(report.baseline, runs, report.failure !== null);
+  const { cases } = load.run;
+  // The summary never offers such a run as a baseline, so `latest` doesn't pass a run against one.
+  // A run with no cases is left to the comparison.
+  if (verdict.outcome !== "not_comparable" && cases.length > 0 && !canCatchRegression(cases)) {
+    return notComparable(
+      "every case errored there and no case and scorer pair passed, so no regression could show",
+      load.run.file.artifact.payloads,
+    );
+  }
+  return verdict;
+}
+
+/**
+ * Why `--baseline latest` picked no run when several evaluations finished: it compares one
+ * evaluation's run. Names each evaluation with its latest earlier complete run, or says it has
+ * none, so the run to compare with can be given by id. A latest run whose run file doesn't parse
+ * is named as one that can't be read.
+ */
+function severalReason(runs: ReadEvaluation[], found: LatestRun[]): string {
+  const each = runs.map(({ event }) => {
+    const run = found.find(({ evaluation }) => evaluation === event.name)?.run ?? null;
+    let latest = "no earlier complete run";
+    if (run !== null) {
+      latest =
+        run.file === null
+          ? `latest earlier run can't be read: ${run.id}`
+          : `latest earlier complete run: ${run.id}`;
+    }
+    return `${JSON.stringify(event.name)} (${latest})`;
+  });
+  return `${LATEST_FLAG} compares one evaluation, and ${runs.length} finished: ${each.join(", ")}; give the run to compare with as ${RUN_ID_FLAG}`;
 }
 
 /**
@@ -758,16 +865,23 @@ function compareWithBaseline(
   if (match !== undefined && matches.length === 1) {
     return compareRuns(baseline.run, match.run);
   }
+  return notComparable(
+    matches.length === 0
+      ? noNewRunReason(name, runs, stopped)
+      : `the file ran ${matches.length} evaluations named ${JSON.stringify(name)}, so which one to compare with the baseline run is ambiguous`,
+    baseline.run.file.artifact.payloads,
+  );
+}
+
+/** A verdict that compared nothing, for `reason`. */
+function notComparable(reason: string, payloads: Payloads): Verdict {
   return {
     outcome: "not_comparable",
     newly_failing: [],
     newly_errored: [],
     changed: [],
-    not_comparable_reason:
-      matches.length === 0
-        ? noNewRunReason(name, runs, stopped)
-        : `the file ran ${matches.length} evaluations named ${JSON.stringify(name)}, so which one to compare with the baseline run is ambiguous`,
-    payloads: baseline.run.file.artifact.payloads,
+    not_comparable_reason: reason,
+    payloads,
   };
 }
 
@@ -857,13 +971,24 @@ function withoutUploadKey(report: Report): Report {
   if (report.upload === null) {
     return report;
   }
-  const secrets = [report.upload.target.apiKey];
+  const key = report.upload.target.apiKey;
+  const secrets = [key];
+  const reason = report.verdict?.not_comparable_reason ?? null;
+  const verdict = scrubbed(report.verdict, secrets);
   return {
     ...report,
     runs: scrubbed(report.runs, secrets),
     baseline: scrubbed(report.baseline, secrets),
-    verdict: scrubbed(report.verdict, secrets),
+    // The reason `--baseline latest` gives for a run it can't read is the run-file error, which can
+    // have cut the key short.
+    verdict:
+      verdict === null || reason === null
+        ? verdict
+        : { ...verdict, not_comparable_reason: withoutKey(reason, key.reveal()) },
     failure: scrubbed(report.failure, secrets),
+    latest: scrubbed(report.latest, secrets),
+    // A saved run file's name can hold it too.
+    unreadable: scrubbed(report.unreadable, secrets),
   };
 }
 
