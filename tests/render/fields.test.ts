@@ -7,6 +7,21 @@ import { StringSink } from "../helpers/stringSink.js";
 withoutForcedColor();
 
 describe("fieldLines", () => {
+  it("aligns displayed labels and applies CLI styling after cleaning a field", () => {
+    const styler = createStyler(new StringSink(), { FORCE_COLOR: "1" });
+    const rows = fieldLines(
+      [
+        ["A\nB", "x"],
+        ["ID", "\x1b[3mLIVE\x1b[0m", "bold"],
+      ],
+      styler,
+    );
+    expect(rows).toEqual([
+      `${styler.bold("A B:")}  x`,
+      `${styler.bold("ID:")}   ${styler.bold("LIVE")}`,
+    ]);
+  });
+
   it("ends each label with a colon and starts every value two spaces after the longest label", () => {
     const styler = createStyler(new StringSink());
     expect(

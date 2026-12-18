@@ -28,16 +28,22 @@ function stripOsc(value: string): string {
  * ANSI styling owned by the CLI is applied after this boundary, so it is
  * preserved while control sequences supplied by API data remain inert.
  */
-export function sanitizeTerminalText(value: string): string {
+export function sanitizeTerminalText(
+  value: string,
+  layout: "single-line" | "multiline" = "single-line",
+): string {
   // CSI sequences include cursor movement, screen clearing and SGR styling.
   const withoutCsi = stripOsc(value).replace(
     // biome-ignore lint/suspicious/noControlCharactersInRegex: matching terminal control sequences is intentional.
     /(?:\u001B\[|\u009B)[0-?]*[ -/]*[@-~]/g,
     "",
   );
-  // Preserve readable separation while preventing untrusted text from adding lines or tabs.
-  const normalizedWhitespace = withoutCsi.replace(/[\r\n\t]+/g, " ");
+  // Only prose fields can retain line feeds. Carriage returns never reach the terminal.
+  const normalizedWhitespace =
+    layout === "multiline"
+      ? withoutCsi.replace(/\r\n/g, "\n").replace(/[\r\t]+/g, " ")
+      : withoutCsi.replace(/[\r\n\t]+/g, " ");
   // Remove any remaining C0, DEL or C1 controls (including incomplete escapes).
   // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the intent.
-  return normalizedWhitespace.replace(/[\u0000-\u001F\u007F-\u009F]/g, "");
+  return normalizedWhitespace.replace(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/g, "");
 }
