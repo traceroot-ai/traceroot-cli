@@ -46,6 +46,8 @@ These commands mirror CI exactly. To run them automatically before each commit, 
 
 > `assets/skills/` is a vendored copy of the skill tree in [`traceroot-ai/traceroot-skills`](https://github.com/traceroot-ai/traceroot-skills) — never edit it by hand. A bundled skill's content and its `skills list` prose are both authored there; land the change in that repository, then re-vendor the copy with `npm run skills:refresh -- <clone>` and commit the result. `assets/skills/source.json` records the commit the copy came from and a SHA-256 for every file beside it.
 
+CI checks the local skill hashes on every PR and in the merge queue. Changes to the bundled files or the vendoring inputs also trigger a comparison against the pinned upstream commit on PRs and pushes to main. Publishing always runs that comparison.
+
 ## Workflow
 
 1. Create a branch from `main` using a short descriptive name (e.g. `feat/traces-export`, `fix/env-precedence`).
