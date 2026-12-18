@@ -376,6 +376,38 @@ describe("evals runs get", () => {
     ]);
   });
 
+  it("prints the priced cost right after the results line", () => {
+    const { w, out } = sinks();
+    const done = { cost: 0.0035, llm_calls: 20, priced_llm_calls: 20, state: "complete" as const };
+    renderRun(
+      {
+        ...base,
+        usage: {
+          currency: "USD",
+          results_processed: 6,
+          results_pending: 0,
+          results_without_trace: 1,
+          task: done,
+          scorers: { ...done, cost: 0.0012 },
+          combined: { ...done, cost: 0.0047 },
+        },
+      },
+      w,
+    );
+    const lines = out.data.split("\n");
+    const at = lines.findIndex((l) => l.startsWith("Results:"));
+    expect(lines[at + 1]).toBe("Cost:         task $0.0035, scorers $0.0012, total $0.0047");
+    expect(lines[at + 2]).toBe(
+      "              1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
+    );
+  });
+
+  it("prints no cost line for a run without usage (an older server)", () => {
+    const { w, out } = sinks();
+    renderRun(base, w);
+    expect(out.data).not.toMatch(/^Cost:/m);
+  });
+
   it("labels derived metrics as per-case means", () => {
     const { w, out } = sinks();
     renderRun(
