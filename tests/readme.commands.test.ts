@@ -27,9 +27,19 @@ function commandsSection(readme: string): string {
 
 /** The command each row of the README's Commands table names, without its arguments. */
 function documentedCommands(readme: string): string[] {
-  return [...commandsSection(readme).matchAll(/^\| `([^`]+)` \|/gm)].map((row) =>
-    (row[1] ?? "").replace(/\s*[<[].*$/, "").trim(),
-  );
+  const firstCell = (row: string) => (row.trim().replace(/^\|/, "").split("|", 1)[0] ?? "").trim();
+  const lines = commandsSection(readme).trim().split("\n");
+  const header = lines.findIndex((line) => firstCell(line) === "Command");
+  if (header === -1 || !/^:?-+:?$/.test(firstCell(lines[header + 1] ?? ""))) {
+    throw new Error('README.md has no Commands table with a "Command" column');
+  }
+  const commands: string[] = [];
+  for (const line of lines.slice(header + 2)) {
+    if (!line.trim()) break;
+    const command = firstCell(line).replace(/^`(.+)`$/, "$1");
+    commands.push(command.replace(/\s*[<[].*$/, "").trim());
+  }
+  return commands;
 }
 
 describe("the README's Commands table", () => {
@@ -38,6 +48,27 @@ describe("the README's Commands table", () => {
   const readme = raw.replace(/\r\n/g, "\n");
   const documented = documentedCommands(readme);
   const commands = runnableCommands(buildProgram());
+
+  it("reads padded, unpadded and plain-text command cells, including duplicates", () => {
+    const fixture = [
+      "# CLI",
+      "",
+      "## Commands",
+      "",
+      "| Command | Description |",
+      "| :-- | :-- |",
+      "| `login` | Sign in. |",
+      "|`login`| Duplicate. |",
+      "|   `widgets typo <id>`   | Unknown command. |",
+      "widgets unknown | No code formatting or outer pipes.",
+    ].join("\n");
+    expect(documentedCommands(fixture)).toEqual([
+      "login",
+      "login",
+      "widgets typo",
+      "widgets unknown",
+    ]);
+  });
 
   it("has a row for every command", () => {
     // A command added without a row is invisible to anyone reading the README,
