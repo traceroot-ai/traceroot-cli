@@ -35,7 +35,7 @@ import { existsSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import type { Command } from "commander";
 import { type Whoami, createApiClient } from "../api/client.js";
-import type { AuthSource, ResolvedField } from "../config/resolve.js";
+import type { AuthSource, ResolvedCredential, ResolvedField } from "../config/resolve.js";
 import type { RunOutcome } from "../eval/events.js";
 import { EVALS_RUN_EXIT_CODES, INTERRUPTED_EXIT_CODES } from "../eval/exit-codes.js";
 import { type EvalRunner, findEvalRunner } from "../eval/lookup.js";
@@ -124,6 +124,11 @@ export interface UploadAccess {
    * (see {@link readFlags}).
    */
   readFlags: string[];
+  /**
+   * Whether the command that opens an uploaded run must name the project: it must unless the CLI
+   * here would read the run with the upload key (see {@link readNeedsProject}).
+   */
+  readNeedsProject: boolean;
 }
 
 /** An evaluation whose saved run was read. */
@@ -207,30 +212,70 @@ function uploadAccess(command: Command): UploadAccess {
   const context = contextFromCommand(command);
   const key = apiKeyFromCommand(command);
   const host = context.auth.hostUrl;
+  const repeatsEnvFile = key.source === "env-file" || host.source === "env-file";
+  const envFile = command.optsWithGlobals().envFile as string | undefined;
+  // The command that opens the run reads nothing from an env file it doesn't repeat, not even a
+  // login that outranks what's set here.
+  const { credential } = repeatsEnvFile
+    ? context.auth
+    : contextFromCommand(command, { loadEnvFile: () => ({}) }).auth;
   return {
     apiKey: key.value,
     host: host.value ?? DEFAULT_HOST,
     timeoutMs: context.timeoutMs,
-    readFlags: readFlags(key.source, host, command.optsWithGlobals().envFile as string | undefined),
+    readFlags: readFlags(
+      key.source,
+      host,
+      repeatsEnvFile ? envFile : undefined,
+      readsWithAnotherKey(credential, key),
+    ),
+    readNeedsProject: readNeedsProject(credential, key),
   };
+}
+
+/**
+ * Whether the command that opens an uploaded run must name the project: it must unless the CLI
+ * here would read the run with the upload key itself. A browser login or `TRACEROOT_TOKEN` outranks
+ * `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and a read under a login needs a
+ * project. The values are compared, not the kinds: `TRACEROOT_TOKEN` can hold an API key, and not
+ * the one the run was uploaded with.
+ */
+function readNeedsProject(credential: ResolvedCredential, uploadKey: ResolvedField): boolean {
+  return credential.value !== uploadKey.value;
+}
+
+/**
+ * Whether the CLI here would read the run with an API key other than the upload key, as when
+ * `TRACEROOT_TOKEN` holds one. Such a key reads its own project whatever `--project` says, so the
+ * command that opens the run has to ask for the upload key.
+ */
+function readsWithAnotherKey(credential: ResolvedCredential, uploadKey: ResolvedField): boolean {
+  return credential.kind === "api-key" && credential.value !== uploadKey.value;
 }
 
 /**
  * The flags a later command needs to read an uploaded run from the same host with the same key.
  * Only a flag holds for this command alone, so only the flags that gave the key or the host are
- * repeated: `--host` and `--env-file` as given, and `--api-key <key>` for a key given with
+ * repeated: `--host` and `envFile` as given, and `--api-key <key>` for a key given with
  * `--api-key`, which is never printed. A key or host from the environment, the config file or
- * `./.env` reaches the later command the same way.
+ * `./.env` reaches the later command the same way, unless another key outranks it there
+ * ({@link readsWithAnotherKey}), which `--api-key <key>` settles too. Whether it also needs
+ * `--project` depends on the credential, not on these flags (see {@link readNeedsProject}).
  */
-function readFlags(key: AuthSource, host: ResolvedField, envFile: string | undefined): string[] {
+function readFlags(
+  key: AuthSource,
+  host: ResolvedField,
+  envFile: string | undefined,
+  anotherKey: boolean,
+): string[] {
   const flags: string[] = [];
   if (host.source === "flag" && host.value !== undefined) {
     flags.push(`--host ${shellWord(host.value)}`);
   }
-  if ((key === "env-file" || host.source === "env-file") && envFile !== undefined) {
+  if (envFile !== undefined) {
     flags.push(`--env-file ${shellWord(envFile)}`);
   }
-  if (key === "flag") {
+  if (key === "flag" || anotherKey) {
     flags.push("--api-key <key>");
   }
   return flags;
@@ -517,6 +562,7 @@ async function checkUpload(
     target: { host: access.host, apiKey: makeSecret(access.apiKey) },
     projectId: who.project_id,
     readFlags: access.readFlags,
+    readNeedsProject: access.readNeedsProject,
   };
 }
 
