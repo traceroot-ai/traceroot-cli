@@ -41,8 +41,9 @@ export async function resolveSkillOrPrompt(input: ResolveSkillInput): Promise<Ca
     const skill = skills.find((item) => item.name === name);
     if (skill) return skill;
     if (metadata.source !== "upstream") {
+      const reason = json && metadata.fallbackReason ? ` ${metadata.fallbackReason}` : "";
       throw new CliError(
-        `Unknown skill '${name}' in offline catalog. Reconnect to check availability. Available: ${names}.`,
+        `Unknown skill '${name}' in the ${metadata.source} catalog. Retry when the official catalog is available. Available: ${names}.${reason}`,
         ExitCode.network,
       );
     }

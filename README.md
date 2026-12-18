@@ -531,9 +531,9 @@ Each list or install checks the current commit without requiring login. Install 
 selected skill and all its references from that commit. New skills are available as soon
 as they land in the catalog. To update an installed copy, reinstall it explicitly.
 
-When the catalog is unreachable, the CLI identifies the packaged skills available offline. This build ships
+If the catalog request fails or the snapshot fails validation, the CLI warns and uses the bundled skills. This build ships
 `traceroot-instrument-repo`, `traceroot-quickstart` and `traceroot-cli`.
-JSON output includes the source and its revision or CLI version in `catalog`. The existing
+JSON output includes the source and its revision or CLI version in `catalog`. On fallback, `catalog.fallbackReason` explains why the live catalog could not be used. The existing
 `data` field contains the result. Setup always uses its packaged instrumentation skill.
 
 - `--agent claude` → project-local `.claude/skills/<skill>/`

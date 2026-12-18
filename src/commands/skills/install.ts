@@ -11,7 +11,7 @@ import type { CatalogSkill, SkillCatalog } from "../../skills/catalog.js";
 import { installBundledSkill } from "../../skills/install.js";
 import { requireBuiltinSkill } from "../../skills/registry.js";
 import { resolveSkillOrPrompt } from "../../skills/select.js";
-import { commandCatalog } from "./catalog.js";
+import { withCommandCatalog } from "./catalog.js";
 
 /** Dependencies for the testable core of `skills install`. */
 export interface RunSkillsInstallDeps {
@@ -175,16 +175,17 @@ export function registerSkillsInstall(skills: Command): void {
     .description("Install a traceroot skill into an agent's skill directory")
     .action(async (skillName: string | undefined, _opts, command: Command) => {
       const opts = command.optsWithGlobals();
-      const catalog = await commandCatalog(opts);
-      await runSkillsInstall({
-        catalog,
-        skillName,
-        agentId: opts.agent as string | undefined,
-        cwd: process.cwd(),
-        force: opts.force === true,
-        dryRun: opts.dryRun === true,
-        json: opts.json === true,
-        writers: defaultWriters,
-      });
+      await withCommandCatalog(opts, (catalog) =>
+        runSkillsInstall({
+          catalog,
+          skillName,
+          agentId: opts.agent as string | undefined,
+          cwd: process.cwd(),
+          force: opts.force === true,
+          dryRun: opts.dryRun === true,
+          json: opts.json === true,
+          writers: defaultWriters,
+        }),
+      );
     });
 }

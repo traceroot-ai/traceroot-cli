@@ -1,18 +1,24 @@
 import { type GlobalOptions, resolveTimeoutMs } from "../../context.js";
-import { defaultWriters, logInfo } from "../../output.js";
-import { resolveCatalog } from "../../skills/catalog.js";
+import { logInfo, logWarn } from "../../output.js";
+import type { SkillCatalog } from "../../skills/catalog.js";
 
-/** Resolve once before either command prompts or touches an agent directory. */
-export async function commandCatalog(options: GlobalOptions & { dryRun?: boolean }) {
-  const warn = (message: string) => {
-    if (!options.json) logInfo(message, defaultWriters);
-  };
+/** Keep JSON failures as one error on stderr, even if catalog resolution produced a warning. */
+export async function withCommandCatalog(
+  options: GlobalOptions & { dryRun?: boolean },
+  run: (catalog: SkillCatalog) => void | Promise<void>,
+): Promise<void> {
+  const warnings: string[] = [];
+  const { resolveCatalog } = await import("../../skills/catalog.js");
   const catalog = await resolveCatalog({
     timeoutMs: resolveTimeoutMs(options.timeout, process.env),
     dryRun: options.dryRun === true,
-    warn,
+    warn: (message) => {
+      if (options.json) warnings.push(message);
+      else logWarn(message);
+    },
   });
-  if (catalog.metadata.source === "upstream")
-    warn(`Official skills catalog ${catalog.metadata.revision}`);
-  return catalog;
+  if (!options.json && catalog.metadata.source === "upstream")
+    logInfo(`Official skills catalog ${catalog.metadata.revision}`);
+  await run(catalog);
+  for (const warning of warnings) logWarn(warning);
 }
