@@ -1,3 +1,4 @@
+import { cachedArchives, catalogCacheRoot, reserveRefresh } from "./catalog-cache.js";
 import { CliError } from "../output.js";
 import { getVersion } from "../version.js";
 import { parseArchive } from "./catalogArchive.js";
@@ -86,14 +87,53 @@ export async function fetchArchive(revision: string, timeoutMs: number): Promise
   );
 }
 
+function cachedCatalogs(root: string, revision?: string) {
+  for (const snapshot of cachedArchives(root)) {
+    if (revision && revision !== snapshot.revision) continue;
+    try {
+      const catalog = parseArchive(snapshot.revision, snapshot.archive);
+      return { ...snapshot, catalog };
+    } catch {
+      // The current client may no longer support a cached catalog's format.
+    }
+  }
+}
+
 export async function resolveCatalog(options: CatalogOptions): Promise<SkillCatalog> {
+  const root = catalogCacheRoot();
+  let refresh: ReturnType<typeof reserveRefresh> | undefined;
+  if (!options.dryRun) {
+    try {
+      refresh = reserveRefresh(root);
+    } catch {
+      options.warn("Could not write the skill catalog cache.");
+    }
+  }
   try {
     const revision = await fetchRevision(options.timeoutMs);
-    return parseArchive(revision, await fetchArchive(revision, options.timeoutMs));
+    const previous = cachedCatalogs(root, revision);
+    const archive = previous?.archive ?? (await fetchArchive(revision, options.timeoutMs));
+    const catalog = previous?.catalog ?? parseArchive(revision, archive);
+    try {
+      refresh?.publish(revision, archive);
+    } catch {
+      options.warn("Could not save the verified skill catalog for offline use.");
+    }
+    return catalog;
   } catch (error) {
     if (!(error instanceof CatalogUnavailable)) throw error;
-    const catalog = bundledCatalog();
+    const cached = cachedCatalogs(root);
+    if (cached) {
+      options.warn(`${error.message} Using cached skills from ${cached.revision}.`);
+      return { ...cached.catalog, metadata: { source: "cache", revision: cached.revision } };
+    }
     options.warn(`${error.message} Using bundled skills from CLI ${getVersion()}.`);
-    return catalog;
+    return bundledCatalog();
+  } finally {
+    try {
+      refresh?.discard();
+    } catch {
+      // An unpublished reservation is invisible to readers and can be pruned later.
+    }
   }
 }
