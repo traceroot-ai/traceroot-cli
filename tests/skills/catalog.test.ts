@@ -189,7 +189,7 @@ it("keeps the previous installation on an interrupted archive transfer", async (
   expect(readFileSync(join(target, "SKILL.md"), "utf8")).toBe("previous");
 });
 
-it("honors the request timeout while reading the response", async () => {
+it("honors the request timeout while waiting for response headers", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn(
@@ -202,6 +202,33 @@ it("honors the request timeout while reading the response", async () => {
     ),
   );
   await expect(fetchRevision(5)).rejects.toThrow(/reach the official skill catalog/);
+});
+
+it("keeps the timeout active after receiving partial response data", async () => {
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(stream) {
+        stream.enqueue(new Uint8Array([97]));
+        init.signal?.addEventListener("abort", () => stream.error(new Error("timeout")), {
+          once: true,
+        });
+      },
+    });
+    return new Response(body);
+  });
+  await expect(fetchRevision(5)).rejects.toThrow(/reach the official skill catalog/);
+});
+
+it("rejects a download that exceeds its byte budget across chunks", async () => {
+  const body = new ReadableStream<Uint8Array>({
+    start(stream) {
+      stream.enqueue(new Uint8Array(100));
+      stream.enqueue(new Uint8Array(29));
+      stream.close();
+    },
+  });
+  vi.stubGlobal("fetch", async () => new Response(body));
+  await expect(fetchRevision(1000)).rejects.toThrow(/download exceeds size limit/);
 });
 
 it("requires a listed choice when the usual interactive default is absent", async () => {
