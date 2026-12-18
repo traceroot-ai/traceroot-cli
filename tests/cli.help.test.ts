@@ -37,6 +37,16 @@ describe("widget help", () => {
   });
 });
 
+describe("detector help", () => {
+  it("explains which templates require a prompt", () => {
+    const { stdout, status } = runCli("detectors", "create", "--help");
+    expect(status).toBe(0);
+    const summary = stdout.split("\nOptions:")[0]?.replace(/\s+/g, " ");
+    expect(summary).toContain("Omit --prompt to use a standard template's instructions.");
+    expect(summary).toContain("Custom templates require --prompt.");
+  });
+});
+
 describe("subcommand help: native Options vs Global Options", () => {
   for (const cmd of [["skills", "list"], ["skills", "install"], ["instrument"], ["doctor"]]) {
     it(`groups --json/--api-key/--host/--env-file under Global Options for \`${cmd.join(" ")}\``, () => {

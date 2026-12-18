@@ -40,7 +40,7 @@ export const ENHANCERS: Partial<Record<string, Enhancer>> = {
   },
   create_detector: {
     description:
-      "Create a detector or return the existing detector with that name. Omit --prompt to use the template's instructions.",
+      "Create a detector or return the existing detector with that name. Omit --prompt to use a standard template's instructions. Custom templates require --prompt.",
   },
   update_detector: {
     description:
