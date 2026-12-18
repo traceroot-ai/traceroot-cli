@@ -20,6 +20,8 @@
  * the exact form of the values a comparison reads, so two of them still differ.
  */
 
+import { type CaseUsage, type Unreadable, readCaseUsage } from "./usage.js";
+
 /** The protocol version the CLI reads. A runner announces its own in its `hello` event. */
 export const EVAL_API_VERSION = 1;
 
@@ -155,6 +157,13 @@ export interface RunFile {
   scorers: RunScorer[];
   artifact: { payloads: Payloads };
   /**
+   * The run's LLM use, which the SDK adds up from its cases, read as a case line's is
+   * ({@link CaseLine.usage}). The CLI adds up the case lines itself, since they say how many cases
+   * the sums cover, and reads this only for a run that has none, to tell whether its SDK records
+   * usage at all.
+   */
+  usage?: CaseUsage | Unreadable | null;
+  /**
    * Where TraceRoot shows the run: the link TraceRoot gave the runner when it registered the run.
    * null for a run that stayed on the machine, and for one uploaded to a host that gives no link.
    */
@@ -228,6 +237,12 @@ export interface CaseLine {
   scores: CaseScore[];
   /** How long the case took, its task and its scorers, in milliseconds. */
   duration_ms: number | null;
+  /**
+   * The case's LLM use, read leniently (see usage.ts): undefined from an SDK that doesn't record
+   * it, null when the SDK captured none, as when the evaluation instrumented no LLM client, and
+   * `unreadable` for a value that can't be read.
+   */
+  usage?: CaseUsage | Unreadable | null;
 }
 
 /** Something a runner wrote that the CLI can't read. The message says what and where. */
@@ -285,7 +300,8 @@ export function eventObject(line: string): Record<string, unknown> | null {
  */
 export function parseRunFile(text: string): RunFile {
   const where = "run file";
-  const file = new Fields(parseObject(text, where), where);
+  const raw = parseObject(text, where);
+  const file = new Fields(raw, where);
   const dataset = file.nullableObject("dataset");
   const artifact = file.object("artifact");
   const upload = file.nullableObject("upload");
@@ -300,6 +316,7 @@ export function parseRunFile(text: string): RunFile {
       version: scorer.scorerVersion("version"),
     })),
     artifact: { payloads: artifact.oneOf("payloads", PAYLOADS) },
+    usage: readCaseUsage(raw),
     dashboard_url: upload === null ? null : upload.nullableString("dashboard_url"),
     upload_results: {
       failed: resultCount(upload?.value("failed_result_count")),
@@ -326,7 +343,8 @@ export function parseCaseLines(text: string): CaseLine[] {
       continue;
     }
     const where = `case line ${index + 1}`;
-    const item = new Fields(parseObject(line, where), where);
+    const raw = parseObject(line, where);
+    const item = new Fields(raw, where);
     const exact = exactValues(line, where);
     cases.push({
       case_id: item.string("case_id"),
@@ -348,6 +366,7 @@ export function parseCaseLines(text: string): CaseLine[] {
         passed: score.nullableBoolean("passed"),
       })),
       duration_ms: item.nullableNumber("duration_ms"),
+      usage: readCaseUsage(raw),
     });
   }
   return cases;

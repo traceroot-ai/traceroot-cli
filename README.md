@@ -345,8 +345,8 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   current directory, or the path of a run file.
 - **The summary** puts the results first: each evaluation's run id, its case and
   error counts, the mean time a case took (its task and its scorers), and each
-  score's mean. Then the regression check, then the run file and case file each
-  evaluation saved, then the commands to run next. Without `--baseline` the
+  score's mean. Then the regression check, then what the run took, then the run
+  file and case file each evaluation saved, then the commands to run next. Without `--baseline` the
   regression check says it was skipped, so an exit `0` there isn't a claim that
   every case passed, and the commands to run next start with the one that
   compares the next run with this one, unless the run can't be a baseline: one
@@ -358,6 +358,19 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   can be a baseline, it names those. After a runner that failed partway it prints
   no such command: the evaluations it didn't reach are unknown, and one of them
   could share a name.
+- **What the run took** is how long it ran in all, apart from the mean time a
+  case took, and each evaluation's LLM use as the SDK's runner counted it from
+  the LLM calls its instrumentation saw: the calls, the input, output and total
+  tokens, cached input and reasoning tokens when a call reported them, and the
+  cost when the calls reported one. The task's calls are counted apart from the
+  scorers', so an LLM judge's tokens are never read as the agent's. A figure no
+  call reported prints `—`, never 0; a cost no call reported is `unknown`; a
+  figure only some calls reported is followed by how many, as in
+  `8 (1 of 2 calls)`, since it's a lower bound; and a note says when the figures
+  cover only some of the cases, as when some cases' usage can't be read. A run
+  in which no case finished, an SDK release that doesn't record usage, a run
+  whose LLM calls the SDK couldn't see, or a case file in which no case's usage
+  can be read says so instead. Nothing is uploaded to count it.
 - **On a terminal, the summary fits its width.** Prose wraps at word boundaries
   with a hanging indent. A table too wide for the terminal wraps its last column
   within the cell when that column is prose, such as an error, and there's room
@@ -451,9 +464,8 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
   `--env-file` when the host or the key came from them, and when the key came
   from `--api-key` it adds `--api-key <key>`, never the key itself. Like the hint
   for a missing key, it's spelled the way the CLI was started: under npx, as
-  `npx -y traceroot-cli@<version> …`. Cost and token use come from the run's
-  traces, which TraceRoot processes after the upload, so they show there rather
-  than in the summary.
+  `npx -y traceroot-cli@<version> …`. The cost TraceRoot derives from the run's
+  traces shows there once it has processed them, after the upload.
 
 The summary goes to stdout and the runner's own output to stderr. Under `--json`,
 stdout holds one document whenever the evaluation ran: `schema_version`,
@@ -465,7 +477,12 @@ case file), its counts, `duration_ms` (the mean time a case took, and how many
 cases were timed), its `scores` (each with its `mean`, how many values it got as
 `count`, how many of them the mean is over as `mean_count`, how many cases gave
 it one of those, each case once, as `scored_cases` (the summary's `SCORED`), and
-how many `passed`, `failed` and neither as `unjudged`), `uploaded_run_id` and
+how many `passed`, `failed` and neither as `unjudged`), its `usage` (`status`:
+`reported`, `not_captured`, `not_recorded` or `unreadable`; the `task` and `scorers` sums, each
+with `llm_calls`, then each token count and `cost` followed by how many calls
+it covers, as `llm_calls_with_input_tokens` and so on through
+`llm_calls_with_cost`, and `currency`; and how many of the run's `cases` it
+covers as `cases_with_usage`), `uploaded_run_id` and
 `uploaded_run_url` (null unless it was uploaded, and the link null too when
 TraceRoot gave none), `upload_results` (null unless it was uploaded, or its
 registration went unanswered: how many
@@ -480,7 +497,8 @@ the runner failed after some evaluations finished; then it holds the failure's
 line human mode prints, and `outcome` is `failed`, or `regressed` when one of
 the evaluations that finished regressed. When `outcome` is `interrupted`, the
 document also has `signal`: `SIGINT`, `SIGTERM` or `SIGHUP`, or null when only
-the runner saw the interrupt. Case ids, scorer names and the runner's messages
+the runner saw the interrupt. `elapsed_ms` is how long the runner ran, start to
+finish. Case ids, scorer names and the runner's messages
 print with control characters escaped, as the evaluation reads' text does.
 
 Where the `verdict` gives a score's `value` (a newly failing pair, or a changed
