@@ -32,8 +32,17 @@ describe("widget help", () => {
     const { stdout, status } = runCli("widgets", "get", "--help");
     expect(status).toBe(0);
     expect(stdout).toContain("dashboards get");
-    expect(stdout).toContain("widgets data");
+    expect(stdout.replace(/\s+/g, " ")).toContain(
+      "For query widgets, read results with widgets data.",
+    );
+    expect(stdout.replace(/\s+/g, " ")).toContain("For trace feeds, use traces list");
     expect(stdout).not.toMatch(/\b(?:get_dashboard|get_widget_data)\b/);
+  });
+
+  it("explains the skipped result for a trace feed", () => {
+    const { stdout, status } = runCli("widgets", "data", "--help");
+    expect(status).toBe(0);
+    expect(stdout.replace(/\s+/g, " ")).toContain("Trace feeds return skipped.");
   });
 });
 
@@ -42,8 +51,10 @@ describe("detector help", () => {
     const { stdout, status } = runCli("detectors", "create", "--help");
     expect(status).toBe(0);
     const summary = stdout.split("\nOptions:")[0]?.replace(/\s+/g, " ");
-    expect(summary).toContain("Omit --prompt to use a standard template's instructions.");
-    expect(summary).toContain("Custom templates require --prompt.");
+    expect(summary).toContain("Standard templates provide default instructions.");
+    expect(summary).toContain(
+      "For a custom template, supply a prompt with --prompt or in the --from-file JSON.",
+    );
   });
 });
 

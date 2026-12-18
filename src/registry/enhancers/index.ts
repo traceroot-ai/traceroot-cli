@@ -40,7 +40,7 @@ export const ENHANCERS: Partial<Record<string, Enhancer>> = {
   },
   create_detector: {
     description:
-      "Create a detector or return the existing detector with that name. Omit --prompt to use a standard template's instructions. Custom templates require --prompt.",
+      "Create a detector or return the existing detector with that name. Standard templates provide default instructions. For a custom template, supply a prompt with --prompt or in the --from-file JSON.",
   },
   update_detector: {
     description:
@@ -93,9 +93,12 @@ export const ENHANCERS: Partial<Record<string, Enhancer>> = {
   },
   get_widget: {
     description:
-      "Show a widget's saved definition. Find its ID with dashboards get and read its results with widgets data.",
+      "Show a widget's saved definition. Find its ID with dashboards get. For query widgets, read results with widgets data. For trace feeds, use traces list with the feed's filters.",
   },
-  get_widget_data: { description: "Run a saved widget's query for the selected time window." },
+  get_widget_data: {
+    description:
+      "Run a saved widget's query for the selected time window. Trace feeds return skipped.",
+  },
   create_widget: {
     description: "Add a metric chart or trace feed to a dashboard. Each call adds a new widget.",
   },
