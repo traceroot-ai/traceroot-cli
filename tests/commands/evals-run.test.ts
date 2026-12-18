@@ -545,7 +545,13 @@ describe("evals run with a baseline", () => {
     expect(run.status).toBe(18);
     expect(run.stdout).toContain(
       [
-        "Regression check: failed against baseline run_first. 1 case and scorer pair newly fails.",
+        "Regression check: failed. 1 case and scorer pair newly fails.",
+        "Baseline   run_first",
+        "Current    run_second",
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+        "exact_match  1         0.667    -0.333",
+        "not_empty    1         1        0",
         "",
         "Newly failing",
         "  CASE                     SCORER       RESULT",
@@ -600,7 +606,7 @@ describe("evals run with a baseline", () => {
 
     expect(run.status).toBe(18);
     expect(run.stdout).toContain(
-      "Regression check: failed against baseline run_first. 2 case and scorer pairs newly fail, and 1 case newly errors.",
+      "Regression check: failed. 2 case and scorer pairs newly fail, and 1 case newly errors.",
     );
     expect(run.stdout).toContain(
       `  ${BETA}  exact_match  task raised: ValueError: cannot convert 'beta'`,
@@ -628,7 +634,9 @@ describe("evals run with a baseline", () => {
     expect(run.stdout).toContain(
       `  Errors\n    CASE                     ERROR\n    ${BETA}  task: ValueError: cannot convert 'beta'\n`,
     );
-    expect(run.stdout).toContain("Regression check: passed against baseline run_first");
+    expect(run.stdout).toContain(
+      "Regression check: passed. Nothing newly fails or newly errors.\nBaseline   run_first\n",
+    );
   });
 
   it("exits 0 when nothing newly fails, and counts what changed", () => {
@@ -640,7 +648,18 @@ describe("evals run with a baseline", () => {
 
     expect(run.status).toBe(0);
     expect(run.stdout).toContain(
-      "Regression check: passed against baseline run_first. Nothing newly fails or newly errors.\n\n1 score changed without regressing; --json lists it.\n",
+      [
+        "Regression check: passed. Nothing newly fails or newly errors.",
+        "Baseline   run_first",
+        "Current    run_second",
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+        "exact_match  0.667     1        +0.333",
+        "not_empty    1         1        0",
+        "",
+        "1 score changed without regressing; --json lists it.",
+        "",
+      ].join("\n"),
     );
   });
 
@@ -663,9 +682,15 @@ describe("evals run with a baseline", () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toContain(
       [
-        "Regression check: passed against baseline run_first. Nothing newly fails or newly errors.",
+        "Regression check: passed. Nothing newly fails or newly errors.",
+        "Baseline   run_first",
+        "Current    run_second",
         "",
-        "1 case and scorer pair that passed there doesn't pass under a new scorer version, which isn't a regression:",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+        "exact_match  1         0.667    new version",
+        "not_empty    1         1        0",
+        "",
+        "1 case and scorer pair that passed in the baseline run doesn't pass under a new scorer version, which isn't a regression:",
         "  CASE                     SCORER       RESULT",
         `  ${BETA}  exact_match  failed: false`,
         "",
@@ -707,7 +732,7 @@ describe("evals run with a baseline", () => {
     expect(rescored.status).toBe(0);
     expect(rescored.stdout).toContain(
       [
-        "1 case and scorer pair that passed there doesn't pass under a new scorer version, which isn't a regression:",
+        "1 case and scorer pair that passed in the baseline run doesn't pass under a new scorer version, which isn't a regression:",
         "  CASE                     SCORER       RESULT",
         `  ${BETA}  exact_match  failed: -9007199254740997`,
       ].join("\n"),
@@ -1033,7 +1058,13 @@ describe("evals run when the runner fails after an evaluation finished", () => {
     expect(human.stdout).toContain("uppercase · local run run_second · completed\n");
     expect(human.stdout).toContain(
       [
-        "Regression check: failed against baseline run_first. 1 case and scorer pair newly fails.",
+        "Regression check: failed. 1 case and scorer pair newly fails.",
+        "Baseline   run_first",
+        "Current    run_second",
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+        "exact_match  1         0.667    -0.333",
+        "not_empty    1         1        0",
         "",
         "Newly failing",
         "  CASE                     SCORER       RESULT",
@@ -1087,7 +1118,7 @@ describe("evals run when the runner fails after an evaluation finished", () => {
     expect(human.status).toBe(17);
     expect(human.stdout).toContain("uppercase · local run run_second · completed\n");
     expect(human.stdout).toContain(
-      "Regression check: passed against baseline run_first. Nothing newly fails or newly errors.\n",
+      "Regression check: passed. Nothing newly fails or newly errors.\n",
     );
     expect(human.stderr).toContain(`error: ${FATAL_ERROR}\n`);
     expect(machine.status).toBe(17);
@@ -2348,9 +2379,7 @@ describe("evals run --upload", () => {
     const machine = await evalsRunWith(uploadEnv(), ...args, "--json");
 
     expect(human.status).toBe(18);
-    expect(human.stdout).toContain(
-      "Regression check: failed against baseline run_first. 1 case and scorer pair newly fails.",
-    );
+    expect(human.stdout).toContain("Regression check: failed. 1 case and scorer pair newly fails.");
     expect(human.stdout).toContain(
       "TraceRoot adds cost and token use once it has processed the traces.\n",
     );
@@ -2430,9 +2459,7 @@ describe("evals run --upload", () => {
     expect(waited).toBeLessThan(1000);
     expect(status).toBe(18);
     const text = stripVTControlCharacters(out.data);
-    expect(text).toContain(
-      "Regression check: failed against baseline run_first. 1 case and scorer pair newly fails.",
-    );
+    expect(text).toContain("Regression check: failed. 1 case and scorer pair newly fails.");
     expect(text).toContain("TraceRoot adds cost and token use once it has processed the traces.\n");
     expect(listeners()).toEqual(before);
   });
@@ -2449,9 +2476,7 @@ describe("evals run --upload", () => {
     const run = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--baseline", "run_first");
 
     expect(run.status).toBe(18);
-    expect(run.stdout).toContain(
-      "Regression check: failed against baseline run_first. 1 case and scorer pair newly fails.",
-    );
+    expect(run.stdout).toContain("Regression check: failed. 1 case and scorer pair newly fails.");
     expect(run.stdout).toContain("Uploaded   TraceRoot run evr_stub_2\n");
     expect(openCommand(run.stdout)).toBe("traceroot evals runs get evr_stub_2");
   });
