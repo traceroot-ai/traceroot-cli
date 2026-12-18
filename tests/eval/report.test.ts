@@ -8,6 +8,7 @@ import {
   renderSummary,
   toDocument,
 } from "../../src/eval/report.js";
+import { displayWidth } from "../../src/render/wrap.js";
 import { makeSecret } from "../../src/setup/secret.js";
 
 /**
@@ -17,9 +18,12 @@ import { makeSecret } from "../../src/setup/secret.js";
 
 const CWD = "/work/project";
 
-function sink(): Sink & { text: string } {
+/** A sink that keeps what is written: a terminal `columns` wide when given, else a pipe. */
+function sink(columns?: number): Sink & { text: string; columns?: number } {
   return {
     text: "",
+    isTTY: columns !== undefined,
+    columns,
     write(chunk: string) {
       this.text += chunk;
       return true;
@@ -85,7 +89,12 @@ function report(runs: SavedEvaluation[], file = `${CWD}/evals/x_eval.py`): Repor
   return {
     outcome: "ok",
     file,
-    runner: { language: "python", sdkVersion: "0.5.1", argv: ["python"] },
+    runner: {
+      language: "python",
+      sdkVersion: "0.5.1",
+      argv: ["python"],
+      runtime: { name: "Python", version: "3.12.13", executable: "/work/project/.venv/bin/python" },
+    },
     runs,
     baseline: null,
     upload: null,
@@ -95,16 +104,16 @@ function report(runs: SavedEvaluation[], file = `${CWD}/evals/x_eval.py`): Repor
   };
 }
 
-/** The summary as written, styled when FORCE_COLOR is set. */
-function rawSummary(of: Report, cwd = CWD): string {
-  const out = sink();
+/** The summary as written, styled when FORCE_COLOR is set, to a terminal `columns` wide if given. */
+function rawSummary(of: Report, cwd = CWD, columns?: number): string {
+  const out = sink(columns);
   renderSummary(of, { out, err: sink() }, { env: {}, cwd });
   return out.text;
 }
 
 /** The summary without its styling. */
-function summary(of: Report, cwd = CWD): string {
-  return stripVTControlCharacters(rawSummary(of, cwd));
+function summary(of: Report, cwd = CWD, columns?: number): string {
+  return stripVTControlCharacters(rawSummary(of, cwd, columns));
 }
 
 describe("renderSummary", () => {
@@ -118,7 +127,7 @@ describe("renderSummary", () => {
     expect(text).toContain("    case-9  task: RuntimeError: provider rejected the key (9)\n");
     expect(text).not.toContain("case-10 ");
     expect(text).toContain("    and 3 more cases; the case file has each one's error.\n");
-    expect(text).toContain("  Case file  .traceroot/eval/runs/run_a.cases.jsonl\n");
+    expect(text).toContain("\nCase file  .traceroot/eval/runs/run_a.cases.jsonl\n");
   });
 
   it("says which values the mean leaves out, and never reads them as 0", () => {
@@ -191,7 +200,7 @@ describe("renderSummary", () => {
       "  traceroot evals run '/elsewhere/my evals/x_eval.py' --baseline run_a\n",
     );
     expect(summary(report([evaluation("agent", "run_a", [item("a")])]), "/other")).toContain(
-      "  Run file   /work/project/.traceroot/eval/runs/run_a.json\n",
+      "\nRun file   /work/project/.traceroot/eval/runs/run_a.json\n",
     );
   });
 
@@ -203,7 +212,7 @@ describe("renderSummary", () => {
 
     const text = summary(report([evaluation("agent", "run_a", cases)]));
 
-    expect(text).toContain("No baseline given, so regressions weren't checked.\n");
+    expect(text).toContain("Regression check: skipped, because no baseline was given.\n");
     expect(text).not.toContain("--baseline");
   });
 
@@ -214,7 +223,7 @@ describe("renderSummary", () => {
       summary(report([evaluation("agent", "run_a", cases)])).includes("--baseline run_a\n");
 
     const allRaised = summary(report([evaluation("agent", "run_a", [raised("a"), raised("b")])]));
-    expect(allRaised).toContain("No baseline given, so regressions weren't checked.\n");
+    expect(allRaised).toContain("Regression check: skipped, because no baseline was given.\n");
     expect(allRaised).not.toContain("--baseline");
     // No pair passed in these, but a clean case can newly error, which is a regression.
     const noThreshold = [item("a", { scores: [score("length", 12, null)] })];
@@ -232,12 +241,17 @@ describe("renderSummary", () => {
 
   it("offers no run of an evaluation whose name another one in the file shares, and names the runs that can be a baseline", () => {
     const run = (name: string, id: string) => evaluation(name, id, [item("a")]);
-    const hint = (runs: SavedEvaluation[]) =>
-      summary(report(runs)).split("No baseline given, so regressions weren't checked.\n")[1];
+    // What follows the last run's saved files: the block with the command, or nothing.
+    const hint = (runs: SavedEvaluation[]) => {
+      const text = summary(report(runs));
+      expect(text).toContain("Regression check: skipped, because no baseline was given.\n");
+      return text.split(".cases.jsonl\n").at(-1);
+    };
 
     expect(hint([run("dup", "run_a"), run("dup", "run_b")])).toBe("");
     expect(hint([run("dup", "run_a"), run("dup", "run_b"), run("solo", "run_c")])).toBe(
       [
+        "",
         "Only run_c of these can be a baseline. To compare the next run with it:",
         "  traceroot evals run evals/x_eval.py --baseline run_c",
         "",
@@ -247,6 +261,7 @@ describe("renderSummary", () => {
       hint([run("dup", "run_a"), run("one", "run_b"), run("dup", "run_c"), run("two", "run_d")]),
     ).toBe(
       [
+        "",
         "Only run_b and run_d of these can be a baseline. To compare the next run with one of them, give its run id:",
         "  traceroot evals run evals/x_eval.py --baseline <run id>",
         "",
@@ -263,7 +278,7 @@ describe("renderSummary", () => {
 
     const text = summary(failed);
 
-    expect(text).toContain("No baseline given, so regressions weren't checked.\n");
+    expect(text).toContain("Regression check: skipped, because no baseline was given.\n");
     expect(text).not.toContain("--baseline");
   });
 
@@ -275,12 +290,135 @@ describe("renderSummary", () => {
       ]),
     );
 
-    expect(text).toContain(
+    expect(text).toBe(
       [
-        "No baseline given, so regressions weren't checked.",
+        "first · run_a · completed",
+        "  1 case · 0 errored",
+        "  no scores",
+        "",
+        "second · run_b · completed",
+        "  1 case · 0 errored",
+        "  no scores",
+        "",
+        "Regression check: skipped, because no baseline was given.",
+        "",
+        "first",
+        "  Run file   .traceroot/eval/runs/run_a.json",
+        "  Case file  .traceroot/eval/runs/run_a.cases.jsonl",
+        "second",
+        "  Run file   .traceroot/eval/runs/run_b.json",
+        "  Case file  .traceroot/eval/runs/run_b.cases.jsonl",
+        "",
         "To compare the next run with one of these, give its run id:",
         "  traceroot evals run evals/x_eval.py --baseline <run id>",
+        "",
       ].join("\n"),
+    );
+  });
+});
+
+describe("renderSummary on a narrow terminal", () => {
+  const cases = [
+    item("tc_d2682fce6e8c00532e62", {
+      scores: [score("exact_match", true, true)],
+      scorer_errors: [
+        {
+          scorer_name: "judge",
+          scorer_version: null,
+          message: "KeyError: 'rubric' was missing from the judge's template variables",
+        },
+      ],
+    }),
+    item("tc_c9ee6cb242cade5547b7", { scores: [score("exact_match", false, false)] }),
+  ];
+  const run = evaluation("uppercase", "run_01M7S5GKT91KS2B33EGQHDK7PJ", cases);
+  const id = "run_01M7S5GKT91KS2B33EGQHDK7PJ";
+
+  it("stacks a score table that doesn't fit, wraps prose with a hanging indent, and keeps the command whole", () => {
+    const text = summary(report([run]), CWD, 40);
+
+    expect(text).toBe(
+      [
+        "uppercase",
+        `  ${id}`,
+        "  completed with errors",
+        "  2 cases",
+        "    1 errored (0 task errors, 1 scorer",
+        "    error)",
+        "  exact_match",
+        "    mean 0.5 · scored 2 of 2 · passed 1",
+        "      failed 1",
+        "  Errors",
+        "    tc_d2682fce6e8c00532e62",
+        "      judge: KeyError: 'rubric' was",
+        "        missing from the judge's",
+        "        template variables",
+        "",
+        "Regression check: skipped, because no",
+        "  baseline was given.",
+        "",
+        "Run file",
+        `  .traceroot/eval/runs/${id}.json`,
+        "Case file",
+        `  .traceroot/eval/runs/${id}.cases.jsonl`,
+        "",
+        "To compare the next run with this one:",
+        `  traceroot evals run evals/x_eval.py --baseline ${id}`,
+        "",
+      ].join("\n"),
+    );
+    // Only a command or a path that is wider than the terminal on its own runs past it.
+    const over = text.split("\n").filter((line) => displayWidth(line) > 40);
+    expect(over).toEqual([
+      `  .traceroot/eval/runs/${id}.json`,
+      `  .traceroot/eval/runs/${id}.cases.jsonl`,
+      `  traceroot evals run evals/x_eval.py --baseline ${id}`,
+    ]);
+  });
+
+  it("keeps the table and wraps only the error column when the other columns fit", () => {
+    const text = summary(report([run]), CWD, 60);
+
+    expect(text).toContain(
+      [
+        "  SCORE        MEAN  SCORED  PASSED  FAILED",
+        "  exact_match  0.5   2 of 2  1       1",
+        "  Errors",
+        "    CASE                     ERROR",
+        "    tc_d2682fce6e8c00532e62  judge: KeyError: 'rubric' was",
+        "                             missing from the judge's",
+        "                             template variables",
+      ].join("\n"),
+    );
+    const over = text.split("\n").filter((line) => displayWidth(line) > 60);
+    expect(over).toEqual([
+      `  .traceroot/eval/runs/${id}.cases.jsonl`,
+      `  traceroot evals run evals/x_eval.py --baseline ${id}`,
+    ]);
+  });
+
+  it("prints every line whole to a pipe, however long", () => {
+    const text = summary(report([run]));
+
+    expect(text).toContain(
+      "    tc_d2682fce6e8c00532e62  judge: KeyError: 'rubric' was missing from the judge's template variables\n",
+    );
+    expect(text).toContain(`\nCase file  .traceroot/eval/runs/${id}.cases.jsonl\n`);
+  });
+
+  it("lines up a table on display width when a name has wide characters", () => {
+    const text = summary(
+      report([
+        evaluation("agent", "run_a", [
+          item("a", { scores: [score("正确性", true, true), score("tone", 0.5, null)] }),
+        ]),
+      ]),
+      CWD,
+      80,
+    );
+
+    expect(text).toContain(
+      ["  SCORE   MEAN  SCORED  PASSED  FAILED", "  正确性  1     1 of 1  1       0"].join("\n"),
     );
   });
 });
@@ -311,7 +449,7 @@ describe("renderSummary for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "  traceroot evals runs get evr_1 --project p_1",
+        "Uploaded   run evr_1",
         "  The SDK couldn't confirm delivery of 1 result. The uploaded run may be missing that case.",
         "  TraceRoot hadn't confirmed 2 results when the run stopped, so the uploaded run may be missing those cases.",
       ].join("\n"),
@@ -334,7 +472,7 @@ describe("renderSummary for an uploaded run", () => {
 
     expect(summary(unclosed)).toContain(
       [
-        "  traceroot evals runs get evr_1 --project p_1",
+        "Uploaded   run evr_1",
         "  TraceRoot hadn't confirmed 1 result when the run stopped, so the uploaded run may be missing that case.",
         "  TraceRoot didn't confirm closing the uploaded run, so it may still show as running there.",
         "",
@@ -376,7 +514,7 @@ describe("renderSummary for an uploaded run", () => {
   it("says nothing more when every result reached TraceRoot, and has no counts for a local run", () => {
     const text = summary(uploaded(0, 0));
 
-    expect(text).toContain("  traceroot evals runs get evr_1 --project p_1\n");
+    expect(text).toContain("Uploaded   run evr_1\n\n");
     expect(text).not.toContain("may be missing");
     expect(text).not.toContain("closing");
     const local = toDocument(report([evaluation("agent", "run_a", [item("a")])])) as {
