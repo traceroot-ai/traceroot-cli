@@ -65,6 +65,16 @@ describe("renderTable", () => {
     expect(out).toContain("東京");
   });
 
+  it.each([
+    ["\x1b]0;title\x07", "ok"],
+    ["\x1b]0;title\x1b\\", "ok"],
+    ["\u009d0;title\u009c", "ok"],
+    ["\u009d0;first\x07\u009d0;second\u009c", "ok"],
+    ["\u009d0;unfinished", "o0;unfinishedk"],
+  ])("removes complete OSC spans and retains unfinished text (%j)", (span, expected) => {
+    expect(renderTable(["NAME"], [[`o${span}k`]])).toBe(`NAME\n${expected}`);
+  });
+
   it("preserves the CLI's intentional styling after sanitization", () => {
     const out = renderTable(["A\x1b[31m"], [["value\n"]], {
       headerStyle: (line) => `\x1b[1m${line}\x1b[0m`,
