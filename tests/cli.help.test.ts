@@ -31,18 +31,19 @@ describe("widget help", () => {
   it("points to registered CLI commands for a widget's ID and data", () => {
     const { stdout, status } = runCli("widgets", "get", "--help");
     expect(status).toBe(0);
-    expect(stdout).toContain("dashboards get");
-    expect(stdout.replace(/\s+/g, " ")).toContain(
-      "For query widgets, read results with widgets data.",
-    );
-    expect(stdout.replace(/\s+/g, " ")).toContain("For trace feeds, use traces list");
+    const help = stdout.replace(/\s+/g, " ");
+    expect(help).toContain("dashboards get");
+    expect(help).toContain("For query widgets, read results with widgets data.");
+    expect(help).toContain("For trace feeds, use sql with a WHERE clause to filter by field.");
     expect(stdout).not.toMatch(/\b(?:get_dashboard|get_widget_data)\b/);
   });
 
   it("explains the skipped result for a trace feed", () => {
     const { stdout, status } = runCli("widgets", "data", "--help");
     expect(status).toBe(0);
-    expect(stdout.replace(/\s+/g, " ")).toContain("Trace feeds return skipped.");
+    expect(stdout.replace(/\s+/g, " ")).toContain(
+      "Trace feeds return skipped. Use sql for field filters.",
+    );
   });
 });
 

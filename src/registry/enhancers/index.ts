@@ -93,11 +93,11 @@ export const ENHANCERS: Partial<Record<string, Enhancer>> = {
   },
   get_widget: {
     description:
-      "Show a widget's saved definition. Find its ID with dashboards get. For query widgets, read results with widgets data. For trace feeds, use traces list with the feed's filters.",
+      "Show a widget's saved definition. Find its ID with dashboards get. For query widgets, read results with widgets data. For trace feeds, use sql with a WHERE clause to filter by field.",
   },
   get_widget_data: {
     description:
-      "Run a saved widget's query for the selected time window. Trace feeds return skipped.",
+      "Run a saved widget's query for the selected time window. Trace feeds return skipped. Use sql for field filters.",
   },
   create_widget: {
     description: "Add a metric chart or trace feed to a dashboard. Each call adds a new widget.",
