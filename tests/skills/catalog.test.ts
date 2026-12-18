@@ -1,7 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { create } from "tar";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { buildProgram } from "../../src/cli.js";
 import { defaultWriters } from "../../src/output.js";
@@ -53,12 +54,11 @@ function archive(
   });
   writeFileSync(join(skills, "manifest.json"), JSON.stringify({ version: 1, skills: entries }));
   configure?.(skills);
-  const file = join(cwd, "fixture.tar.gz");
-  create(
-    { file, cwd, sync: true, gzip: true, portable: true, prefix: `traceroot-skills-${revision}` },
-    ["skills"],
-  );
-  return readFileSync(file);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, maxBuffer: 4 * 1024 * 1024 });
+  git("init", "--quiet");
+  git("-c", "core.autocrlf=false", "add", "skills");
+  const tree = git("write-tree").toString().trim();
+  return gzipSync(git("archive", `--prefix=traceroot-skills-${revision}/`, tree));
 }
 function invoke(...args: string[]) {
   out.data = "";
@@ -232,6 +232,34 @@ it("applies the producer's path limit before indexing nested directories", () =>
   expect(() => parseArchive(revision, archived)).toThrow(/archive path too long/);
 });
 
+it("reads Git's extended path header for a long nested reference", () => {
+  const revision = "a".repeat(40);
+  const folder = "a".repeat(85);
+  const filename = `${"b".repeat(85)}.md`;
+  const ref = `references/${folder}/${filename}`;
+  const bytes = archive(revision, ["one"], ref, (skills) => {
+    const dir = join(skills, "one", "references", folder);
+    mkdirSync(dir);
+    writeFileSync(join(dir, filename), "Reference text");
+  });
+  expect(parseArchive(revision, bytes).skills[0]?.files?.get(ref)?.toString()).toBe(
+    "Reference text",
+  );
+});
+
+it("rejects a damaged header or missing archive terminator", () => {
+  const revision = "a".repeat(40);
+  const tar = gunzipSync(archive(revision, ["one"]));
+  const damaged = Buffer.from(tar);
+  // Change a timestamp digit while preserving the path, size, and type.
+  damaged[136] = damaged[136] === 0x30 ? 0x31 : 0x30;
+  expect(() => parseArchive(revision, gzipSync(damaged))).toThrow(/Invalid skill catalog/);
+  let end = tar.length;
+  while (end >= 512 && tar.subarray(end - 512, end).equals(Buffer.alloc(512))) end -= 512;
+  const oneEndBlock = tar.subarray(0, end + 512);
+  expect(() => parseArchive(revision, gzipSync(oneEndBlock))).toThrow(/Invalid skill catalog/);
+});
+
 it("accepts Markdown examples and local links in a published skill", () => {
   const revision = "a".repeat(40);
   const bytes = archive(revision, ["one"], undefined, (skills) => {
@@ -281,3 +309,28 @@ it("rejects an unsupported manifest version and oversized catalog files", () => 
   });
   expect(() => parseArchive(revisionB, large)).toThrow(/invalid catalog file/);
 });
+
+it.each(["undeclared recipe", "missing recipe", "frontmatter name mismatch"])(
+  "rejects a %s in the catalog",
+  (scenario) => {
+    const revision = "a".repeat(40);
+    const bytes = archive(revision, ["one"], undefined, (skills) => {
+      switch (scenario) {
+        case "undeclared recipe":
+          mkdirSync(join(skills, "extra"));
+          writeFileSync(join(skills, "extra", "notes.md"), "Notes");
+          break;
+        case "missing recipe":
+          rmSync(join(skills, "one"), { recursive: true });
+          break;
+        case "frontmatter name mismatch":
+          writeFileSync(
+            join(skills, "one", "SKILL.md"),
+            "---\nname: two\ndescription: Notes\n---\n",
+          );
+          break;
+      }
+    });
+    expect(() => parseArchive(revision, bytes)).toThrow(/Invalid skill catalog/);
+  },
+);

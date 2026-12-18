@@ -1,10 +1,10 @@
 import { posix } from "node:path";
 import { gunzipSync } from "node:zlib";
 import MarkdownIt from "markdown-it";
-import { Parser, type ReadEntry } from "tar";
 import { parse as parseYaml } from "yaml";
 import { CliError } from "../output.js";
 import type { CatalogSkill, SkillCatalog } from "./catalog.js";
+import { readTar } from "./tar.js";
 
 const markdown = new MarkdownIt("commonmark");
 const MiB = 1024 * 1024;
@@ -67,42 +67,20 @@ export function parseArchive(revision: string, compressed: Buffer): SkillCatalog
   try {
     if (!/^[a-f0-9]{40}$/.test(revision) || compressed.length > 8 * MiB) invalid("bad archive");
     const tar = gunzipSync(compressed, { maxOutputLength: 16 * MiB });
-    // Only pass a plain, complete tar to Parser (which otherwise auto-detects nested compression).
-    if (
-      tar.toString("ascii", 257, 262) !== "ustar" ||
-      tar.length % 512 ||
-      tar.length < 1536 ||
-      !tar.subarray(-1024).equals(Buffer.alloc(1024))
-    )
-      invalid("bad tar");
-
     const root = `traceroot-skills-${revision}`;
     const skills = new Map<string, Map<string, Buffer>>();
     const seen = new Map<string, { path: string; directory: boolean }>();
     const entries = new Set<string>();
     let manifest: Buffer | undefined;
-    let count = 0;
-    const countEntry = () => {
-      if (++count > 4096) invalid("too many archive entries");
-    };
-    const parser = new Parser({ strict: true, maxMetaEntrySize: 64 * 1024 });
-    parser.on("meta", countEntry);
-    parser.on("ignoredEntry", () => invalid("unsupported archive entry"));
-    parser.on("error", () => invalid("malformed archive"));
-    parser.on("entry", (entry: ReadEntry) => {
-      countEntry();
+    for (const entry of readTar(tar)) {
       const archivePath = entry.path.replace(/\/$/, "");
       // The producer allows at most 240 bytes relative to the repository root.
       if (Buffer.byteLength(archivePath) > root.length + 1 + 240) invalid("archive path too long");
       const [prefix, top, ...parts] = archivePath.split("/");
       if (prefix !== root) invalid("unexpected archive root");
-      if (top !== "skills") {
-        entry.resume();
-        return;
-      }
-      const directory = entry.type === "Directory";
-      if ((!directory && entry.type !== "File") || !parts.every(safePart))
-        invalid("unsupported skill path");
+      if (top !== "skills") continue;
+      const { directory } = entry;
+      if (entry.symlink || !parts.every(safePart)) invalid("unsupported skill path");
       const path = parts.join("/");
       if (entries.has(path)) invalid("duplicate archive path");
       entries.add(path);
@@ -117,22 +95,12 @@ export function parseArchive(revision: string, compressed: Buffer): SkillCatalog
       }
       const [name, ...inner] = parts;
       if (name && name !== "manifest.json" && !skills.has(name)) skills.set(name, new Map());
-      if (directory) {
-        entry.resume();
-        return;
-      }
-      if (entry.size > MiB || (!inner.length && path !== "manifest.json"))
+      if (directory) continue;
+      if (entry.bytes.length > MiB || (!inner.length && path !== "manifest.json"))
         invalid("invalid catalog file");
-      const chunks: Buffer[] = [];
-      entry.on("data", (chunk: Buffer) => chunks.push(chunk));
-      entry.on("end", () => {
-        const bytes = Buffer.concat(chunks);
-        if (bytes.length !== entry.size) invalid("incomplete catalog file");
-        if (path === "manifest.json") manifest = bytes;
-        else skills.get(name ?? "")?.set(inner.join("/"), bytes);
-      });
-    });
-    parser.end(tar);
+      if (path === "manifest.json") manifest = entry.bytes;
+      else skills.get(name ?? "")?.set(inner.join("/"), entry.bytes);
+    }
     const index = JSON.parse(manifest?.toString("utf8") ?? "");
     if (index?.version !== 1 || !Array.isArray(index.skills) || !index.skills.length)
       invalid("unsupported manifest");
