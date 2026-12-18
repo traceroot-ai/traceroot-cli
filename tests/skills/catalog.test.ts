@@ -100,22 +100,76 @@ it("lists and installs newly published names and reference bytes through the exi
   });
 });
 
-it("distinguishes unavailable upstream from an invalid successful response", async () => {
+it.each([
+  { status: 429, headers: new Headers(), reason: /rate limit.*429/i },
+  {
+    status: 403,
+    headers: new Headers({ "x-ratelimit-remaining": "0" }),
+    reason: /rate limit.*403/i,
+  },
+  { status: 403, headers: new Headers(), reason: /HTTP 403/ },
+  { status: 404, headers: new Headers(), reason: /HTTP 404/ },
+  { status: 200, headers: new Headers(), reason: /invalid skill catalog revision/i },
+])(
+  "reports the reason for falling back on $status in JSON mode",
+  async ({ status, headers, reason }) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("invalid", { status, headers })),
+    );
+    await invoke("skills", "list");
+    expect(JSON.parse(out.data).catalog).toMatchObject({
+      source: "bundled",
+      fallbackReason: expect.stringMatching(reason),
+    });
+    expect(err.data).toMatch(reason);
+    await expect(
+      invoke("skills", "install", "unlisted", "--agent", "generic"),
+    ).rejects.toMatchObject({
+      exitCode: 5,
+      message: expect.stringMatching(reason),
+    });
+    // The CLI error handler writes the sole JSON error line on failure.
+    expect(out.data).toBe("");
+    expect(err.data).toBe("");
+    expect(readdirSync(project)).toEqual([]);
+  },
+);
+
+it("rejects a snapshot with a broken link and installs from the bundle", async () => {
+  const revision = "a".repeat(40);
+  const invalid = archive(revision, ["one"], "missing.md");
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response("", { status: 429 })),
+    vi
+      .fn()
+      .mockResolvedValueOnce(new Response(revision))
+      .mockResolvedValueOnce(new Response(new Uint8Array(invalid))),
   );
-  await invoke("skills", "list");
-  expect(JSON.parse(out.data).catalog.source).toBe("bundled");
-  await expect(invoke("skills", "install", "unlisted", "--agent", "generic")).rejects.toMatchObject(
-    { exitCode: 5 },
-  );
+  await invoke("skills", "install", "traceroot-quickstart", "--agent", "generic");
+  expect(JSON.parse(out.data).catalog).toMatchObject({
+    source: "bundled",
+    fallbackReason: expect.stringMatching(/unresolved local reference/),
+  });
+  expect(err.data).toMatch(/warning: .*Using bundled skills/);
+  expect(
+    readFileSync(join(project, ".agents/skills/traceroot-quickstart/SKILL.md"), "utf8"),
+  ).toContain("traceroot-quickstart");
+});
+
+it("keeps an existing installation when a fallback install needs --force", async () => {
+  const target = join(project, ".agents/skills/traceroot-quickstart");
+  mkdirSync(target, { recursive: true });
+  writeFileSync(join(target, "SKILL.md"), "previous");
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => new Response("invalid")),
   );
-  await expect(invoke("skills", "list")).rejects.toMatchObject({ exitCode: 1 });
-  expect(readdirSync(project)).toEqual([]);
+  await expect(
+    invoke("skills", "install", "traceroot-quickstart", "--agent", "generic"),
+  ).rejects.toThrow(/--force/);
+  expect(err.data).toBe("");
+  expect(readFileSync(join(target, "SKILL.md"), "utf8")).toBe("previous");
 });
 
 it("keeps the previous installation on an interrupted archive transfer", async () => {

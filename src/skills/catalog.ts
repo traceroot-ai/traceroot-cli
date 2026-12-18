@@ -1,6 +1,6 @@
-import { cachedArchives, catalogCacheRoot, reserveRefresh } from "./catalog-cache.js";
 import { CliError } from "../output.js";
 import { getVersion } from "../version.js";
+import { cachedArchives, catalogCacheRoot, reserveRefresh } from "./catalog-cache.js";
 import { parseArchive } from "./catalogArchive.js";
 import { builtinSkills } from "./registry.js";
 export { parseArchive };
@@ -13,9 +13,10 @@ export interface CatalogSkill {
 }
 
 export interface SkillCatalog {
-  metadata:
+  metadata: (
     | { source: "upstream" | "cache"; revision: string }
-    | { source: "bundled"; cliVersion: string };
+    | { source: "bundled"; cliVersion: string }
+  ) & { fallbackReason?: string };
   skills: readonly CatalogSkill[];
 }
 
@@ -25,10 +26,11 @@ export interface CatalogOptions {
   warn: (message: string) => void;
 }
 
-export class CatalogUnavailable extends Error {}
-
-export function bundledCatalog(): SkillCatalog {
-  return { metadata: { source: "bundled", cliVersion: getVersion() }, skills: builtinSkills() };
+export function bundledCatalog(fallbackReason?: string): SkillCatalog {
+  return {
+    metadata: { source: "bundled", cliVersion: getVersion(), fallbackReason },
+    skills: builtinSkills(),
+  };
 }
 
 async function download(url: string, accept: string, limit: number, timeoutMs: number) {
@@ -41,11 +43,18 @@ async function download(url: string, accept: string, limit: number, timeoutMs: n
       credentials: "omit",
       headers: { Accept: accept },
     });
-    if (response.status === 403 || response.status === 429 || response.status >= 500) {
-      throw new CatalogUnavailable(`Catalog request returned HTTP ${response.status}.`);
+    if (
+      response.status === 429 ||
+      (response.status === 403 &&
+        (response.headers.get("x-ratelimit-remaining") === "0" ||
+          response.headers.has("retry-after")))
+    ) {
+      throw new CliError(
+        `GitHub rate limit reached for the catalog request (HTTP ${response.status}).`,
+      );
     }
     if (!response.ok || !response.body) {
-      throw new CliError(`Invalid skill catalog response (HTTP ${response.status}).`);
+      throw new CliError(`Skill catalog request failed (HTTP ${response.status}).`);
     }
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
@@ -58,8 +67,8 @@ async function download(url: string, accept: string, limit: number, timeoutMs: n
       chunks.push(value);
     }
   } catch (error) {
-    if (error instanceof CliError || error instanceof CatalogUnavailable) throw error;
-    throw new CatalogUnavailable("Could not reach the official skill catalog.");
+    if (error instanceof CliError) throw error;
+    throw new CliError("Could not reach the official skill catalog.");
   } finally {
     clearTimeout(timer);
     controller.abort();
@@ -121,14 +130,17 @@ export async function resolveCatalog(options: CatalogOptions): Promise<SkillCata
     }
     return catalog;
   } catch (error) {
-    if (!(error instanceof CatalogUnavailable)) throw error;
+    if (!(error instanceof CliError)) throw error;
     const cached = cachedCatalogs(root);
     if (cached) {
       options.warn(`${error.message} Using cached skills from ${cached.revision}.`);
-      return { ...cached.catalog, metadata: { source: "cache", revision: cached.revision } };
+      return {
+        ...cached.catalog,
+        metadata: { source: "cache", revision: cached.revision, fallbackReason: error.message },
+      };
     }
     options.warn(`${error.message} Using bundled skills from CLI ${getVersion()}.`);
-    return bundledCatalog();
+    return bundledCatalog(error.message);
   } finally {
     try {
       refresh?.discard();

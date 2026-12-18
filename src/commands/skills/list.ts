@@ -6,7 +6,7 @@ import { type Writers, defaultWriters, writeJson } from "../../output.js";
 import { statusSymbol } from "../../render/status.js";
 import { createStyler } from "../../render/style.js";
 import type { SkillCatalog } from "../../skills/catalog.js";
-import { commandCatalog } from "./catalog.js";
+import { withCommandCatalog } from "./catalog.js";
 
 /** Dependencies for the testable core of `skills list`. */
 export interface RunSkillsListDeps {
@@ -105,12 +105,13 @@ export function registerSkillsList(skills: Command): void {
     .description("List available traceroot skills and their install status")
     .action(async (_opts, command: Command) => {
       const opts = command.optsWithGlobals();
-      const catalog = await commandCatalog(opts);
-      runSkillsList({
-        catalog,
-        cwd: process.cwd(),
-        json: opts.json === true,
-        writers: defaultWriters,
-      });
+      await withCommandCatalog(opts, (catalog) =>
+        runSkillsList({
+          catalog,
+          cwd: process.cwd(),
+          json: opts.json === true,
+          writers: defaultWriters,
+        }),
+      );
     });
 }

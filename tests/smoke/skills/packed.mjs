@@ -170,7 +170,16 @@ try {
   const invalid = "c".repeat(40);
   writeFileSync(join(scratch, `${invalid}.tgz`), "invalid catalog");
   head(invalid);
-  assert.equal(cli(["list"], { status: 1 }).error.code, "internal");
+  const lastGoodCache = files(cache);
+  const fallback = cli(["list"]).catalog;
+  assert.equal(fallback.source, "cache");
+  assert.equal(fallback.revision, b);
+  assert.match(fallback.fallbackReason, /invalid skill catalog/i);
+  rmSync(target(added), { recursive: true });
+  assert.equal(cli(["install", added, "--agent", "generic"]).catalog.source, "cache");
+  assert.deepEqual(files(target(added)), files(join(upstream, "skills", added)));
+  assert.deepEqual(files(cache), lastGoodCache);
+  assert.equal(cli(["list"], { storage: cold }).catalog.source, "bundled");
   head("f".repeat(40)); // A resolved revision whose transfer is interrupted.
   assert.equal(cli(["list"]).catalog.revision, b);
   head("offline");
