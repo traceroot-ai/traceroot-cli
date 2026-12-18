@@ -27,6 +27,38 @@ describe("traceroot --help", () => {
   });
 });
 
+describe("widget help", () => {
+  it("points to registered CLI commands for a widget's ID and data", () => {
+    const { stdout, status } = runCli("widgets", "get", "--help");
+    expect(status).toBe(0);
+    const help = stdout.replace(/\s+/g, " ");
+    expect(help).toContain("dashboards get");
+    expect(help).toContain("For query widgets, read results with widgets data.");
+    expect(help).toContain("For trace feeds, use sql with a WHERE clause to filter by field.");
+    expect(stdout).not.toMatch(/\b(?:get_dashboard|get_widget_data)\b/);
+  });
+
+  it("explains the skipped result for a trace feed", () => {
+    const { stdout, status } = runCli("widgets", "data", "--help");
+    expect(status).toBe(0);
+    expect(stdout.replace(/\s+/g, " ")).toContain(
+      "Trace feeds return skipped. Use sql for field filters.",
+    );
+  });
+});
+
+describe("detector help", () => {
+  it("explains which templates require a prompt", () => {
+    const { stdout, status } = runCli("detectors", "create", "--help");
+    expect(status).toBe(0);
+    const summary = stdout.split("\nOptions:")[0]?.replace(/\s+/g, " ");
+    expect(summary).toContain("Standard templates provide default instructions.");
+    expect(summary).toContain(
+      "For a custom template, supply a prompt with --prompt or in the --from-file JSON.",
+    );
+  });
+});
+
 describe("subcommand help: native Options vs Global Options", () => {
   for (const cmd of [["skills", "list"], ["skills", "install"], ["instrument"], ["doctor"]]) {
     it(`groups --json/--api-key/--host/--env-file under Global Options for \`${cmd.join(" ")}\``, () => {
