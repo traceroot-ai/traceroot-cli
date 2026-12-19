@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_HOST } from "../../src/commands/constants.js";
+import { parseEnvFile } from "../../src/config/envFile.js";
 import {
   ENV_FILE_HEADER,
   HOST_ENV,
@@ -64,6 +65,23 @@ describe("rewriting a key that appears more than once", () => {
     expect(written).toEqual(["TRACEROOT_API_KEY"]);
     expect(content).not.toContain("old");
     expect(content.match(/TRACEROOT_API_KEY=/g)).toHaveLength(1);
+  });
+});
+
+describe("a line that already holds the value", () => {
+  // The writer must read a line's value as `config/envFile.ts` does. Otherwise a
+  // line the reader takes as the key, comment and all, is "changed" here, and
+  // the rewrite drops the user's comment and reports a write.
+  it.each([
+    "TRACEROOT_API_KEY=tr-abc  # staging key\n",
+    'TRACEROOT_API_KEY="tr-abc" # staging key\n',
+    "export TRACEROOT_API_KEY='tr-abc'# staging key\n",
+    'TRACEROOT_API_KEY = "tr-abc"  # staging key\n',
+  ])("%j is left as it is", (existing) => {
+    expect(parseEnvFile(existing).TRACEROOT_API_KEY).toBe("tr-abc");
+    const { content, written } = upsertEnvContent(existing, { TRACEROOT_API_KEY: "tr-abc" });
+    expect(written).toEqual([]);
+    expect(content).toBe(existing);
   });
 });
 

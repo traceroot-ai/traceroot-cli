@@ -27,6 +27,42 @@ describe("parseEnvFile", () => {
     expect(parseEnvFile("FOO=bar#baz")).toEqual({ FOO: "bar#baz" });
   });
 
+  it("drops an inline comment after an unquoted value", () => {
+    expect(parseEnvFile('FOO=bar  # note\nBAZ=qux\t# note\nQUX=say "hi" # note')).toEqual({
+      FOO: "bar",
+      BAZ: "qux",
+      QUX: 'say "hi"',
+    });
+  });
+
+  it("drops an inline comment after a quoted value", () => {
+    expect(
+      parseEnvFile('FOO="bar baz" # note\nBAZ=\'qux\'# note\nQUX="tr-1" # was "tr-0" # rotated'),
+    ).toEqual({ FOO: "bar baz", BAZ: "qux", QUX: "tr-1" });
+  });
+
+  it("reads a value that is only a comment as empty", () => {
+    expect(parseEnvFile("FOO= # set for staging\nBAR=\t# note")).toEqual({ FOO: "", BAR: "" });
+  });
+
+  it("handles a value holding a Unicode line separator", () => {
+    expect(parseEnvFile('FOO="a\u2028b"\nBAR=abc #x\u2029y')).toEqual({
+      FOO: "a\u2028b",
+      BAR: "abc",
+    });
+  });
+
+  it("keeps a value that starts with #, as python-dotenv does", () => {
+    expect(parseEnvFile("FOO=#x")).toEqual({ FOO: "#x" });
+  });
+
+  it("keeps a # or a quote inside a quoted value", () => {
+    expect(parseEnvFile("FOO=\"bar # baz\"\nBAZ='it's'")).toEqual({
+      FOO: "bar # baz",
+      BAZ: "it's",
+    });
+  });
+
   it("ignores lines without an = sign", () => {
     expect(parseEnvFile("FOO=bar\nNOEQUALS\nBAZ=qux")).toEqual({
       FOO: "bar",

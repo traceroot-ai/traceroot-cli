@@ -20,9 +20,7 @@ export class EnvFileNotFoundError extends Error {
  * - skip lines without an `=`; the key is everything before the FIRST `=`
  * - `export KEY=...` is supported; the `export ` prefix is dropped
  * - if the resulting key is empty, skip the line
- * - the value is everything after the first `=`, trimmed
- * - if the value is at least 2 chars and wrapped in matching `"` or `'`,
- *   the outer quotes are stripped (inner content kept verbatim)
+ * - the value is everything after the first `=`, read by {@link parseEnvValue}
  * - on duplicate keys, the last occurrence wins
  */
 export function parseEnvFile(content: string): Record<string, string> {
@@ -44,17 +42,26 @@ export function parseEnvFile(content: string): Record<string, string> {
     if (key === "") {
       continue;
     }
-    let value = line.slice(eq + 1).trim();
-    if (value.length >= 2) {
-      const first = value[0];
-      const last = value[value.length - 1];
-      if (first === last && (first === '"' || first === "'")) {
-        value = value.slice(1, -1);
-      }
-    }
-    map[key] = value;
+    map[key] = parseEnvValue(line.slice(eq + 1));
   }
   return map;
+}
+
+/**
+ * A value as written after a line's first `=`. Shared with `setup/envWrite.ts`,
+ * so a line this reader already takes as the right value is not rewritten there.
+ *
+ * - wrapped in matching `"` or `'`: the outer quotes are stripped (inner content
+ *   kept verbatim), and a `#` after the closing quote starts a comment
+ * - otherwise a `#` after whitespace starts a comment, so `KEY= # note` is
+ *   empty, and the rest is trimmed
+ * - a `#` with no whitespace before it is part of an unquoted value: `a#b` and
+ *   `#x` are kept, as python-dotenv keeps them (npm dotenv and `node --env-file`
+ *   cut at any `#`)
+ */
+export function parseEnvValue(raw: string): string {
+  const quoted = /^\s*(["'])(.*?)\1\s*(#.*)?$/s.exec(raw);
+  return quoted !== null ? (quoted[2] as string) : raw.replace(/\s+#.*$/s, "").trim();
 }
 
 /**
