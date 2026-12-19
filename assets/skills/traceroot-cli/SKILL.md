@@ -9,13 +9,16 @@ description: >
   Also use when the user asks what the traceroot CLI can do.
 allowed-tools:
   - Bash(traceroot --help)
-  - Bash(traceroot status)
+  - Bash(traceroot status --json)
   - Bash(traceroot doctor)
+  - Bash(npx -y traceroot-cli@latest --help)
+  - Bash(npx -y traceroot-cli@latest status --json)
+  - Bash(npx -y traceroot-cli@latest doctor)
 metadata:
   author: traceroot-ai
   version: "1.0"
 compatibility: >
-  Needs `traceroot` on PATH (`npm install -g traceroot-cli`), 0.8.0 or later for `evals run`. Most
+  Needs the traceroot CLI (0.8.0 or later for `evals run`), available on PATH or through npx. Most
   of the command set is generated from the pinned `@traceroot-ai/tools` version, so `--help` is
   authoritative for the install in front of you.
 ---
@@ -26,6 +29,10 @@ Read the traceroot platform from the terminal, and check a change against an eva
 This is a router: it names the command that answers a question and leaves the flags to `--help`.
 
 ## First, establish context
+
+Use `traceroot` when it is on PATH. Otherwise replace the leading `traceroot` in each CLI example
+with `npx -y traceroot-cli@latest`, keeping the arguments unchanged. For example, start with
+`npx -y traceroot-cli@latest status --json` in a fresh shell after npx setup.
 
 `traceroot status --json` confirms auth and shows the active project. `--project <id>` is global and
 **required with a browser login** — omit it and the server rejects the read with a 400, which the
@@ -83,7 +90,7 @@ runs left; open its traces.
 
 ## Guardrails
 
-- **Only three commands are pre-approved, and that is deliberate.** `allowed-tools` patterns
+- **Only help, status and doctor are pre-approved, in the exact forms above.** `allowed-tools` patterns
   cannot constrain flags — a rule ending in ` *` matches whatever text follows, the global
   `--host`, `--auth-host` and `--env-file` included. The CLI sends the credential it resolves to
   whichever host it is handed, so a pre-approved wildcard would let one injected line in span data
