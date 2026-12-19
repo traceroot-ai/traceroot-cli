@@ -111,7 +111,11 @@ describe("runSkillsList (--json)", () => {
         agents: Array<{ agent: string; displayName: string; installed: boolean; path: string }>;
       }>;
     };
-    expect(parsed.data).toHaveLength(2);
+    expect(parsed.data.map((skill) => skill.name)).toEqual([
+      "traceroot-instrument-repo",
+      "traceroot-quickstart",
+      "traceroot-cli",
+    ]);
     expect(out.data.trimEnd().split("\n")).toHaveLength(1);
     expect(err.data).toBe("");
 

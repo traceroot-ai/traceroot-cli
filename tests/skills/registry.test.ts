@@ -7,10 +7,11 @@ import {
 } from "../../src/skills/registry.js";
 
 describe("skills registry", () => {
-  it("lists both built-in skills with descriptions and bestFor tags", () => {
+  it("lists the built-in skills with descriptions and bestFor tags", () => {
     const names = BUILTIN_SKILLS.map((s) => s.name);
     expect(names).toContain("traceroot-instrument-repo");
     expect(names).toContain("traceroot-quickstart");
+    expect(names).toContain("traceroot-cli");
     for (const skill of BUILTIN_SKILLS) {
       expect(skill.description.length).toBeGreaterThan(0);
       expect(skill.bestFor.length).toBeGreaterThan(0);
