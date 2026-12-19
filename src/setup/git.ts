@@ -82,6 +82,7 @@ export async function readGitState(input: ReadGitStateInput): Promise<GitState> 
     cwd: root,
     env: input.env,
     stdio: "capture",
+    discardStderr: true,
     timeoutMs: 15_000,
   });
 
