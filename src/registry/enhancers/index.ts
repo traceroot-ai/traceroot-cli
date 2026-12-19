@@ -40,7 +40,7 @@ export const ENHANCERS: Partial<Record<string, Enhancer>> = {
   },
   create_detector: {
     description:
-      "Create a detector or return the existing detector with that name. Standard templates provide default instructions. For a custom template, supply a prompt with --prompt or in the --from-file JSON.",
+      "Create a detector or return the existing detector with that name. Standard templates provide default instructions. For a custom template, supply a prompt with --prompt or in the --from-file JSON. Requires a user login. Run traceroot login to sign in.",
   },
   update_detector: {
     description:
@@ -84,7 +84,7 @@ export const ENHANCERS: Partial<Record<string, Enhancer>> = {
   get_dashboard: dashboardsGet,
   create_dashboard: {
     description:
-      "Create a dashboard or return the existing dashboard with that name in this project.",
+      "Create a dashboard or return the existing dashboard with that name in this project. Requires a user login. Run traceroot login to sign in.",
   },
   update_dashboard: { description: "Rename a dashboard or change its description." },
   delete_dashboard: {
@@ -100,7 +100,8 @@ export const ENHANCERS: Partial<Record<string, Enhancer>> = {
       "Run a saved widget's query for the selected time window. Trace feeds return skipped. Use sql for field filters.",
   },
   create_widget: {
-    description: "Add a metric chart or trace feed to a dashboard. Each call adds a new widget.",
+    description:
+      "Add a metric chart or trace feed to a dashboard. Each call adds a new widget. Requires a user login. Run traceroot login to sign in.",
   },
   update_widget: {
     description:
