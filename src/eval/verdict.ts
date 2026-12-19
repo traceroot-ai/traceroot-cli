@@ -697,7 +697,7 @@ function byScorer<T extends { scorer_name: string }>(items: T[]): Map<string, T>
  * Text from a run, quoted, with any control character escaped, so a reason that quotes it can't
  * repaint a terminal.
  */
-function quote(text: string): string {
+export function quote(text: string): string {
   return JSON.stringify(text);
 }
 
@@ -705,7 +705,7 @@ function quote(text: string): string {
  * Compares by code unit. Not `localeCompare`: collation follows the runtime's locale data, and the
  * order has to be the same on every machine.
  */
-function byCodeUnit(a: string, b: string): number {
+export function byCodeUnit(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
