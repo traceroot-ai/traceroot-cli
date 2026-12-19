@@ -1,69 +1,86 @@
 # TypeScript instrumentation
 
-## Initialize once, on the path that runs the application
+## Initialize once
 
-Call `TraceRoot.initialize()` inside the function the entry point calls to start itself, and not at
-module scope. Module scope runs on import, and a project's test suite imports its entry point:
-initialize there and every test that reaches an instrumented function exports a trace of its own,
-each one indistinguishable from the application's afterwards. Load the env vars on that same path,
-beside it — which is why the snippet below calls `config()` rather than importing
-`dotenv/config` for its side effect at module scope.
+Initialize once in the application's startup function before its first instrumented call. Load environment variables before initialization. Preserve the existing environment load order for modules that read their own credentials during import.
 
-The order that matters is not the import order. `initialize()` has to run before the first model
-call and before the first `observe()` callback runs. `observe(options, fn, ...args)` invokes rather
-than wraps, so there is no module-scope wrapper to order against: it starts the SDK itself at call
-time when nothing else has, and a second `initialize()` after that is skipped with a warning, so
-the modules named here would never be instrumented. Auto-instrumentation patches the provider
-library's own methods, which takes effect whatever the import order — so leave the provider imports
-where they are.
+Next.js loads `instrumentation.ts` on the edge runtime too. A top-level import of `@traceroot-ai/traceroot` loads `node:child_process` through git detection, so the edge runtime cannot load that file. Import the SDK and the provider modules inside `register()`, and only when `process.env.NEXT_RUNTIME === 'nodejs'`:
 
 ```typescript
+export async function register() {
+  if (process.env.NEXT_RUNTIME === 'nodejs') {
+    const { TraceRoot } = await import('@traceroot-ai/traceroot');
+    const { default: OpenAI } = await import('openai');
+    TraceRoot.initialize({
+      instrumentModules: {
+        openAI: OpenAI, // only the modules this project uses
+      },
+    });
+  }
+}
+```
+
+For a Node service, add the imports to its existing entry module. Keep only the provider imports and entries the service uses.
+
+```typescript
+import { fileURLToPath } from 'node:url';
 import { config } from 'dotenv';
 import { TraceRoot } from '@traceroot-ai/traceroot';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
 import * as lcCallbackManager from '@langchain/core/callbacks/manager';
-
-async function main() {
-  config();
-  TraceRoot.initialize({
-    instrumentModules: {
-      openAI: OpenAI,       // auto-instruments all OpenAI calls
-      anthropic: Anthropic, // auto-instruments Anthropic calls
-      langchain: lcCallbackManager,  // see LangChain note below
-    },
-    // Use only the modules present in the project
-  });
-  await run();  // whatever this entry point already does
-}
 ```
 
-A module another process imports in order to run it — a server started by a process manager, a
-queue worker — has no such function, so initialize at the framework's own startup hook instead.
+Insert initialization in the startup path the application already runs, before its first instrumented call. For a framework-managed service, use its startup hook. Reuse the app's environment loader if it already supplies the key. Otherwise, when setup selected a file, resolve its path from the running entry module. This ES module example assumes setup selected `.env.local` beside that module.
 
-Whatever the shape, keeping `initialize()` off module scope does not on its own keep the tests from
-exporting: `observe()` starts the SDK at call time whenever `TRACEROOT_API_KEY` is in the
-environment, however it got there. Run the project's own checks with `TRACEROOT_ENABLED=false` in
-the environment (`TRACEROOT_ENABLED=false npm test`) so that they do not export.
+```typescript
+config({ path: fileURLToPath(new URL('./.env.local', import.meta.url)) });
+TraceRoot.initialize({
+  instrumentModules: {
+    openAI: OpenAI,
+    anthropic: Anthropic,
+    langchain: lcCallbackManager,
+  },
+});
+```
+
+For a CommonJS entry module in the same layout, use `config({ path: require('node:path').join(__dirname, '.env.local') })`.
+
+Run the service's tests with `TRACEROOT_ENABLED=false`. An observed function can initialize the SDK lazily when a project key is present.
 
 `TRACEROOT_API_KEY` is read from the environment automatically. No need to pass it explicitly.
 
-Other supported `instrumentModules` keys: `claudeAgentSDK`, `bedrock`, `openaiAgents` (pass the imported module, same as above). Pass only the ones the project uses. For the Vercel AI SDK, no entry is needed — set `experimental_telemetry: { isEnabled: true }` on each call and traceroot enriches those spans automatically. For Mastra, use `@traceroot-ai/mastra`'s `TraceRootExporter` instead of `instrumentModules`.
+### Environment
 
-The TS runtime supports fewer frameworks than Python (many agent frameworks are Python-only). The installed package is the current list — read the `instrumentModules` keys from `node_modules/@traceroot-ai/traceroot`'s type declarations rather than fetching a docs page, which costs a network round trip to learn what the dependency already states. Those keys are the auto-instrumentation coverage; the Vercel AI SDK and Mastra paths above are separate and are not keys. Coverage changes over time, so look rather than assume.
+TypeScript reads `TRACEROOT_ENVIRONMENT`, or `initialize({ environment })`. Each span gets `traceroot.environment`, which is what the backend stores, and `deployment.environment` as well. If unset, `traceroot.environment` is left empty.
+
+Other supported `instrumentModules` keys: `claudeAgentSDK`, `bedrock`, `openaiAgents` (pass the imported module, same as above). Pass only the ones the project uses. The Vercel AI SDK is not one of those keys. For Mastra, use `@traceroot-ai/mastra`'s `TraceRootExporter` instead of `instrumentModules`.
+
+### Vercel AI SDK
+
+AI SDK 7 does not emit OpenTelemetry spans on its own. `experimental_telemetry: { isEnabled: true }` only notifies telemetry integrations, and none are registered until you add `@ai-sdk/otel`. Install that package at the same patch as `ai` (`ai@7.0.169` with `@ai-sdk/otel@1.0.169`). A mismatched pair fails to compile, because `OpenTelemetry` implements the `Telemetry` type from `ai`.
+
+Register it after `TraceRoot.initialize()`, so the spans use the provider traceroot set up:
+
+```typescript
+import { registerTelemetry } from 'ai';
+import { OpenTelemetry } from '@ai-sdk/otel';
+
+TraceRoot.initialize({
+  instrumentModules: {
+    // the modules this project uses
+  },
+});
+registerTelemetry(new OpenTelemetry({ usage: true }));
+```
+
+Once that integration is registered, a call is traced unless it passes `telemetry: { isEnabled: false }`. A call that passes its own `telemetry.integrations`, including an empty list, uses that list instead of the registered one, so it can drop `@ai-sdk/otel` without setting `isEnabled: false`. `telemetry` is the v7 name. `experimental_telemetry` is the v6 name. AI SDK 6 and earlier emit the spans themselves from `experimental_telemetry: { isEnabled: true }` and do not need `@ai-sdk/otel`.
+
+The TS runtime supports fewer frameworks than Python (many agent frameworks are Python-only). The installed package is the current list — read the `instrumentModules` keys from `node_modules/@traceroot-ai/traceroot`'s type declarations rather than fetching a docs page, which costs a network round trip to learn what the dependency already states. Those keys are the auto-instrumentation coverage; the Vercel AI SDK and Mastra paths above are separate and are not keys. Coverage changes over time, so look rather than assume. Before the dependency is installed there is nothing to read, so consult the published list at https://traceroot.ai/docs/integrations/overview for the analyze step only; once `node_modules` exists, those type declarations are authoritative.
 
 ### LangChain note
 
-Pass the callbacks manager module, not the LangChain class:
-
-```typescript
-import * as lcCallbackManager from '@langchain/core/callbacks/manager';
-
-// A key in the one initialize() call above, on the run path — not a second call.
-TraceRoot.initialize({
-  instrumentModules: { langchain: lcCallbackManager },
-});
-```
+Pass the callbacks manager module as the `langchain` entry of the same `instrumentModules` object, as shown above. The SDK skips a second `initialize()` call.
 
 ## Add manual spans with `observe()`
 
@@ -90,6 +107,19 @@ const answer = await observe(
     return await processQuery(query);
   },
 );
+```
+
+A function that returns a stream ends the span at that return, and the streamed work is not a child of it. Pass an async generator and exhaust it. `observe` returns that generator. The body starts when the caller begins iterating, and the span ends when iteration finishes:
+
+```typescript
+const answer = observe({ name: 'stream', type: 'llm' }, async function* (query: string) {
+  for await (const chunk of client.stream(query)) {
+    yield chunk;
+  }
+}, query);
+for await (const chunk of answer) {
+  // Forward each chunk to the response.
+}
 ```
 
 ### `observe()` options
@@ -129,9 +159,9 @@ import { updateCurrentSpan, updateCurrentTrace } from '@traceroot-ai/traceroot';
 updateCurrentSpan({
   input: { query: 'hello' },
   output: { response: 'world' },
-  model: 'gpt-4o',
+  model: 'gpt-6-luna',
   modelParameters: { temperature: 0.7, maxTokens: 1024 },
-  usage: { input: 100, output: 50 }, // optional cache counts only when reported
+  usage: { input: 100, output: 50 },
 });
 
 updateCurrentTrace({
@@ -141,16 +171,16 @@ updateCurrentTrace({
 });
 ```
 
-## Flush in short-lived scripts
+## Flush before exit
 
-For scripts/CLIs/serverless, flush before the process exits (never for long-running servers):
+Scripts, CLIs, and short-lived functions call flush before they return. A long-running server calls it from the SIGTERM and SIGINT handler, then exits. The SDK's `beforeExit` hook does not run on SIGTERM, and the flush inside it is not awaited, so the process can die mid-export.
 
 ```typescript
 await runMyScript();
-await TraceRoot.shutdown(); // export all buffered spans before exit
+await TraceRoot.flush(); // export all buffered spans before exit
 ```
 
-> Verify the exact export before editing — the lifecycle method can vary by SDK version. Check the installed package's types/exports (e.g. inspect `node_modules/@traceroot-ai/traceroot`) and use what it provides (`TraceRoot.shutdown()` in current versions).
+> Use `flush()`, not `shutdown()`. `flush()` exports what is buffered and leaves tracing running; `shutdown()` tears the provider down and disables the global OpenTelemetry API, so in a reused serverless container later invocations lose spans — and spans started with `startSpan()` never recover.
 
 ## What to instrument
 
