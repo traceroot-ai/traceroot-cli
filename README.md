@@ -531,7 +531,13 @@ Each list or install checks the current commit without requiring login. Install 
 selected skill and all its references from that commit. New skills are available as soon
 as they land in the catalog. To update an installed copy, reinstall it explicitly.
 
-If the catalog request fails or the snapshot fails validation, the CLI warns and uses the bundled skills. This build ships
+After resolving a valid online catalog, the CLI saves a complete copy in the user's cache.
+If a catalog request fails or the snapshot fails validation, the CLI warns and uses the last
+verified cached revision. If no usable cache exists, it uses the skills packaged with the CLI.
+A dry-run reads the available catalog without writing cache or agent files. Refreshing the
+catalog leaves installed skills untouched.
+
+This build ships
 `traceroot-instrument-repo`, `traceroot-quickstart` and `traceroot-cli`.
 JSON output includes the source and its revision or CLI version in `catalog`. On fallback, `catalog.fallbackReason` explains why the live catalog could not be used. The existing
 `data` field contains the result. Setup always uses its packaged instrumentation skill.
