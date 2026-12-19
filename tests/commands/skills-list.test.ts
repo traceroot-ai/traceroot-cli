@@ -2,10 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { runSkillsList } from "../../src/commands/skills/list.js";
+import { runSkillsList as command } from "../../src/commands/skills/list.js";
 import type { Writers } from "../../src/output.js";
+import { bundledCatalog } from "../../src/skills/catalog.js";
 import { withoutForcedColor } from "../helpers/plainColor.js";
 import { StringSink } from "../helpers/stringSink.js";
+
+const runSkillsList = (args: Omit<Parameters<typeof command>[0], "catalog">) =>
+  command({ ...args, catalog: bundledCatalog() });
 
 withoutForcedColor();
 
