@@ -6688,6 +6688,39 @@ describe("resume and rerun", () => {
     expect(recorded?.completedStages).not.toContain("complete");
   });
 
+  it("leaves the earlier run's record alone when --project refuses the key's project", async () => {
+    // The key names p_1 and the run names p_old, so setup stops. A run that
+    // changed nothing must not leave doctor reporting p_1, or the next resume
+    // waiting again for a trace p_old already received.
+    pythonRepo();
+    writeFinishedCheckpoint("p_old", "old", "https://api.example.test");
+    const run = resumeOnProject1([NEW_TRACE]);
+    run.ctx.flags.project = "p_old";
+
+    const result = await runSetupMachine(run.ctx, run.deps);
+
+    expect(result.error?.stage).toBe("select_context");
+    const recorded = readCheckpoint(dir);
+    expect(recorded?.projectId).toBe("p_old");
+    expect(recorded?.projectName).toBe("old");
+    expect(recorded?.trace?.traceId).toBe("t_old");
+    expect(recorded?.completedStages).toContain("verify_trace");
+    expect(plain(run.err.data)).not.toContain("so setup checks again");
+  });
+
+  it("checks the trace again when --project names the key's project", async () => {
+    pythonRepo();
+    writeFinishedCheckpoint("p_old", "old", "https://api.example.test");
+    const run = resumeOnProject1([NEW_TRACE]);
+    run.ctx.flags.project = "p_1";
+
+    const result = await runSetupMachine(run.ctx, run.deps);
+
+    expect(result.error).toBeNull();
+    expect(result.trace?.traceId).toBe("t_new");
+    expect(readCheckpoint(dir)?.projectId).toBe("p_1");
+  });
+
   it("does not revoke a minted key when the failure leaves a run to resume", async () => {
     pythonRepo();
     let revoked = 0;
