@@ -31,7 +31,7 @@ export function renderTable(
   const rowStyle = options.rowStyle ?? ((line: string): string => line);
   // Sanitize before measuring or padding so untrusted newlines and terminal
   // controls cannot affect layout. Styling is deliberately applied afterwards.
-  const safeHeaders = headers.map(sanitizeTerminalText);
+  const safeHeaders = headers.map((header) => sanitizeTerminalText(header));
   const safeRows = rows.map((row) => row.map((cell) => sanitizeTerminalText(cell ?? "")));
   const widths = safeHeaders.map((header, col) => {
     let max = header.length;
