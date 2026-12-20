@@ -36,6 +36,21 @@ describe("fieldLines", () => {
     ).toEqual(["名:  value", "ID:  value", "E\u0301:   value"]);
   });
 
+  it("aligns canonically equivalent labels without changing their spelling", () => {
+    const decomposed = "\u1112\u1161\u11ab";
+    const styler = createStyler(new StringSink());
+    expect(
+      fieldLines(
+        [
+          ["한", "one"],
+          [decomposed, "two"],
+          ["ID", "three"],
+        ],
+        styler,
+      ),
+    ).toEqual(["한:  one", `${decomposed}:  two`, "ID:  three"]);
+  });
+
   it("uses the widest cleaned label to set the value column", () => {
     const styler = createStyler(new StringSink());
     expect(

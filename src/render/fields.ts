@@ -13,7 +13,8 @@ export type DetailField = [label: string, value: string, format?: "multiline" | 
 export function fieldLines(fields: DetailField[], styler: Styler): string[] {
   const rows = fields.map(([rawLabel, value, format]) => {
     const label = sanitizeTerminalText(rawLabel);
-    return { label, width: stringWidth(label), value, format };
+    // Measure equivalent Unicode spellings alike while printing the original label.
+    return { label, width: stringWidth(label.normalize("NFC")), value, format };
   });
   const maxWidth = Math.max(0, ...rows.map((row) => row.width));
   return rows.map(({ label, width, value, format }) => {

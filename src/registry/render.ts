@@ -154,7 +154,7 @@ const PROSE_FIELDS = new Set([
 function renderObjectPayload(payload: unknown, opts: DefaultRenderOptions): void {
   const { writers } = opts;
   if (typeof payload !== "object" || payload === null) {
-    writers.out.write(`${sanitizeTerminalText(cellText(payload), "multiline")}\n`);
+    writers.out.write(`${sanitizeTerminalText(cellText(payload))}\n`);
     return;
   }
   // The record's own `id` is named for the tool's noun, as the curated
