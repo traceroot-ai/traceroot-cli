@@ -22,6 +22,33 @@ describe("fieldLines", () => {
     ]);
   });
 
+  it("aligns wide, ASCII, and combining labels by terminal cells", () => {
+    const styler = createStyler(new StringSink());
+    expect(
+      fieldLines(
+        [
+          ["名", "value"],
+          ["ID", "value"],
+          ["E\u0301", "value"],
+        ],
+        styler,
+      ),
+    ).toEqual(["名:  value", "ID:  value", "E\u0301:   value"]);
+  });
+
+  it("uses the widest cleaned label to set the value column", () => {
+    const styler = createStyler(new StringSink());
+    expect(
+      fieldLines(
+        [
+          ["\x1b[1m名前\x1b[0m", "one"],
+          ["IDs", "two"],
+        ],
+        styler,
+      ),
+    ).toEqual(["名前:  one", "IDs:   two"]);
+  });
+
   it("ends each label with a colon and starts every value two spaces after the longest label", () => {
     const styler = createStyler(new StringSink());
     expect(

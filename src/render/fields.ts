@@ -1,3 +1,4 @@
+import stringWidth from "fast-string-width";
 import type { Writers } from "../output.js";
 import { sanitizeTerminalText } from "./sanitize.js";
 import { type Styler, createStyler } from "./style.js";
@@ -10,13 +11,14 @@ export type DetailField = [label: string, value: string, format?: "multiline" | 
  * and every value starts two spaces after the longest label.
  */
 export function fieldLines(fields: DetailField[], styler: Styler): string[] {
-  const rows = fields.map(
-    ([label, value, format]): DetailField => [sanitizeTerminalText(label), value, format],
-  );
-  const width = Math.max(0, ...rows.map(([label]) => label.length));
-  return rows.map(([label, value, format]) => {
+  const rows = fields.map(([rawLabel, value, format]) => {
+    const label = sanitizeTerminalText(rawLabel);
+    return { label, width: stringWidth(label), value, format };
+  });
+  const maxWidth = Math.max(0, ...rows.map((row) => row.width));
+  return rows.map(({ label, width, value, format }) => {
     const text = sanitizeTerminalText(value, format === "multiline" ? "multiline" : "single-line");
-    const padding = " ".repeat(width - label.length + 2);
+    const padding = " ".repeat(maxWidth - width + 2);
     return `${styler.bold(`${label}:`)}${padding}${format === "bold" ? styler.bold(text) : text}`;
   });
 }
