@@ -7,6 +7,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
 
 jobs:
   lint:
@@ -23,6 +24,9 @@ jobs:
 
       - name: OpenAPI codegen drift check
         run: npm run codegen:check
+
+      - name: Check bundled skill provenance
+        run: npm run skills:check
 
       - name: Typecheck (source and tests)
         # `tsconfig.json` is the build and excludes `tests`; the second pass,
