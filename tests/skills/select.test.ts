@@ -147,4 +147,20 @@ describe("resolveSkillOrPrompt (interactive)", () => {
       }),
     ).rejects.toThrow(/Unknown skill 'bogus'/);
   });
+
+  it("keeps each catalog description on its row without control sequences", async () => {
+    const { writers, err } = makeWriters();
+    await command({
+      catalog: {
+        metadata: { source: "upstream", revision: "a".repeat(40) },
+        skills: [{ name: "one", description: "Reads\nnotes\x1b[2J", bestFor: ["notes"] }],
+      },
+      skillName: undefined,
+      json: false,
+      isInteractive: true,
+      writers,
+      prompt: async () => "one",
+    });
+    expect(err.data).toBe("Available skills:\n  one  Reads notes\n");
+  });
 });

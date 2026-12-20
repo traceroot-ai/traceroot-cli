@@ -1,5 +1,6 @@
 import { CliError, ExitCode, type Writers, logInfo } from "../output.js";
 import { type Prompt, dim, isInteractive, readLine } from "../prompt.js";
+import { sanitizeTerminalText } from "../render/sanitize.js";
 import { createStyler } from "../render/style.js";
 import type { CatalogSkill, SkillCatalog } from "./catalog.js";
 /** The skill chosen when the user presses Enter at the prompt (primary path). */
@@ -28,7 +29,8 @@ function availableSkillsList(writers: Writers, skills: readonly CatalogSkill[]):
   const styler = createStyler(writers.err);
   const width = Math.max(...skills.map((s) => s.name.length));
   const rows = skills.map(
-    (s) => `  ${styler.bold(s.name)}${" ".repeat(width + 2 - s.name.length)}${s.description}`,
+    (s) =>
+      `  ${styler.bold(s.name)}${" ".repeat(width + 2 - s.name.length)}${sanitizeTerminalText(s.description)}`,
   );
   return ["Available skills:", ...rows].join("\n");
 }

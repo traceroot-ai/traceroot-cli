@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Command } from "commander";
 import { ALL_AGENTS, displaySkillPath } from "../../agents/index.js";
 import { type Writers, defaultWriters, writeJson } from "../../output.js";
+import { sanitizeTerminalText } from "../../render/sanitize.js";
 import { statusSymbol } from "../../render/status.js";
 import { createStyler } from "../../render/style.js";
 import type { SkillCatalog } from "../../skills/catalog.js";
@@ -75,8 +76,8 @@ export function runSkillsList(deps: RunSkillsListDeps): void {
   const blocks = rows.map(({ skill, agents, installed }) => {
     const lines = [
       `${statusSymbol(installed ? "pass" : "warn", writers.out)} ${label(skill.name)}`,
-      `  ${skill.description}`,
-      `  ${label("Best for:")} ${skill.bestFor.join(", ")}`,
+      `  ${sanitizeTerminalText(skill.description)}`,
+      `  ${label("Best for:")} ${skill.bestFor.map((tag) => sanitizeTerminalText(tag)).join(", ")}`,
     ];
 
     const installedAgents = agents.filter((a) => a.installed);
