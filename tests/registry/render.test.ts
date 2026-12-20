@@ -131,6 +131,17 @@ describe("renderDefault", () => {
     expect(row2).toBe("b   only-on-row-1");
   });
 
+  it("keeps a bare string response on one line and preserves its line breaks in JSON", () => {
+    const payload = "first\nsecond";
+    const human = writers();
+    renderDefault(payload, { json: false, writers: human.writers, args: {} });
+    expect(human.out.data).toBe("first second\n");
+
+    const json = writers();
+    renderDefault(payload, { json: true, writers: json.writers, args: {} });
+    expect(JSON.parse(json.out.data)).toBe(payload);
+  });
+
   it("does not table-render a data array of non-object items", () => {
     const w = writers();
     renderDefault({ data: ["a", "b"] }, { json: false, writers: w.writers, args: {} });

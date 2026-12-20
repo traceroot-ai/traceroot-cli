@@ -1,5 +1,6 @@
 import { type Writers, logProgress, writeJson } from "../output.js";
-import { renderFields } from "../render/fields.js";
+import { type DetailField, renderFields } from "../render/fields.js";
+import { sanitizeTerminalText } from "../render/sanitize.js";
 import { createStyler } from "../render/style.js";
 import { renderTable } from "../render/table.js";
 import { formatTimestamp, plural } from "../util/index.js";
@@ -141,10 +142,19 @@ function valueText(key: string, value: unknown): string {
   return fieldText(key, value);
 }
 
+const PROSE_FIELDS = new Set([
+  "prompt",
+  "instructions",
+  "description",
+  "summary",
+  "reason",
+  "last_error",
+]);
+
 function renderObjectPayload(payload: unknown, opts: DefaultRenderOptions): void {
   const { writers } = opts;
   if (typeof payload !== "object" || payload === null) {
-    writers.out.write(`${cellText(payload)}\n`);
+    writers.out.write(`${sanitizeTerminalText(cellText(payload))}\n`);
     return;
   }
   // The record's own `id` is named for the tool's noun, as the curated
@@ -152,9 +162,10 @@ function renderObjectPayload(payload: unknown, opts: DefaultRenderOptions): void
   const noun = opts.tool?.match(/^[a-z]+_(.+)$/)?.[1];
   const idKey = noun === undefined ? "id" : `${noun}_id`;
   const fields = Object.entries(payload as Record<string, unknown>).map(
-    ([key, value]): [string, string] => [
+    ([key, value]): DetailField => [
       labelFor(key === "id" ? idKey : key),
       valueText(key, value),
+      PROSE_FIELDS.has(key) ? "multiline" : undefined,
     ],
   );
   renderFields(fields, writers);

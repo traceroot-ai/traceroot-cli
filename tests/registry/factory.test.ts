@@ -390,6 +390,22 @@ const WIDGET = {
 
 // withoutForcedColor() restores every stubbed variable after each test, TZ included.
 describe("detectors get (zero-code path)", () => {
+  it("keeps names on one line, preserves prompt paragraphs, and returns the original JSON", async () => {
+    const detector = {
+      ...DETECTOR,
+      name: "Checkout\nretry",
+      prompt: "Check\r\n\r\n\x1b[1mOrder\x1b[0m",
+    };
+    const human = harness(jsonResponse(detector));
+    await human.run("detectors", "get", detector.detector_id);
+    expect(human.out.data).toMatch(/^Name: +Checkout retry$/m);
+    expect(human.out.data).toMatch(/^Prompt: +Check\n\nOrder$/m);
+    expect(human.out.data).not.toContain("\x1b");
+    const json = harness(jsonResponse(detector));
+    await json.run("detectors", "get", detector.detector_id, "--json");
+    expect(JSON.parse(json.out.data)).toEqual(detector);
+  });
+
   it("fills the path param and renders the detail as key/value, with times in local time", async () => {
     // get_detector ships purely from the factory: one placement line in
     // naming.ts, no enhancer, no handler code.
