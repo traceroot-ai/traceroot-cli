@@ -11,7 +11,14 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { MANIFEST, SOURCE, assetsSkillsDir, hashedFiles, readTree } from "./skills-vendor.mjs";
+import {
+  MANIFEST,
+  SKILLS_REMOTE,
+  SOURCE,
+  assetsSkillsDir,
+  hashedFiles,
+  readTree,
+} from "./skills-vendor.mjs";
 
 // Checks whether the vendored skill bundle recorded in assets/skills/source.json
 // has fallen behind the upstream traceroot-skills repository.
@@ -54,12 +61,18 @@ function readSourceRecord(sourcePath) {
   if (typeof record?.repository !== "string" || record.repository.trim() === "") {
     throw new Error(`${sourcePath} has no \`repository\` string.`);
   }
+  const repository = record.repository.trim();
+  if (repository !== SKILLS_REMOTE.repository) {
+    throw new Error(
+      `${sourcePath} records \`repository\` as ${JSON.stringify(repository)} — expected ${JSON.stringify(SKILLS_REMOTE.repository)}.`,
+    );
+  }
   if (!COMMIT_SHA.test(record?.commit ?? "")) {
     throw new Error(
       `${sourcePath} records \`commit\` as ${JSON.stringify(record?.commit)} — expected a full 40-character SHA.`,
     );
   }
-  return { repository: record.repository.trim(), commit: record.commit };
+  return { repository, commit: record.commit };
 }
 
 /**
@@ -343,7 +356,7 @@ function parseArgs(argv) {
     }
   }
   const [cloneDir, upstreamRef = "HEAD"] = positional;
-  if (!cloneDir) {
+  if (!cloneDir || positional.length > 2) {
     throw new Error(
       "usage: node scripts/check-skills-upstream.mjs <path-to-traceroot-skills-clone> [upstream-ref] [--summary-file <path>] [--sync-issue] [--json]",
     );

@@ -9,6 +9,10 @@ permissions:
   contents: read
   issues: write
 
+concurrency:
+  group: skills-upstream-drift
+  cancel-in-progress: false
+
 jobs:
   check-upstream-drift:
     runs-on: ubuntu-24.04

@@ -274,6 +274,30 @@ describe("compareSkillBundles", () => {
       }),
     ).toThrow(/cannot be resolved/);
 
+    const badRepoDir = tempDir("tr-bad-repo-");
+    const badRepoSource = join(badRepoDir, "source.json");
+    write(
+      badRepoSource,
+      `${JSON.stringify(
+        {
+          repository: "someone-else/other-skills",
+          commit: initialCommit,
+          generator: "npm run skills:refresh -- <path-to-traceroot-skills-clone>",
+          files: {},
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    expect(() =>
+      compareSkillBundles({
+        cloneDir: repo,
+        upstreamRef: "HEAD",
+        sourcePath: badRepoSource,
+        scriptsDir,
+      }),
+    ).toThrow(/expected "traceroot-ai\/traceroot-skills"/);
+
     write(join(repo, "skills", "manifest.json"), "{ not valid json");
     commitAll(repo, "break manifest");
     expect(() =>
@@ -386,5 +410,15 @@ describe("check-skills-upstream CLI", () => {
     const summary = readFileSync(summaryPath, "utf8");
     expect(summary).toContain("drift check failed");
     expect(summary).not.toContain("up to date");
+  });
+
+  it("rejects extra positional arguments with usage error", () => {
+    const res = spawnSync(
+      process.execPath,
+      [cliScript, "/some/clone", "origin/main", "extra-arg"],
+      { encoding: "utf8" },
+    );
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("usage:");
   });
 });
