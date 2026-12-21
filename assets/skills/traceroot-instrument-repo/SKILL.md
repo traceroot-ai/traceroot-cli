@@ -27,7 +27,7 @@ Add traceroot tracing to an existing project. Tracing is **additive** — it nev
 - **Don't duplicate.** If traceroot is already initialized, extend it — never add a second init.
 - **Fail open.** The app must still run if `TRACEROOT_API_KEY` is missing — warn, never crash.
 - **Never hardcode secrets.** Read `TRACEROOT_API_KEY` from the environment; never write the literal key into code or echo it back to the user.
-- **Flush before the process exits.** Scripts and CLIs call flush at the end. A short-lived or serverless handler returns without the process exiting, so it flushes before return. A long-running server awaits `TraceRoot.flush()` (TypeScript) or calls `traceroot.flush()` (Python) from its SIGTERM and SIGINT handler, then exits. Python only auto-flushes from `atexit`, which does not run on SIGTERM. TypeScript auto-flushes on `beforeExit`, which does not run on SIGTERM, and that flush is not awaited.
+- **Flush at the end of the work.** Flush before a script exits or a serverless handler returns. In a long-running server, use the existing graceful shutdown hook after requests drain. Preserve the service's exit behavior and avoid adding signal handlers or flushing on each request. In TypeScript, catch a rejected flush and warn so a tracing outage cannot fail the application.
 
 ## Before writing code
 
@@ -72,7 +72,7 @@ Wrap agent entrypoints, tool functions, and key orchestration steps (`@observe` 
 ### 6. Verify (required — do not stop early)
 Start the service with the launcher identified in step 4 and exercise a representative flow. Log and report its trace ID (`get_current_trace_id()` / `getCurrentTraceId()`). If the request calls a model, verify that this request's trace contains the corresponding model span.
 
-A good trace has: a descriptive name, model + token usage on LLM spans, proper nesting, and no PII/secrets in inputs.
+A good trace has: a descriptive name, model + token usage on LLM spans, proper nesting, and no PII or secrets in inputs or outputs. For sensitive arguments or results, turn off automatic input or output capture on the observed function. Explicit writes through `update_current_span` (Python) or `updateCurrentSpan` (TypeScript) still record the values you pass. Omit sensitive fields from those calls or sanitize them before recording. For provider spans, use the SDK's export redaction hook. Verify the exported trace with synthetic data.
 
 Use the CLI invocation from step 2 to read the request's trace with the app's key file:
 

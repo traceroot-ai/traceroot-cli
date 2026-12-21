@@ -58,7 +58,7 @@ Other supported `instrumentModules` keys: `claudeAgentSDK`, `bedrock`, `openaiAg
 
 ### Vercel AI SDK
 
-AI SDK 7 does not emit OpenTelemetry spans on its own. `experimental_telemetry: { isEnabled: true }` only notifies telemetry integrations, and none are registered until you add `@ai-sdk/otel`. Install that package at the same patch as `ai` (`ai@7.0.169` with `@ai-sdk/otel@1.0.169`). A mismatched pair fails to compile, because `OpenTelemetry` implements the `Telemetry` type from `ai`.
+AI SDK 7 does not emit OpenTelemetry spans on its own. `experimental_telemetry: { isEnabled: true }` only notifies telemetry integrations, and none are registered until you add `@ai-sdk/otel`. Choose an `@ai-sdk/otel` release whose declared `ai` dependency matches the project's installed version. Compare `npm ls ai` with `npm view @ai-sdk/otel@<version> dependencies.ai` before installing. A mismatched pair fails to compile, because `OpenTelemetry` implements the `Telemetry` type from `ai`.
 
 Register it after `TraceRoot.initialize()`, so the spans use the provider traceroot set up:
 
@@ -130,6 +130,9 @@ for await (const chunk of answer) {
 | `type` | `string` | `'span'` | `'span'`, `'tool'`, `'agent'`, or `'llm'` |
 | `metadata` | `object` | — | Static metadata to attach |
 | `tags` | `string[]` | — | Tags for filtering |
+| `captureInput`, `captureOutput` | `boolean` | `true` | Set either to `false` to disable automatic capture of arguments or the return value, respectively. Omit or sanitize sensitive fields passed explicitly to `updateCurrentSpan`. |
+
+For content captured by provider integrations, pass a `redact` function to `TraceRoot.initialize()` that removes sensitive content attributes before export.
 
 ## Set user and session context
 
@@ -173,11 +176,14 @@ updateCurrentTrace({
 
 ## Flush before exit
 
-Scripts, CLIs, and short-lived functions call flush before they return. A long-running server calls it from the SIGTERM and SIGINT handler, then exits. The SDK's `beforeExit` hook does not run on SIGTERM, and the flush inside it is not awaited, so the process can die mid-export.
+Put the flush in a `finally` block around a script's work or a serverless handler's invocation so it also runs when the application throws. Catch a rejected flush inside that block to preserve the application's result or original error. In a long-running server, await the guarded flush in the existing graceful shutdown hook after in-flight work drains.
 
 ```typescript
-await runMyScript();
-await TraceRoot.flush(); // export all buffered spans before exit
+try {
+  await runMyScript();
+} finally {
+  await TraceRoot.flush().catch(() => console.warn('TraceRoot flush failed. Check the exporter logs and the configured tracing endpoint.'));
+}
 ```
 
 > Use `flush()`, not `shutdown()`. `flush()` exports what is buffered and leaves tracing running; `shutdown()` tears the provider down and disables the global OpenTelemetry API, so in a reused serverless container later invocations lose spans — and spans started with `startSpan()` never recover.

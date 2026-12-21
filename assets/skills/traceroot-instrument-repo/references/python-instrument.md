@@ -95,6 +95,9 @@ def stream_answer(query: str):
 | `type` | `str` | `"span"` | `"span"`, `"tool"`, `"agent"`, or `"llm"` |
 | `metadata` | `dict` | `None` | Static metadata to attach |
 | `tags` | `list[str]` | `None` | Tags for filtering |
+| `capture_input`, `capture_output` | `bool` | `True` | Set either to `False` to disable automatic capture of arguments or the return value, respectively. Omit or sanitize sensitive fields passed explicitly to `update_current_span`. |
+
+For content captured by provider integrations, pass a redaction function to `traceroot.initialize(redact=...)` that removes sensitive content attributes before export.
 
 ## Set user and session context
 
@@ -134,7 +137,7 @@ update_current_trace(
 
 ## Flush before exit
 
-Scripts and CLIs call flush at the end. A short-lived or serverless handler returns without the process exiting, so it flushes before return. A long-running server also calls it from the SIGTERM and SIGINT handler, then exits. Python registers `atexit`, and that hook does not run on SIGTERM, so a rolling deploy drops the last batch.
+Scripts and CLIs call flush at the end. A short-lived or serverless handler returns without the process exiting, so it flushes before return. In a long-running server, call `traceroot.flush()` in the application's existing graceful shutdown hook after in-flight work drains. Preserve the framework's signal and exit handling.
 
 ```python
 if __name__ == "__main__":
