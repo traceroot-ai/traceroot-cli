@@ -1,4 +1,5 @@
 import { elapsedMs, formatDuration } from "../util/index.js";
+import { sanitizeTerminalText } from "./sanitize.js";
 
 /**
  * Minimal structural shape a span needs to be rendered as a tree. A superset of
@@ -102,7 +103,7 @@ function llmDetail(span: SpanLike): string | null {
   if (span.model_name === undefined || span.model_name === null || span.model_name === "") {
     return null;
   }
-  const parts = [span.model_name];
+  const parts = [sanitizeTerminalText(span.model_name)];
   const tokens = tokenCount(span);
   if (tokens !== null) {
     parts.push(formatTokens(tokens));
@@ -217,7 +218,7 @@ export function renderTree(spans: SpanLike[], options: RenderTreeOptions = {}): 
     const duration = durationMs !== null ? formatDuration(durationMs) : null;
     const line: SpanLine = {
       head: `${prefix}${connector}`,
-      name: span.name,
+      name: sanitizeTerminalText(span.name),
       tail: ` ${marker(span.status)}`,
       duration,
       error: isError(span.status),
@@ -229,7 +230,7 @@ export function renderTree(spans: SpanLike[], options: RenderTreeOptions = {}): 
     // Error detail, directly beneath the span line, indented to align under
     // the name (the same indent children continue at) and truncated to width.
     if (isError(span.status) && span.status_message !== undefined && span.status_message !== null) {
-      const trimmed = span.status_message.trim();
+      const trimmed = sanitizeTerminalText(span.status_message).trim();
       if (trimmed.length > 0) {
         const msgText = `${childPrefix}${truncate(trimmed, Math.max(10, width - childPrefix.length))}`;
         lines.push(color ? `${ANSI_RED}${msgText}${ANSI_RESET}` : msgText);

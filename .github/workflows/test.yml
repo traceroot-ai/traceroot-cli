@@ -34,3 +34,33 @@ jobs:
       - name: Test
         timeout-minutes: 15
         run: npm test
+
+      - name: Verify the packed skill catalog online and offline
+        timeout-minutes: 5
+        run: node tests/smoke/skills/packed.mjs
+
+  evals-run-smoke:
+    name: Evals run smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Run the released SDK runners through evals run
+        # Installs pinned traceroot and @traceroot-ai/traceroot releases into fixture projects and
+        # runs their files through the built CLI. Not part of `npm test`: it needs the registries.
+        timeout-minutes: 15
+        run: npx vitest run --config tests/smoke/evals/vitest.config.ts

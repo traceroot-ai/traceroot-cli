@@ -23,6 +23,7 @@ function signal(over: Partial<Signal> = {}): Signal {
     status: "open",
     detector_id: "det_91c2",
     detector_name: "empty-tool-result",
+    source: { kind: "detector" },
     hit_count: 42,
     reopen_count: 0,
     rca_state: "completed",

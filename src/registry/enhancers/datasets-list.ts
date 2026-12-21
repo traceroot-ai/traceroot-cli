@@ -61,6 +61,7 @@ export function renderDatasetList(
 }
 
 export const datasetsList: Enhancer = {
+  description: "List evaluation datasets and their current published versions, newest first.",
   flags(cmd: Command): void {
     addPageFlags(cmd, "list_datasets", "datasets").option(
       "--name <substring>",

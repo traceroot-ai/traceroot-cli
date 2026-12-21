@@ -36,10 +36,17 @@ Run the CLI from your local build with `node ./bin/traceroot.mjs --help`, or `np
 | `npm run format` | Format the codebase with Biome. Use `npm run format:check` to check without writing. |
 | `npm test` | Run the test suite with Vitest. Use `npm run test:watch` for watch mode. |
 | `npm run codegen` | Regenerate API types from `openapi.json`. Use `npm run codegen:check` to verify they are in sync. |
+| `npm run skills:refresh -- <clone> [ref]` | Re-vendor `assets/skills/` from a local [`traceroot-skills`](https://github.com/traceroot-ai/traceroot-skills) clone and rewrite `assets/skills/source.json`. Needs no network. |
+| `npm run skills:check` | Verify `assets/skills/` still matches `assets/skills/source.json`, file set and SHA-256 both. Runs on every pull request. |
+| `npm run pack:check` | Pack the tarball and assert it carries `assets/skills/`. Runs in the publish workflow, because `.npmrc` stops `prepack` from vetting it. |
 
 These commands mirror CI exactly. To run them automatically before each commit, install the hooks: `pipx install pre-commit && pre-commit install`.
 
 > `src/api/generated/` is generated from `openapi.json` — never edit it by hand. Update `openapi.json` and run `npm run codegen`.
+
+> `assets/skills/` is a vendored copy of the skill tree in [`traceroot-ai/traceroot-skills`](https://github.com/traceroot-ai/traceroot-skills) — never edit it by hand. A bundled skill's content and its `skills list` prose are both authored there; land the change in that repository, then re-vendor the copy with `npm run skills:refresh -- <clone>` and commit the result. `assets/skills/source.json` records the commit the copy came from and a SHA-256 for every file beside it.
+
+CI checks the local skill hashes on every PR and in the merge queue. Changes to the bundled files or the vendoring inputs also trigger a comparison against the pinned upstream commit on PRs and pushes to main. Publishing always runs that comparison.
 
 ## Workflow
 
@@ -80,7 +87,7 @@ Guidelines:
 - Explain what changed, why it changed, and how it was validated.
 - Add or update tests for behavior changes.
 - Update documentation for setup, command, or UX changes.
-- Preserve the output contract: JSON to stdout, human-readable output and errors to stderr, non-zero exit on failure, and honor `NO_COLOR`.
+- Write command results to stdout in both human and JSON modes. For example, `traceroot traces list > traces.txt` saves the table while the count stays on stderr. Send progress, warnings and errors to stderr, return a non-zero exit code on failure, and honor `NO_COLOR`.
 - Reference the issue in the PR body when relevant, for example `Closes #11`.
 - Make sure pre-commit and the relevant tests pass before requesting review.
 

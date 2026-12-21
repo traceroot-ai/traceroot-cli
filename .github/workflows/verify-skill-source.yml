@@ -1,0 +1,28 @@
+name: Verify bundled skill source
+
+on:
+  pull_request:
+    paths: &skill_inputs
+      - 'assets/skills/**'
+      - '.gitattributes'
+      - 'scripts/refresh-skills.mjs'
+      - 'scripts/skills-vendor.mjs'
+      - 'scripts/check-skills-source.sh'
+      - '.github/actions/verify-skill-source/**'
+      - '.github/workflows/verify-skill-source.yml'
+  push:
+    branches: [main]
+    paths: *skill_inputs
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: ./.github/actions/verify-skill-source

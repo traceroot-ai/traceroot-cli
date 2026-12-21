@@ -1,5 +1,5 @@
 import { type Writers, writeJson } from "../../output.js";
-import { renderFields } from "../../render/fields.js";
+import { type DetailField, renderFields } from "../../render/fields.js";
 import { formatTimestamp } from "../../util/index.js";
 import type { Enhancer, RenderContext } from "./types.js";
 
@@ -56,7 +56,7 @@ export function renderAlertDetail(payload: AlertDetail, opts: RenderAlertDetailO
   }
   const filters =
     payload.filters.length === 0 ? "(none)" : payload.filters.map(filterText).join(", ");
-  const fields: [string, string][] = [
+  const fields: DetailField[] = [
     ["Alert", payload.name],
     ["Alert ID", payload.id],
     ["Status", `${payload.status} (severity ${payload.severity})`],
@@ -81,7 +81,7 @@ export function renderAlertDetail(payload: AlertDetail, opts: RenderAlertDetailO
     ["Updated", formatTimestamp(payload.update_time, timeZone)],
   ];
   if (payload.last_error !== null) {
-    fields.push(["Last error", payload.last_error]);
+    fields.push(["Last error", payload.last_error, "multiline"]);
   }
   renderFields(fields, writers);
 }

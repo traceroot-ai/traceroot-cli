@@ -132,6 +132,22 @@ export function orDash(value: unknown): string {
   return value === null || value === undefined || value === "" ? "—" : clean(value);
 }
 
+/**
+ * A mean, or any other measured number, as the evaluation commands print one;
+ * `—` when it is absent.
+ */
+export function formatMean(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "—";
+  // Also catches -0, which would otherwise print as "-0".
+  if (value === 0) return "0";
+  const magnitude = Math.abs(value);
+  // Below 1, keep significant digits rather than decimal places. A small mean,
+  // such as a per-case cost of $0.00004, must never round to a "0" that reads
+  // as a measured zero.
+  if (magnitude < 1) return value.toLocaleString("en-US", { maximumSignificantDigits: 3 });
+  return value.toLocaleString("en-US", { maximumFractionDigits: magnitude >= 1000 ? 0 : 2 });
+}
+
 /** `(none)` is for a thing that exists and has no value yet — distinct from unknown. */
 export function orNone(value: unknown): string {
   return value === null || value === undefined || value === "" ? "(none)" : clean(value);
@@ -227,17 +243,12 @@ export function warnIfCapped(
   const full =
     nextCursor === undefined && pageSize !== undefined && received > 0 && received >= pageSize;
   if (!full) return;
-  // A full page and no cursor to continue from: all that is left is to widen the
-  // page. At the maximum there is nothing left to raise, so the advice changes
-  // rather than telling someone to do what they already did.
-  const advice =
-    pageSize >= max
-      ? `, and ${max} is the most a page holds.`
-      : `: raise --limit up to ${max} to widen it.`;
-  logWarn(
-    `${shown} and there are more. The page came back full with no cursor to continue from${advice}`,
-    writers,
-  );
+  // A full page and no cursor to continue from: there may be more, or this may be
+  // exactly all of it, and all that is left is to widen the page. At the maximum
+  // there is nothing left to raise, so the advice changes rather than telling
+  // someone to do what they already did.
+  const advice = pageSize >= max ? `, but ${max} is the most a page holds` : `; try --limit ${max}`;
+  logWarn(`${shown} and there may be more${advice}`, writers);
 }
 
 /** State a paged read threads from `resolveArgs` to `render`. */

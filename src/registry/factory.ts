@@ -9,7 +9,7 @@ import { acceptsProjectScope, executeTool, transportFromContext } from "./execut
 import { booleanOption, onceOption, rejectExtras } from "./flags.js";
 
 export { rejectExtras } from "./flags.js";
-import { FLAG_NAMES, GROUPS, PLACEMENTS, type Placement } from "./naming.js";
+import { FLAG_NAMES, GROUPS, PLACEMENTS, type Placement, REFUSED_FLAGS } from "./naming.js";
 import { renderDefault } from "./render.js";
 
 export interface RegistryDeps {
@@ -205,6 +205,7 @@ function registerOne(
       json: ctx.json,
       writers,
       args,
+      projectId: transport.projectId,
       state: resolved.state,
       dispatchTool: (companionName, companionArgs) => {
         const companion = requireCompanion(entry.name, companionName);
@@ -276,7 +277,7 @@ function addSchemaFlags(
     const description = typeof schema.description === "string" ? schema.description : "";
     const options = [fieldOption(flag, schema, description)];
     const derived = `--${kebab(prop)}`;
-    if (derived !== flag) {
+    if (derived !== flag && !REFUSED_FLAGS.has(prop)) {
       const alias = fieldOption(derived, schema, "").hideHelp();
       // A `--no-` flag is otherwise a negation: commander would preset its key
       // to true, and onceOption would read that as an earlier use.

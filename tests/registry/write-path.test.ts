@@ -319,6 +319,7 @@ describe("generic write path (factory registration)", () => {
     // merge must apply in the shared action path regardless of which
     // resolver produced resolved.args, or the flag silently no-ops the
     // moment a write tool gets an enhancer (e.g. Task 3's alert commands).
+    const original = ENHANCERS.create_workspace;
     ENHANCERS.create_workspace = { resolveArgs: () => ({ args: {} }) };
     try {
       const p = join(dir, "enhancer-merge.json");
@@ -328,7 +329,7 @@ describe("generic write path (factory registration)", () => {
       const body = JSON.parse(String(h.fake.calls[0]?.init.body));
       expect(body.name).toBe("from-file-via-enhancer");
     } finally {
-      ENHANCERS.create_workspace = undefined;
+      ENHANCERS.create_workspace = original;
     }
   });
 });

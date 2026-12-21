@@ -2,7 +2,8 @@ import { sanitizeFindingId } from "./finding-id.js";
 import type { Command } from "commander";
 import type { FindingDetail, TraceDetail } from "../../api/client.js";
 import { type Writers, colorEnabled, logProgress, writeJson } from "../../output.js";
-import { fieldLines } from "../../render/fields.js";
+import { type DetailField, fieldLines } from "../../render/fields.js";
+import { sanitizeTerminalText } from "../../render/sanitize.js";
 import { createStyler } from "../../render/style.js";
 import { renderTree } from "../../render/tree.js";
 import { elapsedMs, formatDuration, formatTimestamp } from "../../util/index.js";
@@ -99,13 +100,13 @@ export async function runGet(trace: TraceDetail, deps: RunGetDeps): Promise<void
     ? elapsedMs(trace.trace_start_time, nowIso)
     : elapsedMs(trace.trace_start_time, end);
 
-  const header: [string, string][] = [
+  const header: DetailField[] = [
     ["Trace", trace.name || "—"],
     ["Trace ID", trace.trace_id],
     ["Started", formatTimestamp(trace.trace_start_time)],
   ];
   if (live) {
-    header.push(["Status", styler.bold("LIVE")]);
+    header.push(["Status", "LIVE", "bold"]);
   } else if (end !== null) {
     header.push(["Ended", formatTimestamp(end)]);
   }
@@ -118,7 +119,7 @@ export async function runGet(trace: TraceDetail, deps: RunGetDeps): Promise<void
   // generating), and a yellow pointer to `findings get` for the full RCA /
   // per-detector data, indented to start where the values do.
   if (finding !== null) {
-    const findingId = sanitizeFindingId(finding.finding_id);
+    const findingId = sanitizeTerminalText(sanitizeFindingId(finding.finding_id));
     const detectors =
       finding.detectors.length > 0
         ? `  (flagged by ${finding.detectors.map((name) => name || "—").join(", ")})`

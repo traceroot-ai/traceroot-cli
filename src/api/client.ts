@@ -12,7 +12,10 @@ type Ok200<Op> = Op extends {
   ? B
   : never;
 
-export type Whoami = Ok200<paths["/api/v1/public/whoami"]["get"]>;
+// Older and self-hosted servers omit integrations_url.
+export type Whoami = Omit<Ok200<paths["/api/v1/public/whoami"]["get"]>, "integrations_url"> & {
+  integrations_url?: string;
+};
 export type TraceList = Ok200<paths["/api/v1/public/traces"]["get"]>;
 export type TraceDetail = Ok200<paths["/api/v1/public/traces/{trace_id}"]["get"]>;
 export type TraceExport = Ok200<paths["/api/v1/public/traces/{trace_id}/export"]["get"]>;
@@ -29,6 +32,15 @@ export type FindingList = Ok200<paths["/api/v1/public/detectors/findings"]["get"
 export type FindingDetail = Ok200<paths["/api/v1/public/detectors/findings/{finding_id}"]["get"]>;
 export type SignalList = Ok200<paths["/api/v1/public/signals"]["get"]>;
 export type SignalDetail = Ok200<paths["/api/v1/public/signals/{signal_id}"]["get"]>;
+export type LoopList = Ok200<paths["/api/v1/public/loops"]["get"]>;
+export type LoopDetail = Ok200<paths["/api/v1/public/loops/{loop_id}"]["get"]>;
+export type LoopRunList = Ok200<paths["/api/v1/public/loops/{loop_id}/runs"]["get"]>;
+export type LoopRun = Ok200<paths["/api/v1/public/loops/{loop_id}/runs/{run_id}"]["get"]>;
+export type LoopMemory = Ok200<paths["/api/v1/public/loop-memory"]["get"]>;
+export type LoopCreated = Ok200<paths["/api/v1/public/loops"]["post"]>;
+export type LoopUpdated = Ok200<paths["/api/v1/public/loops/{loop_id}"]["patch"]>;
+export type LoopDeleted = Ok200<paths["/api/v1/public/loops/{loop_id}"]["delete"]>;
+export type LoopRunQueued = Ok200<paths["/api/v1/public/loops/{loop_id}/runs"]["post"]>;
 export type DashboardList = Ok200<paths["/api/v1/public/dashboards"]["get"]>;
 export type DashboardDetail = Ok200<paths["/api/v1/public/dashboards/{dashboard_id}"]["get"]>;
 export type DetectorList = Ok200<paths["/api/v1/public/detectors"]["get"]>;
