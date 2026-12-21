@@ -517,6 +517,20 @@ describe("nullable fields (projects, widgets, dashboards and detectors update)",
     expect(h.body()[field]).toBeNull();
   });
 
+  // An integer past Number.MAX_SAFE_INTEGER is rounded, and one past the
+  // double range becomes Infinity, which JSON writes as null: the reset above.
+  it.each([
+    ["2^53 + 1", "9007199254740993"],
+    ["400 digits", "9".repeat(400)],
+  ])("--trace-ttl-days of %s is a usage error, not a reset", async (_label, value) => {
+    const h = harness();
+    const err = await h.run(...project, "--trace-ttl-days", value).catch((e) => e);
+    expect(err).toBeInstanceOf(CliError);
+    expect((err as CliError).exitCode).toBe(ExitCode.usage);
+    expect((err as CliError).message).toContain("--trace-ttl-days must be a safe integer");
+    expect(h.fake.calls.length).toBe(0);
+  });
+
   it.each([
     [
       ["dashboards", "update", "d-1", "--project-id", "p-1", "--description", "null"],

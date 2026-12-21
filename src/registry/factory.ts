@@ -364,7 +364,16 @@ function coerce(prop: string, schema: ParamSchema, raw: unknown): unknown {
   if (nullable && raw === "null") return null;
   if (type === "integer") {
     if (!/^-?\d+$/.test(raw)) throw new CliError(`${flag} must be an integer`, ExitCode.usage);
-    return checkRange(flag, Number.parseInt(raw, 10), schema);
+    const value = Number.parseInt(raw, 10);
+    // Past MAX_SAFE_INTEGER the value is rounded, and past the double range it
+    // is Infinity, which JSON sends as null: a nullable field's reset.
+    if (!Number.isSafeInteger(value)) {
+      throw new CliError(
+        `${flag} must be a safe integer, between ${Number.MIN_SAFE_INTEGER} and ${Number.MAX_SAFE_INTEGER}`,
+        ExitCode.usage,
+      );
+    }
+    return checkRange(flag, value, schema);
   }
   if (type === "number") {
     const value = Number(raw);
