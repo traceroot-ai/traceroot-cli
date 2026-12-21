@@ -1,21 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * The wizard's helpers, with colour forced on.
- *
- * Everywhere else in this suite colour is off — the wizard keys it to stderr,
- * which is a pipe under the runner — so every assertion about `wizardEmphasis`
- * or `wizardLink` is an assertion about plain text, and a helper that quietly
- * stopped emphasising anything would pass all of them. `FORCE_COLOR` cannot fix
- * that from inside a test: picocolors reads the environment once, when the
- * module is first evaluated, and it lives in `node_modules`, which vitest
- * externalizes and never re-evaluates. Forcing every instance it builds is the
- * way in; which stream the wizard builds its instance *from* is pinned in
- * `wizard.stream.test.ts` instead.
- */
-vi.mock("picocolors", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("picocolors")>();
-  return { ...actual, createColors: () => actual.createColors(true) };
+beforeEach(() => {
+  vi.stubEnv("FORCE_COLOR", "1");
+  vi.stubEnv("NO_COLOR", undefined);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 const ESC = String.fromCharCode(27);
