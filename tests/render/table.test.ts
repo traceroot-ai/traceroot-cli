@@ -63,6 +63,18 @@ describe("fitTable", () => {
     ["正确性", "1", "4 of 4"],
   ];
 
+  it("removes terminal controls from headers and cells before measuring columns", () => {
+    const out = fitTable(
+      ["NA\n\tME", "ID"],
+      [
+        ["alpha\r\nbeta", "1\x1b[2J"],
+        ["東京", "2\x1b]0;injected title\x07"],
+      ],
+      { width: 80 },
+    );
+    expect(out).toEqual(["NA ME       ID", "alpha beta  1", "東京        2"]);
+  });
+
   it("prints whole, lined up on display width, when it fits", () => {
     expect(fitTable(headers, rows, { width: 80, indent: "  " })).toEqual([
       "  SCORE        MEAN   SCORED",
@@ -102,6 +114,32 @@ describe("fitTable", () => {
         labels: [false, false],
       }),
     ).toEqual(["tc_d2682fce6e8c00532e62", "  KeyError: 'rubric'"]);
+  });
+
+  it("breaks a word of a last column that is prose when it's wider than its line, wrapped or stacked", () => {
+    const rows = [["case-1", "quality", `KeyError: ${"x".repeat(50)} in 例外が発生しました`]];
+    const options = { wrapLast: true, labels: [false, true, false] };
+
+    const wrapped = fitTable(["CASE", "SCORER", "ERROR"], rows, { ...options, width: 40 });
+    const stacked = fitTable(["CASE", "SCORER", "ERROR"], rows, { ...options, width: 24 });
+
+    expect(wrapped).toEqual([
+      "CASE    SCORER   ERROR",
+      "case-1  quality  KeyError:",
+      `                 ${"x".repeat(23)}`,
+      `                 ${"x".repeat(23)}`,
+      "                 xxxx in",
+      "                 例外が発生しました",
+    ]);
+    expect(stacked).toEqual([
+      "case-1",
+      "  scorer quality",
+      "    KeyError:",
+      `    ${"x".repeat(20)}`,
+      `    ${"x".repeat(20)}`,
+      "    xxxxxxxxxx in",
+      "    例外が発生しました",
+    ]);
   });
 
   it("leaves an empty value out of a stacked row, labelled or not", () => {
