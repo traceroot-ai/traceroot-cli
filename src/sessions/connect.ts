@@ -15,6 +15,8 @@ import {
   fail,
   load,
   locked,
+  previewFlag,
+  resume,
   save,
   stage,
   start,
@@ -35,9 +37,6 @@ export interface SessionOptions extends GlobalOptions {
 }
 function label(text: string): string {
   return text.replace(/\p{C}/gu, " ").slice(0, 150);
-}
-function resume(a: Attempt): string {
-  return `traceroot plugins setup ${a.client} --attempt ${a.attempt}`;
 }
 function pause(a: Attempt, phase: Phase, next: string): Result {
   save(a, phase);
@@ -198,14 +197,14 @@ async function connect(
     !(canTrust && flags.trustConfirmed) &&
     !(interactive && (await confirm(`${trust} Have you trusted it? [y/N] `, readLine)))
   ) {
-    return pause(a, "needs_trust", `${trust} Once trusted, run ${resume(a)} --trust-confirmed.`);
+    return pause(a, "needs_trust", `${trust} Once trusted, run ${resume(a)} --trust-confirmed`);
   }
   if (Date.now() >= a.expiresAt) return finish(a, expired(a));
   if (!hooksEnabled(a.client))
     return pause(
       a,
       "needs_trust",
-      `Enable hooks in Codex, review /hooks, then run ${resume(a)} --trust-confirmed.`,
+      `Enable hooks in Codex, review /hooks, then run ${resume(a)} --trust-confirmed`,
     );
   return provision(a, plugin, api, role === "ADMIN", timeoutMs);
 }
@@ -267,10 +266,7 @@ export async function sessions(
       if (command === "status")
         return { attempt: last.attempt, status: last.phase, next: resume(last) };
     } else if (command === "status" || flags.cancel) fail("Specify --attempt <id>.");
-    const enabled =
-      client === "codex"
-        ? process.env.TRACEROOT_CODEX_SESSION_SETUP
-        : process.env.TRACEROOT_CLAUDE_CODE_SESSION_SETUP;
+    const enabled = process.env[previewFlag[client]];
     const plugin = enabled === "1" ? inspect(client) : undefined;
     const existing = flags.attempt ? last : undefined;
     const target = destination(

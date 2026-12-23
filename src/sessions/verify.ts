@@ -3,7 +3,8 @@ import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TraceDetail } from "../api/client.js";
 import type { TokenProvider } from "../auth/token.js";
-import { type Attempt, type Result, directory, stop } from "./state.js";
+import { parseBackendTime } from "../util/index.js";
+import { type Attempt, type Result, directory, resume, stop } from "./state.js";
 
 type Turn = { session: string; turn: string; submittedAt: number };
 type Receipt = {
@@ -78,24 +79,27 @@ function inspectTrace(
   const root = detail.spans.find((s) => s.span_id === r.root);
   if (!root) return "pending";
   const name = a.client === "codex" ? "Codex Turn" : "Claude Code Turn";
-  const traceStart = Date.parse(detail.trace_start_time);
-  const start = Date.parse(root.span_start_time);
+  const traceStart = parseBackendTime(detail.trace_start_time)?.getTime();
+  const start = parseBackendTime(root.span_start_time)?.getTime();
   if (
     root.trace_id !== r.trace ||
     root.parent_span_id !== null ||
     root.name !== name ||
     !a.armedAt ||
+    traceStart === undefined ||
+    start === undefined ||
     !(traceStart >= a.armedAt && start >= a.armedAt && start <= r.sentAt)
   )
     return "mismatch";
   if (!root.span_end_time) return "pending";
-  const end = Date.parse(root.span_end_time);
+  const end = parseBackendTime(root.span_end_time)?.getTime();
   const expected = `${a.uiBase}/projects/${encodeURIComponent(detail.project_id)}/traces?traceId=${r.trace}`;
   // Codex Stop precedes task_complete. A later hook can re-export the same
   // root with a later end, so match the immutable turn start to the millisecond.
   if (a.client === "codex" && start !== r.startedAt) return "mismatch";
   const lastEnd = a.client === "codex" ? Math.min(Date.now(), a.expiresAt) : r.sentAt;
-  if (!(end >= start && end <= lastEnd) || detail.trace_url !== expected) return "mismatch";
+  if (end === undefined || end < start || end > lastEnd || detail.trace_url !== expected)
+    return "mismatch";
   return "match";
 }
 
@@ -162,7 +166,7 @@ export async function verify(
   const login: Result = {
     attempt: a.attempt,
     status: "needs_login",
-    next: `Sign in to the original account with traceroot plugins setup ${a.client} --attempt ${a.attempt} --login`,
+    next: `Sign in to the original account with ${resume(a)} --login`,
   };
   const provider = await account();
   if (a.phase === "denied")

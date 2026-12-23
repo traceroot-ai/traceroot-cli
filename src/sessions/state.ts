@@ -3,20 +3,32 @@ import {
   constants,
   appendFileSync,
   closeSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CliError, ExitCode } from "../output.js";
+import { findGitRoot } from "../setup/git.js";
 import { writeFileSecure } from "../util/secureFile.js";
 
 export const clients = ["codex", "claude-code"] as const;
 export type Client = (typeof clients)[number];
+export const previewFlag = {
+  codex: "TRACEROOT_CODEX_SESSION_SETUP",
+  "claude-code": "TRACEROOT_CLAUDE_CODE_SESSION_SETUP",
+};
+
+export function resume(a: Attempt): string {
+  return `${previewFlag[a.client]}=1 traceroot plugins setup ${a.client} --attempt ${a.attempt}`;
+}
+
 export type Phase =
   | "start"
   | "needs_login"
@@ -106,9 +118,18 @@ export function start(client: Client, host: string, authHost: string, fresh?: bo
 // the environment. Running setup in a checkout must not add credentials to it.
 export function userStorage(path: string): boolean {
   if (!isAbsolute(path)) return false;
-  const cwd = process.cwd();
-  if (cwd === homedir()) return true;
-  const rel = relative(cwd, resolve(path));
+  // The destination may not exist yet. Resolve its nearest ancestor so a
+  // symlink or a setup command run from a subdirectory cannot hide a checkout.
+  let parent = resolve(path);
+  while (!existsSync(parent)) {
+    if (parent === dirname(parent)) return false;
+    parent = dirname(parent);
+  }
+  const physical = realpathSync(parent);
+  if (findGitRoot(physical)) return false;
+  const cwd = realpathSync(process.cwd());
+  if (existsSync(homedir()) && cwd === realpathSync(homedir())) return true;
+  const rel = relative(cwd, resolve(physical, relative(parent, path)));
   return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
 }
 

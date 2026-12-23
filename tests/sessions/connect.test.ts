@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { type Server, createServer } from "node:http";
@@ -433,6 +434,57 @@ it("requires fresh consent when image capture changes mid-setup", async () => {
   expect((await run(attempt)).status).toBe("needs_consent");
   expect(keys()).toHaveLength(0);
 });
+it("checks client and login paths against the whole checkout before issuing a key", async () => {
+  const repo = join(home, "repo");
+  const src = join(repo, "src");
+  mkdirSync(src, { recursive: true });
+  writeFileSync(join(repo, ".git"), "gitdir: ../worktrees/test");
+  vi.spyOn(process, "cwd").mockReturnValue(src);
+  const opts = { client: "codex" as const, host, project, json: true };
+  vi.stubEnv("CODEX_HOME", join(repo, ".codex"));
+  expect((await sessions("connect", opts)).status).toBe("manual_setup");
+  symlinkSync(repo, join(home, "alias"), "dir");
+  vi.stubEnv("CLAUDE_CONFIG_DIR", join(home, "alias", ".claude"));
+  expect((await sessions("connect", { ...opts, client: "claude-code" })).status).toBe(
+    "manual_setup",
+  );
+  vi.stubEnv("TRACEROOT_CREDENTIALS_PATH", join(repo, "creds.json"));
+  await expect(sessions("connect", opts)).rejects.toThrow(/credentials file outside/);
+  expect(paths).toEqual([]);
+});
+
+it.each(["codex", "claude-code"] as const)(
+  "resumes %s with the preview flag and verifies UTC without a suffix",
+  async (client) => {
+    const first = await sessions("connect", { client, host, project, json: true });
+    const flag =
+      client === "codex" ? "TRACEROOT_CODEX_SESSION_SETUP" : "TRACEROOT_CLAUDE_CODE_SESSION_SETUP";
+    const cmd = `${flag}=1 traceroot plugins setup ${client} --attempt ${first.attempt}`;
+    expect(first.next).toContain(cmd);
+    vi.stubEnv(flag, undefined);
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        fileURLToPath(new URL("../../bin/traceroot.mjs", import.meta.url)),
+        ...cmd.split(" ").slice(2),
+        "--approve",
+        "--json",
+      ],
+      { cwd: home, env: { ...process.env, [flag]: "1" } },
+    );
+    expect(JSON.parse(stdout)).toMatchObject({
+      status: "needs_trust",
+      next: expect.stringContaining(cmd),
+    });
+    vi.stubEnv(flag, "1");
+    await run(first.attempt);
+    if (client === "claude-code") mode = "claude";
+    receipt(client, first.attempt);
+    time = time.replace("Z", "000");
+    expect((await status(first.attempt)).status).toBe("verified");
+  },
+);
+
 it("does not copy a stored token to a different auth host or use a project as client storage", async () => {
   const opts = { client: "codex" as const, host, project, json: true };
   vi.stubEnv("CODEX_HOME", process.cwd());
