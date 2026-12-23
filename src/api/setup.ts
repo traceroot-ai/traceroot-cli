@@ -4,6 +4,7 @@ import {
   normalizeBaseUrl,
   redactSecret,
   statusFallbackMessage,
+  timeoutMessage,
   transportFailureMessage,
 } from "./client.js";
 import type { TraceList } from "./client.js";
@@ -250,10 +251,18 @@ export function createSetupApi(opts: SetupApiOptions): SetupApi {
       init.signal = AbortSignal.timeout(opts.timeoutMs);
     }
 
+    // The time limit covers the whole request, so it can also end while the body is read.
+    const throwIfTimeout = (err: unknown): void => {
+      if (opts.timeoutMs !== undefined && err instanceof Error && err.name === "TimeoutError") {
+        throw new SetupApiError(timeoutMessage(base, opts.timeoutMs), 0);
+      }
+    };
+
     let res: Response;
     try {
       res = await fetchImpl(url, init);
     } catch (err) {
+      throwIfTimeout(err);
       // Never interpolate the raw error: it can echo request contents, which
       // for these endpoints includes credentials.
       const message = err instanceof Error ? err.message : String(err);
@@ -288,7 +297,12 @@ export function createSetupApi(opts: SetupApiOptions): SetupApi {
     if (res.status === 204) {
       return undefined as T;
     }
-    return (await res.json()) as T;
+    try {
+      return (await res.json()) as T;
+    } catch (err) {
+      throwIfTimeout(err);
+      throw err;
+    }
   }
 
   /** Unwraps `{ projects: [...] }` or a bare array, so either shape works. */
