@@ -153,7 +153,7 @@ describe("resolveTimeRange", () => {
 
   it("accepts fall-back ambiguous wall-clock with MDT abbreviation (earlier/pre-transition occurrence)", () => {
     // On 2026-11-01 in America/Denver, the clock falls back at 02:00 MDT → 01:00 MST.
-    // 01:30:00 occurs twice. The implementation resolves to the EARLIER (MDT, UTC-6) instant.
+    // 01:30:00 occurs twice. The abbreviation selects the EARLIER (MDT, UTC-6) instant.
     // Observed: resolveTimeRange({ from: "2026-11-01 01:30:00 MDT" }, ...) → 2026-11-01T07:30:00.000Z
     const result = resolveTimeRange(
       { from: "2026-11-01 01:30:00 MDT" },
@@ -161,15 +161,6 @@ describe("resolveTimeRange", () => {
       "America/Denver",
     );
     expect(result.startAfter).toBe("2026-11-01T07:30:00.000Z");
-  });
-
-  it("rejects fall-back ambiguous wall-clock with MST abbreviation (abbreviation mismatch)", () => {
-    // On 2026-11-01 in America/Denver, 01:30:00 is ambiguous (falls in the DST fold).
-    // The implementation resolves to the earlier (MDT) occurrence, so the zone abbreviation
-    // for the resolved instant is MDT — not the typed MST. This mismatch causes rejection.
-    expect(() =>
-      resolveTimeRange({ from: "2026-11-01 01:30:00 MST" }, Date.now, "America/Denver"),
-    ).toThrow(CliError);
   });
 
   it("error message for mismatched abbreviation is actionable", () => {
@@ -342,5 +333,24 @@ describe("flag ordering independence", () => {
       tz,
     );
     expect(r1).toEqual(r2);
+  });
+});
+
+describe("STARTED values from the hour that repeats when the clocks go back", () => {
+  it.each([
+    ["America/Denver", "2026-11-01 01:30:00 MDT", "2026-11-01T07:30:00.000Z"],
+    ["America/Denver", "2026-11-01 01:30:00 MST", "2026-11-01T08:30:00.000Z"],
+    ["America/New_York", "2026-11-01 01:30:00 EDT", "2026-11-01T05:30:00.000Z"],
+    ["America/New_York", "2026-11-01 01:30:00 EST", "2026-11-01T06:30:00.000Z"],
+  ])("in %s, reads %s back as the instant it was printed for", (timeZone, shown, iso) => {
+    expect(formatLocalDisplay(iso, timeZone)).toBe(shown);
+    expect(resolveTimeRange({ from: shown }, Date.now, timeZone).startAfter).toBe(iso);
+    expect(resolveTimeRange({ to: shown }, Date.now, timeZone).endBefore).toBe(iso);
+  });
+
+  it("still rejects an abbreviation that neither occurrence has", () => {
+    expect(() =>
+      resolveTimeRange({ from: "2026-11-01 01:30:00 PST" }, Date.now, "America/Denver"),
+    ).toThrow(/doesn't match your local timezone/);
   });
 });
