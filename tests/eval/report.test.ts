@@ -1651,15 +1651,15 @@ describe("renderSummary for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "Uploaded   TraceRoot run evr_1",
+        "Uploaded   traceroot run evr_1",
         "  The SDK couldn't confirm delivery of 1 result. The uploaded run may be missing that case.",
-        "  TraceRoot hadn't confirmed 2 results when the run stopped, so the uploaded run may be missing those cases.",
+        "  traceroot hadn't confirmed 2 results when the run stopped, so the uploaded run may be missing those cases.",
       ].join("\n"),
     );
     expect(summary(uploaded(3, 1))).toContain(
       [
         "  The SDK couldn't confirm delivery of 3 results. The uploaded run may be missing those cases.",
-        "  TraceRoot hadn't confirmed 1 result when the run stopped, so the uploaded run may be missing that case.",
+        "  traceroot hadn't confirmed 1 result when the run stopped, so the uploaded run may be missing that case.",
       ].join("\n"),
     );
     expect(
@@ -1674,9 +1674,9 @@ describe("renderSummary for an uploaded run", () => {
 
     expect(summary(unclosed)).toContain(
       [
-        "Uploaded   TraceRoot run evr_1",
-        "  TraceRoot hadn't confirmed 1 result when the run stopped, so the uploaded run may be missing that case.",
-        "  TraceRoot didn't confirm closing the uploaded run, so it may still show as running there.",
+        "Uploaded   traceroot run evr_1",
+        "  traceroot hadn't confirmed 1 result when the run stopped, so the uploaded run may be missing that case.",
+        "  traceroot didn't confirm closing the uploaded run, so it may still show as running there.",
         "",
       ].join("\n"),
     );
@@ -1695,7 +1695,7 @@ describe("renderSummary for an uploaded run", () => {
     const text = summary(unanswered);
 
     expect(text).toContain(
-      'TraceRoot didn\'t confirm registering the run of "agent", so a run may exist there that was never closed.\n',
+      'traceroot didn\'t confirm registering the run of "agent", so a run may exist there that was never closed.\n',
     );
     expect(text).not.toContain("Uploaded");
     expect(
@@ -1716,7 +1716,7 @@ describe("renderSummary for an uploaded run", () => {
   it("says nothing more when every result reached TraceRoot, and has no counts for a local run", () => {
     const text = summary(uploaded(0, 0));
 
-    expect(text).toContain("Uploaded   TraceRoot run evr_1\n\n");
+    expect(text).toContain("Uploaded   traceroot run evr_1\n\n");
     expect(text).not.toContain("may be missing");
     expect(text).not.toContain("closing");
     const local = toDocument(report([evaluation("agent", "run_a", [item("a")])])) as {
@@ -1805,19 +1805,19 @@ describe("renderSummary's priced cost for an uploaded run", () => {
       found: "a run number",
       priced: new Map([["evr_1", usage()]]),
       numbers: new Map([["evr_1", 10]]),
-      line: "Uploaded   TraceRoot run #10 · evr_1",
+      line: "Uploaded   traceroot run #10 · evr_1",
     },
     {
       found: "no read",
       priced: null,
       numbers: null,
-      line: "Uploaded   TraceRoot run evr_1",
+      line: "Uploaded   traceroot run evr_1",
     },
     {
       found: "a read that answered without run_number",
       priced: new Map([["evr_1", usage()]]),
       numbers: new Map<string, number>(),
-      line: "Uploaded   TraceRoot run evr_1",
+      line: "Uploaded   traceroot run evr_1",
     },
   ])("labels the uploaded run with $found", ({ priced, numbers, line }) => {
     const text = summary(uploadedRuns(["agent"], priced, numbers));
@@ -1827,8 +1827,8 @@ describe("renderSummary's priced cost for an uploaded run", () => {
   });
 
   it.each([
-    { given: "a run number", numbers: new Map([[CUID, 10]]), run: "  TraceRoot run #10" },
-    { given: "no run number", numbers: null, run: "  TraceRoot run" },
+    { given: "a run number", numbers: new Map([[CUID, 10]]), run: "  traceroot run #10" },
+    { given: "no run number", numbers: null, run: "  traceroot run" },
   ])(
     "puts the uploaded run's id on a line of its own on a narrow terminal, with $given",
     ({ numbers, run }) => {
@@ -1863,16 +1863,16 @@ describe("renderSummary's priced cost for an uploaded run", () => {
       ),
     );
 
-    expect(text).toContain("Uploaded   TraceRoot run #4 · evr_1\n");
-    expect(text).toContain("Uploaded   TraceRoot run evr_2\n");
-    expect(text).toContain("Uploaded   TraceRoot run #12 · evr_3\n");
+    expect(text).toContain("Uploaded   traceroot run #4 · evr_1\n");
+    expect(text).toContain("Uploaded   traceroot run evr_2\n");
+    expect(text).toContain("Uploaded   traceroot run #12 · evr_3\n");
   });
 
   it("prints the cost TraceRoot priced the run's LLM calls at", () => {
     const text = summary(uploadedRuns(["agent"], new Map([["evr_1", usage()]])));
 
     expect(text).toContain(
-      `${READ_ONE}Priced by TraceRoot so far: task $0.0035, scorers $0.0012, total $0.0047.\n`,
+      `${READ_ONE}Priced by traceroot so far: task $0.0035, scorers $0.0012, total $0.0047.\n`,
     );
     expect(text).not.toContain("adds cost and token use");
   });
@@ -1884,8 +1884,8 @@ describe("renderSummary's priced cost for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "Priced by TraceRoot so far: task $0.0035, scorers $0.0012, total $0.0047.",
-        "1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
+        "Priced by traceroot so far: task $0.0035, scorers $0.0012, total $0.0047.",
+        "1 of 7 cases has no cost breakdown in traceroot, so its calls aren't counted.",
         "",
       ].join("\n"),
     );
@@ -1900,11 +1900,11 @@ describe("renderSummary's priced cost for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "Priced by TraceRoot so far: task",
+        "Priced by traceroot so far: task",
         "  $0.0035, scorers $0.0012, total",
         "  $0.0047.",
         "1 of 7 cases has no cost breakdown in",
-        "  TraceRoot, so its calls aren't",
+        "  traceroot, so its calls aren't",
         "  counted.",
         "",
       ].join("\n"),
@@ -1915,9 +1915,9 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     const text = summary(uploadedRuns(["agent"], new Map([["evr_1", pricing]])));
 
     expect(text).toContain(
-      `${READ_ONE}TraceRoot is still pricing the run's LLM calls; that command shows the cost once it has.\n`,
+      `${READ_ONE}traceroot is still pricing the run's LLM calls; that command shows the cost once it has.\n`,
     );
-    expect(text).not.toContain("Priced by TraceRoot");
+    expect(text).not.toContain("Priced by traceroot");
   });
 
   it("says TraceRoot hasn't priced a run with no priced call, never that it priced them", () => {
@@ -1933,12 +1933,12 @@ describe("renderSummary's priced cost for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "TraceRoot hasn't priced any of the run's LLM calls so far: task unknown (0 of 20 calls priced), scorers no LLM calls recorded, total unknown (0 of 20 calls priced).",
-        "1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
+        "traceroot hasn't priced any of the run's LLM calls so far: task unknown (0 of 20 calls priced), scorers no LLM calls recorded, total unknown (0 of 20 calls priced).",
+        "1 of 7 cases has no cost breakdown in traceroot, so its calls aren't counted.",
         "",
       ].join("\n"),
     );
-    expect(text).not.toContain("Priced by TraceRoot");
+    expect(text).not.toContain("Priced by traceroot");
   });
 
   it("says TraceRoot recorded no LLM calls for a run that made none, not that it hasn't priced them", () => {
@@ -1949,13 +1949,13 @@ describe("renderSummary's priced cost for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "TraceRoot has recorded no LLM calls for the run so far.",
-        "1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
+        "traceroot has recorded no LLM calls for the run so far.",
+        "1 of 7 cases has no cost breakdown in traceroot, so its calls aren't counted.",
         "",
       ].join("\n"),
     );
     expect(text).not.toContain("hasn't priced");
-    expect(text).not.toContain("Priced by TraceRoot");
+    expect(text).not.toContain("Priced by traceroot");
   });
 
   it("gives a paid tool's cost for a run with no LLM call, not that it recorded none", () => {
@@ -1966,7 +1966,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     const text = summary(uploadedRuns(["agent"], new Map([["evr_1", read]])));
 
     expect(text).toContain(
-      "Priced by TraceRoot so far: task $0.04, scorers no LLM calls recorded, total $0.04.\n",
+      "Priced by traceroot so far: task $0.04, scorers no LLM calls recorded, total $0.04.\n",
     );
     expect(text).not.toContain("recorded no LLM calls for the run");
   });
@@ -2002,7 +2002,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
         ]),
       ),
     );
-    expect(mixed).toContain("Priced by TraceRoot so far:\n  agent: no LLM calls recorded\n");
+    expect(mixed).toContain("Priced by traceroot so far:\n  agent: no LLM calls recorded\n");
     expect(mixed).not.toContain("hasn't priced");
   });
 
@@ -2010,7 +2010,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     const text = summary(uploadedRuns(["agent"], new Map([["evr_1", noTrace]])));
 
     expect(text).toContain(
-      `${READ_ONE}TraceRoot can't price the run's LLM calls: it has no trace for the run's cases.\n`,
+      `${READ_ONE}traceroot can't price the run's LLM calls: it has no trace for the run's cases.\n`,
     );
     expect(text).not.toContain("still pricing");
   });
@@ -2041,7 +2041,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     expect(text).toContain(
       [
         "  traceroot evals runs get evr_5",
-        "Priced by TraceRoot so far:",
+        "Priced by traceroot so far:",
         "  agent: task $0.0035, scorers $0.0012, total $0.0047",
         "  judge\\u001b[2J: still being priced",
         "  lookup: no trace, so it can't be priced",
@@ -2065,9 +2065,9 @@ describe("renderSummary's priced cost for an uploaded run", () => {
 
     expect(text).toContain(
       [
-        "Priced by TraceRoot so far:",
+        "Priced by traceroot so far:",
         "  agent: task $0.0035, scorers $0.0012, total $0.0047",
-        "    1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
+        "    1 of 7 cases has no cost breakdown in traceroot, so its calls aren't counted.",
         "  judge: task $0.0035, scorers $0.0012, total $0.0047",
         "",
       ].join("\n"),
@@ -2120,7 +2120,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
       expect(text).toContain(
         ["  traceroot evals runs get evr_2", "The runs' LLM cost so far:", ...lines, ""].join("\n"),
       );
-      expect(text).not.toContain("Priced by TraceRoot");
+      expect(text).not.toContain("Priced by traceroot");
     },
   );
 
@@ -2136,7 +2136,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     );
 
     expect(text).toContain(
-      "  traceroot evals runs get evr_2\nTraceRoot is still pricing the runs' LLM calls; those commands show the cost once it has.\n",
+      "  traceroot evals runs get evr_2\ntraceroot is still pricing the runs' LLM calls; those commands show the cost once it has.\n",
     );
   });
 
@@ -2155,7 +2155,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     expect(text).toContain(
       "  traceroot evals runs get evr_2\nThis report has no cost breakdown.\n",
     );
-    expect(text).not.toContain("Priced by TraceRoot");
+    expect(text).not.toContain("Priced by traceroot");
     expect(text).not.toContain("still pricing");
   });
 
@@ -2269,7 +2269,7 @@ describe.each(LANGUAGES)(
     const LOWER_BOUND =
       "  A figure followed by (n of m calls) leaves out the other calls, so it's a lower bound.\n";
     const SO_FAR =
-      "  The estimated cost is what TraceRoot has priced so far; evals runs get shows the latest.";
+      "  The estimated cost is what traceroot has priced so far; evals runs get shows the latest.";
 
     it("names the project in every read command only when the read needs it", () => {
       const base = uploaded(["agent", "judge"], null);
@@ -2307,7 +2307,7 @@ describe.each(LANGUAGES)(
       );
       expect(text).not.toMatch(/^ *cost /m);
       expect(text).not.toContain("A cost is unknown");
-      expect(text).not.toContain("Priced by TraceRoot");
+      expect(text).not.toContain("Priced by traceroot");
       expect(text.endsWith(READ_ONE)).toBe(true);
     });
 
@@ -2364,7 +2364,7 @@ describe.each(LANGUAGES)(
         [
           "estimated cost  pending  pending",
           "  estimated total: pending",
-          "  Pending costs show in evals runs get once TraceRoot has priced the run.",
+          "  Pending costs show in evals runs get once traceroot has priced the run.",
           "",
         ].join("\n"),
       );
@@ -2391,8 +2391,8 @@ describe.each(LANGUAGES)(
         [
           "estimated cost  pending  pending",
           "  estimated total: pending",
-          "  Pending costs show in evals runs get once TraceRoot has priced the run.",
-          "  1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
+          "  Pending costs show in evals runs get once traceroot has priced the run.",
+          "  1 of 7 cases has no cost breakdown in traceroot, so its calls aren't counted.",
           "",
         ].join("\n"),
       );
@@ -2421,7 +2421,7 @@ describe.each(LANGUAGES)(
           "\n",
         ),
       );
-      expect(text).not.toContain("cases have no cost breakdown in TraceRoot");
+      expect(text).not.toContain("cases have no cost breakdown in traceroot");
       expect(text).not.toContain("priced so far");
       expect(text).not.toContain("can't price");
       expect(text.endsWith(READ_ONE)).toBe(true);
@@ -2443,7 +2443,7 @@ describe.each(LANGUAGES)(
           "estimated cost  $0.00351  $0.000463",
           "  estimated total: $0.00398",
           SO_FAR,
-          "  1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
+          "  1 of 7 cases has no cost breakdown in traceroot, so its calls aren't counted.",
           "",
         ].join("\n"),
       );
@@ -2468,7 +2468,7 @@ describe.each(LANGUAGES)(
           "  estimated total: $0.00398 (24 of 26 calls)",
           LOWER_BOUND.trimEnd(),
           SO_FAR,
-          "  1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
+          "  1 of 7 cases has no cost breakdown in traceroot, so its calls aren't counted.",
           "",
         ].join("\n"),
       );
@@ -2548,7 +2548,7 @@ describe.each(LANGUAGES)(
       );
       expect(text).not.toContain("estimated");
       expect(text).toContain(
-        `${READ_ONE}Priced by TraceRoot so far: task $0.00351, scorers $0.000463, total $0.00398.\n`,
+        `${READ_ONE}Priced by traceroot so far: task $0.00351, scorers $0.000463, total $0.00398.\n`,
       );
     });
 

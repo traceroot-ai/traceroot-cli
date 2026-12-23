@@ -156,7 +156,7 @@ const HELP = [
   "",
   "Without --upload, the runner gets no API key and runs with tracing off. Either",
   `way the run is saved under ${join(RUNS_DIR, "<run id>")}.json; evals runs reads`,
-  "runs recorded on TraceRoot.",
+  "runs recorded on traceroot.",
   "",
   "--baseline latest compares with the evaluation's latest earlier complete run",
   "saved here, picked once the run has finished. It goes by the evaluation's name:",
@@ -166,20 +166,20 @@ const HELP = [
   "The regression check shows only the scores that changed when it passes, and",
   "every score when it fails or with --verbose.",
   "",
-  "--upload also sends the run and its traces to TraceRoot. That takes a project",
+  "--upload also sends the run and its traces to traceroot. That takes a project",
   "API key, from --api-key, --env-file, TRACEROOT_API_KEY, the config file",
   "traceroot login --api-key writes, or ./.env: a browser login can't upload. The",
   "evaluation's cases have to be a Dataset, which the runner publishes first if",
-  "TraceRoot doesn't have it. --baseline still compares the runs saved here.",
+  "traceroot doesn't have it. --baseline still compares the runs saved here.",
   "",
   "Exit codes:",
   "  0    nothing newly fails or newly errors, or no baseline was given",
   "  2    invalid arguments, a baseline the new run can't be compared with, or",
   "       --baseline latest after several evaluations finished",
-  "  3    --upload: no project API key, or TraceRoot rejected it",
+  "  3    --upload: no project API key, or traceroot rejected it",
   "  4    the baseline run doesn't exist, or --baseline latest found no earlier",
   "       complete run",
-  "  5    --upload: TraceRoot can't be reached",
+  "  5    --upload: traceroot can't be reached",
   `  ${EVALS_RUN_EXIT_CODES.harness}   harness: the evaluation couldn't run, or with --upload, wasn't uploaded`,
   `  ${EVALS_RUN_EXIT_CODES.regressed}   regressed: a case newly fails or newly errors`,
   `  ${INTERRUPTED_EXIT_CODES.SIGINT}  Ctrl+C (${INTERRUPTED_EXIT_CODES.SIGTERM} for SIGTERM, ${INTERRUPTED_EXIT_CODES.SIGHUP} for SIGHUP)`,
@@ -206,7 +206,7 @@ export function registerEvalsRun(evals: Command): void {
       "run id, run file, or latest, to compare the new run with",
       onceOption("--baseline"),
     )
-    .option("--upload", "also upload the run and its traces to TraceRoot, with a project API key")
+    .option("--upload", "also upload the run and its traces to traceroot, with a project API key")
     .option("--verbose", "show every score in the regression check, even unchanged ones")
     .allowExcessArguments(false)
     .addHelpText("after", HELP)
@@ -614,8 +614,8 @@ function keyCheckFailure(error: unknown, host: string): unknown {
   }
   const what =
     error.exitCode === ExitCode.auth
-      ? `TraceRoot at ${host} rejected the API key`
-      : `couldn't check the API key with TraceRoot at ${host}`;
+      ? `traceroot at ${host} rejected the API key`
+      : `couldn't check the API key with traceroot at ${host}`;
   return new CliError(
     `${clean(what)}, so the evaluation didn't run: ${clean(error.message)}`,
     error.exitCode,
@@ -702,7 +702,7 @@ function finishedBefore(event: EvaluationCompletedEvent): string {
   if (event.run_id === null) {
     return `${saved} but not uploaded.`;
   }
-  return `${saved} and uploaded to TraceRoot as ${event.run_id}.`;
+  return `${saved} and uploaded to traceroot as ${event.run_id}.`;
 }
 
 /**
@@ -716,7 +716,7 @@ function notADataset(file: string, language: StackLanguage, finished: string[]):
     finished.length === 0
       ? "No case ran."
       : `None of that evaluation's cases ran. ${finished.join(" ")}`;
-  const found = `${file} gives an evaluation its cases as a plain list, which can't be uploaded: TraceRoot records an uploaded run against a Dataset, which the runner publishes before the run if TraceRoot doesn't have it yet. ${ran}`;
+  const found = `${file} gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, which the runner publishes before the run if traceroot doesn't have it yet. ${ran}`;
   const example =
     language === "python"
       ? '`cases = Dataset("cases")`, then `cases.add(input, expected=...)` for each case'

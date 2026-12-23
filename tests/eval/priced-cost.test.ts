@@ -80,7 +80,7 @@ describe("pricedCostLines", () => {
       combined: bucket({ state: "processing" }),
     });
     expect(pricedCostLines(u)).toEqual([
-      "TraceRoot is still processing 2 of the run's 6 traced cases; run this command again for the full cost.",
+      "traceroot is still processing 2 of the run's 6 traced cases; run this command again for the full cost.",
     ]);
   });
 
@@ -94,7 +94,7 @@ describe("pricedCostLines", () => {
       combined: empty,
     });
     expect(pricedCostLines(u)).toEqual([
-      "unknown: TraceRoot has no cost breakdown for this run's cases.",
+      "unknown: traceroot has no cost breakdown for this run's cases.",
     ]);
   });
 
@@ -104,7 +104,7 @@ describe("pricedCostLines", () => {
     expect(pricedCostLines(u)).toEqual(["no LLM calls recorded"]);
     expect(pricedCostLines({ ...u, results_without_trace: 1 })).toEqual([
       "no LLM calls recorded",
-      "1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
+      "1 of 7 cases has no cost breakdown in traceroot, so its calls aren't counted.",
     ]);
   });
 
@@ -119,10 +119,10 @@ describe("pricedCostLines", () => {
   it("adds a note for results without a breakdown, singular and plural", () => {
     expect(pricedCostLines(usage({ results_processed: 6, results_without_trace: 1 }))).toEqual([
       "task $0.0035, scorers $0.0012, total $0.0047",
-      "1 of 7 cases has no cost breakdown in TraceRoot, so its calls aren't counted.",
+      "1 of 7 cases has no cost breakdown in traceroot, so its calls aren't counted.",
     ]);
     expect(pricedCostLines(usage({ results_processed: 5, results_without_trace: 2 }))[1]).toBe(
-      "2 of 7 cases have no cost breakdown in TraceRoot, so their calls aren't counted.",
+      "2 of 7 cases have no cost breakdown in traceroot, so their calls aren't counted.",
     );
   });
 
