@@ -1,0 +1,445 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { type Server, createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { writeCredential } from "../../src/auth/credentials.js";
+import * as device from "../../src/auth/deviceFlow.js";
+import { sessions } from "../../src/sessions/connect.js";
+import { type Client, directory, load, save } from "../../src/sessions/state.js";
+
+let home: string;
+let host: string;
+let server: Server;
+let paths: string[];
+let role: string;
+let mode: string;
+let token: string;
+const secret = "tr_private_for_test";
+const session = "desktop";
+const project = "studio";
+const config = () => join(home, ".codex/traceroot.json");
+const pluginPath = (client: Client) =>
+  client === "codex"
+    ? join(home, ".codex/plugins/cache/traceroot-codex-plugin/tracing/0.2.0")
+    : join(home, "claude-plugin");
+
+function fixture(client: Client) {
+  const path = pluginPath(client);
+  mkdirSync(join(path, "hooks"), { recursive: true });
+  writeFileSync(
+    join(path, "session-setup.json"),
+    JSON.stringify({ client, protocol: 1, capture: "submitted-turns" }),
+  );
+  writeFileSync(
+    join(path, "hooks/hooks.json"),
+    JSON.stringify({ hooks: { Stop: [{}], UserPromptSubmit: [{}] } }),
+  );
+  // Cross the subprocess boundary. A successful write requires stdin and the
+  // client must report the sensitive option as configured without echoing it.
+  const script = `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const send = x => console.log(JSON.stringify(x));
+const id = "traceroot-observability@traceroot-claude-code-plugin";
+if (args.join(" ").includes("${secret}") || process.env.TRACEROOT_TOKEN) process.exit(1);
+if (args[0]==="features") console.log("hooks stable "+!fs.existsSync("hooks-off"));
+else if (process.argv[1].endsWith("codex")) {
+  send({installed:[{pluginId:"tracing@traceroot-codex-plugin",installed:true,enabled:true,version:"0.2.0"}]});
+} else if (args[1] === "list") {
+  send([{id,scope:"user",enabled:true,installPath:process.cwd()+"/claude-plugin",hasUserConfig:true}]);
+} else if (args.includes("--help")) console.log("--values-stdin");
+else if(args.includes("--values-stdin")) {
+  const value = JSON.parse(fs.readFileSync(0));
+  if (value.TRACEROOT_API_KEY !== "${secret}" || fs.existsSync("fail")) {
+    console.error("${secret}"); process.exit(1);
+  }
+  fs.writeFileSync("native-host",value.TRACEROOT_HOST_URL);
+  send({ok:true});
+} else {
+  const active = fs.existsSync("native-host");
+  send({pluginId:id,schema:{TRACEROOT_API_KEY:{sensitive:true}},configured:active?["TRACEROOT_API_KEY"]:[],
+    inputs:{TRACEROOT_API_KEY:"",TRACEROOT_HOST_URL:active?fs.readFileSync("native-host","utf8"):""}});
+}
+`;
+  writeFileSync(join(home, client === "codex" ? "codex" : "claude"), script, { mode: 0o700 });
+}
+let root: string;
+let trace: string;
+let time: string;
+beforeEach(async () => {
+  home = mkdtempSync(join(tmpdir(), "connect-"));
+  for (const name of Object.keys(process.env))
+    if (/^(TRACEROOT_|CLAUDE_PLUGIN_OPTION_|TRACE_TO_TRACEROOT)/.test(name))
+      vi.stubEnv(name, undefined);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("CLAUDE_CONFIG_DIR", join(home, ".claude"));
+  vi.stubEnv("CODEX_HOME", join(home, ".codex"));
+  vi.stubEnv("TRACEROOT_CREDENTIALS_PATH", join(home, "credentials.json"));
+  vi.stubEnv("PATH", home + delimiter + process.env.PATH);
+  vi.stubEnv("TRACEROOT_CODEX_SESSION_SETUP", "1");
+  vi.stubEnv("TRACEROOT_CLAUDE_CODE_SESSION_SETUP", "1");
+  vi.stubEnv("CODEX_THREAD_ID", session);
+  vi.stubEnv("CLAUDE_CODE_SESSION_ID", session);
+  fixture("codex");
+  fixture("claude-code");
+  paths = [];
+  mode = "";
+  role = "MEMBER";
+  token = `a.${Buffer.from(JSON.stringify({ sub: "user", email: "user@example.org" })).toString("base64url")}.b`;
+  server = createServer(async (req, res) => {
+    const path = req.url ?? "";
+    paths.push(`${req.method} ${path}`);
+    const data = (body: unknown, code = 200) => {
+      res.writeHead(code, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    const auth = req.headers.authorization;
+    if (path === "/api/auth/device/code")
+      return data({
+        device_code: "test-code",
+        user_code: "TEST",
+        verification_uri: `${host}/auth`,
+        expires_in: 30,
+        interval: 1,
+      });
+    if (path === "/api/auth/device/token" && mode === "expired")
+      return data({ error: "expired_token" }, 400);
+    if (path === "/api/auth/device/token")
+      return mode === "denied"
+        ? data({ error: "access_denied" }, 400)
+        : data({ access_token: "session-token" });
+    if (path === "/api/cli/token" && auth === "Bearer session-token")
+      return data({ accessToken: token, expiresIn: 600 });
+    if (path.endsWith("/whoami") && auth === `Bearer ${secret}`)
+      return data({
+        key_scope: mode === "admin" ? "admin" : "ingest",
+        project_id: project,
+        workspace_id: "w",
+        ui_base_url: `${host}/app`,
+      });
+    if (auth !== `Bearer ${token}`) return data({}, 401);
+    if (path.endsWith("/workspaces")) return data({ data: [{ id: "w", name: "Team", role }] });
+    if (path.endsWith("/projects"))
+      return data({
+        data: [
+          { id: project, name: "Studio", workspace_id: "w" },
+          { id: "other", name: "Other", workspace_id: "w" },
+        ],
+      });
+    if (path.endsWith("/projects/studio/api-keys") && req.method === "POST") {
+      let body = "";
+      for await (const b of req) body += b;
+      const input = JSON.parse(body);
+      if (
+        input.scope !== "ingest" ||
+        input.expires_in_days !== null ||
+        !/^sessions-.*[a-f0-9]{32}$/.test(input.name)
+      )
+        return data({}, 400);
+      if (mode === "lost") return data({ detail: secret }, 503);
+      return data({ ...input, key: secret, project_id: project, id: "new-id" }, 201);
+    }
+    if (path.endsWith("/api-keys/new-id") && req.method === "DELETE") return data({}, 204);
+    if (path === `/api/v1/public/traces/${trace}?fields=skeleton&project_id=${project}`) {
+      if (mode === "missing") return data({}, 404);
+      if (mode === "rate") {
+        res.setHeader("retry-after", "130");
+        return data({}, 429);
+      }
+      return data({
+        session_id: mode === "other" ? "sibling" : session,
+        project_id: mode === "project" ? "other" : project,
+        trace_id: trace,
+        trace_start_time: time,
+        trace_url: `${mode === "bad-url" ? "https://bad.invalid" : `${host}/app`}/projects/studio/traces?traceId=${trace}`,
+        input: "private input",
+        output: "private reply",
+        spans: [
+          {
+            trace_id: trace,
+            span_id: root,
+            name: mode === "claude" ? "Claude Code Turn" : "Codex Turn",
+            parent_span_id: mode === "child" ? "child" : null,
+            span_start_time: time,
+            span_end_time: mode === "pending" ? null : time,
+          },
+        ],
+      });
+    }
+    return data({}, 400);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw new Error();
+  host = `http://127.0.0.1:${addr.port}`;
+  writeCredential(host, { session_token: "session-token" });
+});
+afterEach(() => {
+  server.close();
+  server.closeAllConnections();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
+});
+
+const keys = () => paths.filter((p) => p.startsWith("POST ") && p.endsWith("api-keys"));
+const status = (attempt: string) => sessions("status", { attempt, wait: false, json: true });
+const run = (attempt: string) => sessions("connect", { attempt, trustConfirmed: true, json: true });
+async function approve(client: Client, fresh = false) {
+  const first = await sessions("connect", {
+    client,
+    host,
+    project,
+    json: true,
+    fresh,
+    approve: true,
+    trustConfirmed: true,
+  });
+  expect(first.status).toBe("needs_consent");
+  expect(first.next).toContain("user@example.org");
+  const second = await sessions("connect", {
+    attempt: first.attempt,
+    approve: true,
+    json: true,
+    trustConfirmed: true,
+  });
+  expect(second.status).toBe("needs_trust");
+  expect(keys()).toHaveLength(0);
+  return first.attempt;
+}
+function receipt(client: Client, attempt: string) {
+  const digest = (seed: string) =>
+    createHash("sha256").update(`traceroot:codex:${seed}`).digest("hex");
+  trace = digest("trace:desktop:t").slice(0, 32);
+  root = digest("span:t:root").slice(0, 16);
+  const stamp = Date.now();
+  time = new Date(stamp).toISOString();
+  const path = join(directory(), attempt);
+  writeFileSync(`${path}.turn`, JSON.stringify({ session, turn: "t", submittedAt: stamp }), {
+    mode: 0o600,
+  });
+  writeFileSync(
+    `${path}.receipt`,
+    JSON.stringify({ client, attempt, session, turn: "t", sentAt: stamp, trace, root }),
+    { mode: 0o600 },
+  );
+}
+
+it("rechecks the selected turn against the server, excluding every unrelated success", async () => {
+  writeFileSync(config(), JSON.stringify({ capture_images: true, environment: "test" }));
+  const id = await approve("codex");
+  const result = await run(id);
+  expect(result.status).toBe("restart_required");
+  expect(JSON.parse(readFileSync(config(), "utf8"))).toMatchObject({
+    capture_images: true,
+    environment: "test",
+    api_key: secret,
+    host_url: host,
+    enabled: true,
+  });
+  expect(statSync(config()).mode & 0o777).toBe(0o600);
+  const before = paths.length;
+  expect((await status(id)).status).toBe("waiting_for_turn");
+  expect(paths).toHaveLength(before);
+  receipt("codex", id);
+  for (mode of ["missing", "pending", "rate", "other", "project", "child", "bad-url"]) {
+    const r = await status(id);
+    expect(r.status).toBe(
+      ["missing", "pending", "rate"].includes(mode) ? "waiting_for_turn" : "mismatch",
+    );
+    expect(r.trace_url).toBeUndefined();
+  }
+  mode = "";
+  expect(await status(id)).toMatchObject({
+    status: "verified",
+    verified_chat: "original",
+    trace_url: `${host}/app/projects/studio/traces?traceId=${trace}`,
+  });
+  expect(existsSync(join(directory(), `${id}.receipt`))).toBe(false);
+  const reads = paths.length;
+  expect((await run(id)).status).toBe("verified");
+  expect(paths).toHaveLength(reads);
+  expect(keys()).toHaveLength(1);
+  const raw = readFileSync(join(directory(), "codex.json"), "utf8");
+  for (const privateData of [secret, "private input", "private reply", "session-token", "desktop"])
+    expect(raw).not.toContain(privateData);
+});
+it("chooses a project explicitly and resets consent when it changes", async () => {
+  const { attempt, status: phase } = await sessions("connect", {
+    client: "codex",
+    host,
+    json: true,
+  });
+  expect(phase).toBe("needs_project");
+  const choose = (p: string) =>
+    sessions("connect", { attempt, project: p, approve: true, json: true });
+  expect((await choose(project)).status).toBe("needs_consent");
+  expect((await choose(project)).status).toBe("needs_trust");
+  expect((await choose("other")).status).toBe("needs_consent");
+  expect((await sessions("connect", { attempt, cancel: true })).status).toBe("denied");
+  expect((await run(attempt)).status).toBe("denied");
+  expect(keys()).toHaveLength(0);
+  expect(existsSync(config())).toBe(false);
+});
+it("never retries a lost POST response or prints an echoed secret", async () => {
+  mode = "lost";
+  const id = await approve("codex");
+  for (const request of [run, run, status]) {
+    const r = await request(id);
+    expect(r.status).toBe("cleanup_required");
+    expect(r.next).toContain(`sessions-codex-${id}`);
+    expect(JSON.stringify(r)).not.toContain(secret);
+  }
+  expect(keys()).toHaveLength(1);
+  expect(paths.some((p) => p.startsWith("DELETE"))).toBe(false);
+});
+it.each(["MEMBER", "ADMIN"])("handles a failed keychain write as %s", async (member) => {
+  role = member;
+  writeFileSync(join(home, "fail"), "");
+  const id = await approve("claude-code");
+  const r = await run(id);
+  expect(JSON.stringify(r)).not.toContain(secret);
+  expect(r.status).toBe(member === "MEMBER" ? "cleanup_required" : "retry");
+  expect(paths.includes("DELETE /api/v1/public/projects/studio/api-keys/new-id")).toBe(
+    member === "ADMIN",
+  );
+  expect(keys()).toHaveLength(1);
+});
+it("passes only stdin to Claude and labels a marker as selected, never original", async () => {
+  mode = "claude";
+  const id = await approve("claude-code", true);
+  expect((await run(id)).next).toContain(`traceroot-verify-${id}`);
+  expect(readFileSync(join(home, "native-host"), "utf8")).toBe(host);
+  receipt("claude-code", id);
+  expect(await status(id)).toMatchObject({ status: "verified", verified_chat: "selected" });
+});
+it("declines old plugins, key overrides and viewers before minting", async () => {
+  role = "VIEWER";
+  const start = () => sessions("connect", { client: "codex", host, project, json: true });
+  expect((await start()).status).toBe("needs_project");
+  vi.stubEnv("TRACEROOT_CODEX_API_KEY", "existing");
+  expect((await start()).status).toBe("manual_setup");
+  vi.stubEnv("TRACEROOT_CODEX_API_KEY", undefined);
+  rmSync(join(pluginPath("codex"), "session-setup.json"));
+  expect((await start()).status).toBe("manual_setup");
+  expect(keys()).toHaveLength(0);
+});
+it.each(["ingest", "admin"])("never rotates or revokes an existing %s key", async (scope) => {
+  role = "ADMIN";
+  mode = scope;
+  writeFileSync(config(), JSON.stringify({ host_url: host, api_key: secret }));
+  const attempt = await approve("codex");
+  expect((await run(attempt)).status).toBe(scope === "admin" ? "manual_setup" : "restart_required");
+  expect(keys()).toHaveLength(0);
+  expect(paths.some((p) => p.startsWith("DELETE"))).toBe(false);
+});
+it("allows one provisioning request and expires a late receipt", async () => {
+  const id = await approve("codex");
+  const [a, b] = await Promise.allSettled([run(id), run(id)]);
+  expect([a.status, b.status].sort()).toEqual(["fulfilled", "rejected"]);
+  expect(keys()).toHaveLength(1);
+  receipt("codex", id);
+  const state = load("codex");
+  if (!state) throw new Error();
+  save({ ...state, expiresAt: Date.now() - 1 }, "waiting_for_turn");
+  expect((await status(id)).status).toBe("expired");
+});
+
+it.each(["ok", "denied", "expired"])(
+  "restores the same attempt after the browser flow: %s",
+  async (outcome) => {
+    mode = outcome;
+    rmSync(join(home, "credentials.json"));
+    const flow = device.runDeviceFlow;
+    const opened = vi.fn(async () => true);
+    vi.spyOn(device, "runDeviceFlow").mockImplementation((d) =>
+      flow({
+        ...d,
+        openBrowser: opened,
+        sleep: async () => {},
+        writers: { out: { write: () => true }, err: { write: () => true } },
+      }),
+    );
+    const first = await sessions("connect", { client: "codex", host, project, json: true });
+    expect(first.status).toBe("needs_login");
+    const result = await sessions("connect", { attempt: first.attempt, login: true, json: true });
+    expect(result.attempt).toBe(first.attempt);
+    expect(opened).toHaveBeenCalledOnce();
+    expect(result.status).toBe(
+      outcome === "ok" ? "needs_consent" : outcome === "expired" ? "needs_login" : "denied",
+    );
+    expect(existsSync(join(home, "credentials.json"))).toBe(outcome === "ok");
+    expect(keys()).toHaveLength(0);
+  },
+);
+it("does not write a key when the client still disables hooks", async () => {
+  writeFileSync(join(home, "hooks-off"), "");
+  const attempt = await approve("codex");
+  expect((await run(attempt)).status).toBe("needs_trust");
+  expect(keys()).toHaveLength(0);
+});
+it("requires fresh consent when image capture changes mid-setup", async () => {
+  const attempt = await approve("codex");
+  vi.stubEnv("TRACEROOT_CODEX_CAPTURE_IMAGES", "true");
+  expect((await run(attempt)).status).toBe("needs_consent");
+  expect(keys()).toHaveLength(0);
+});
+it("does not copy a stored token to a different auth host or use a project as client storage", async () => {
+  const opts = { client: "codex" as const, host, project, json: true };
+  vi.stubEnv("CODEX_HOME", process.cwd());
+  expect((await sessions("connect", opts)).status).toBe("manual_setup");
+  vi.stubEnv("CODEX_HOME", join(home, ".codex"));
+  expect((await sessions("connect", { ...opts, authHost: `${host}/issuer` })).status).toBe(
+    "needs_login",
+  );
+  expect(paths).toEqual([]);
+});
+
+it("records one start and one verification without personal or trace data", async () => {
+  vi.stubEnv("TRACEROOT_SESSION_SETUP_METRICS", "1");
+  const id = await approve("codex");
+  await run(id);
+  receipt("codex", id);
+  await status(id);
+  await status(id);
+  const log = readFileSync(join(directory(), "stages.jsonl"), "utf8");
+  const events = log
+    .trim()
+    .split("\n")
+    .map((row) => JSON.parse(row));
+  expect(events.filter((e) => e.status === "start")).toHaveLength(1);
+  expect(events.filter((e) => e.status === "verified")).toHaveLength(1);
+  expect(events.at(-1)).toMatchObject({ attempt: id, chat: "original", client: "codex" });
+  for (const field of [session, project, host, home, secret, "user@example.org", trace, root])
+    expect(log).not.toContain(field);
+});
+
+it("verifies after export without waiting inside the connecting turn", async () => {
+  const id = await approve("codex");
+  const bin = fileURLToPath(new URL("../../bin/traceroot.mjs", import.meta.url));
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [bin, "sessions", "connect", "--attempt", id, "--trust-confirmed", "--json"],
+    { cwd: home, env: process.env },
+  );
+  expect(JSON.parse(stdout).status).toBe("restart_required");
+  expect(paths.some((p) => p.includes("/traces/"))).toBe(false);
+  receipt("codex", id);
+  await vi.waitFor(() => expect(load("codex")?.phase).toBe("verified"), { timeout: 4000 });
+  const count = paths.length;
+  expect((await status(id)).trace_url).toContain(trace);
+  expect(paths).toHaveLength(count);
+}, 10000);

@@ -1,0 +1,219 @@
+import { randomBytes } from "node:crypto";
+import {
+  constants,
+  appendFileSync,
+  closeSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { CliError, ExitCode } from "../output.js";
+import { writeFileSecure } from "../util/secureFile.js";
+
+export const clients = ["codex", "claude-code"] as const;
+export type Client = (typeof clients)[number];
+export type Phase =
+  | "start"
+  | "needs_login"
+  | "needs_project"
+  | "needs_consent"
+  | "needs_plugin"
+  | "needs_trust"
+  | "provisioning"
+  | "cleanup_required"
+  | "waiting_for_turn"
+  | "denied"
+  | "expired"
+  | "verified";
+export interface Attempt {
+  client: Client;
+  attempt: string;
+  phase: Phase;
+  host: string;
+  authHost: string;
+  createdAt: number;
+  expiresAt: number;
+  session?: string;
+  project?: string;
+  workspace?: string;
+  account?: string;
+  consentAt?: number;
+  images?: boolean;
+  loginExpired?: boolean;
+  keyName?: string;
+  binding?: string;
+  armedAt?: number;
+  uiBase?: string;
+  verifiedAt?: number;
+  original?: boolean;
+  traceUrl?: string;
+}
+export interface Result {
+  attempt: string;
+  status: Phase | "restart_required" | "manual_setup" | "mismatch" | "retry";
+  next: string;
+  trace_url?: string;
+  verified_chat?: "original" | "selected";
+}
+
+export function fail(message: string): never {
+  throw new CliError(message, ExitCode.usage);
+}
+export function baseUrl(raw: string): string {
+  const invalid =
+    "Use an HTTPS base URL without credentials, query or fragment (HTTP only on loopback).";
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return fail(invalid);
+  }
+  if (
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.protocol !== "https:" &&
+      !(url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)))
+  )
+    fail(invalid);
+  return url.href.replace(/\/+$/, "");
+}
+export function start(client: Client, host: string, authHost: string, fresh?: boolean): Attempt {
+  const createdAt = Date.now();
+  const session =
+    client === "codex" ? process.env.CODEX_THREAD_ID : process.env.CLAUDE_CODE_SESSION_ID;
+  return {
+    client,
+    attempt: randomBytes(16).toString("hex"),
+    phase: "start",
+    host,
+    authHost,
+    session: !fresh && session && /^[a-zA-Z0-9._:-]{1,200}$/.test(session) ? session : undefined,
+    createdAt,
+    expiresAt: createdAt + 30 * 60_000,
+  };
+}
+
+// Refuse project-relative client or login storage, even if explicitly set in
+// the environment. Running setup in a checkout must not add credentials to it.
+export function userStorage(path: string): boolean {
+  if (!isAbsolute(path)) return false;
+  const cwd = process.cwd();
+  if (cwd === homedir()) return true;
+  const rel = relative(cwd, resolve(path));
+  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+}
+
+export function directory(): string {
+  const dir = join(homedir(), ".config", "traceroot", "session-setup");
+  if (!userStorage(dir)) fail("Use a private home directory outside this project.");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(dir);
+  if (
+    !stat.isDirectory() ||
+    (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))
+  ) {
+    fail("Check permissions on ~/.config/traceroot/session-setup. It must be a private directory.");
+  }
+  return dir;
+}
+
+function filename(client: Client): string {
+  return join(directory(), `${client}.json`);
+}
+export function load(client: Client): Attempt | undefined {
+  const file = filename(client);
+  try {
+    const stat = lstatSync(file);
+    if (!stat.isFile() || (process.getuid && (stat.uid !== process.getuid() || stat.mode & 0o077)))
+      throw new Error();
+    const a: Attempt = JSON.parse(readFileSync(file, "utf8"));
+    if (
+      a.client !== client ||
+      !/^[a-f0-9]{32}$/.test(a.attempt) ||
+      !Number.isFinite(a.expiresAt) ||
+      baseUrl(a.host) !== a.host ||
+      baseUrl(a.authHost) !== a.authHost
+    )
+      throw new Error();
+    return a;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    fail("Cannot read private session setup state. Check permissions before retrying.");
+  }
+}
+export function clientFor(id: string): Client {
+  if (/^[a-f0-9]{32}$/.test(id)) {
+    for (const client of clients) if (load(client)?.attempt === id) return client;
+  }
+  fail("Unknown attempt. Start a new sessions connect.");
+}
+
+// Optional local staging measurements. Never serialize the attempt state,
+// displayed next action, paths, identifiers from a client or response bodies.
+export function stage(
+  client: Client,
+  attempt: string,
+  status: Result["status"] | "login_expired",
+  chat?: Result["verified_chat"],
+): void {
+  if (process.env.TRACEROOT_SESSION_SETUP_METRICS !== "1") return;
+  try {
+    const log = openSync(
+      join(directory(), "stages.jsonl"),
+      constants.O_APPEND | constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW,
+      0o600,
+    );
+    try {
+      appendFileSync(log, `${JSON.stringify({ client, attempt, status, chat, at: Date.now() })}\n`);
+    } finally {
+      closeSync(log);
+    }
+  } catch {
+    /* Measurements cannot block setup. */
+  }
+}
+
+export function save(a: Attempt, phase: Phase): void {
+  const changed = phase !== a.phase || phase === "start";
+  a.phase = phase;
+  writeFileSecure(filename(a.client), JSON.stringify(a));
+  if (changed)
+    stage(
+      a.client,
+      a.attempt,
+      phase,
+      phase === "verified" ? (a.original ? "original" : "selected") : undefined,
+    );
+}
+export function stop(a: Attempt, phase: "verified" | "denied" | "expired"): void {
+  a.binding = undefined;
+  a.session = undefined;
+  a.account = undefined;
+  if (phase !== "verified") a.traceUrl = undefined;
+  save(a, phase);
+  for (const suffix of [".receipt", ".turn"])
+    rmSync(join(directory(), a.attempt + suffix), { force: true });
+}
+export async function locked<T>(client: Client, action: () => Promise<T>): Promise<T> {
+  const lock = `${filename(client)}.lock`;
+  try {
+    writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
+  } catch {
+    throw new CliError(
+      `Session setup is busy. If interrupted, check the PID in ${lock} before removing that lock.`,
+      ExitCode.conflict,
+    );
+  }
+  try {
+    return await action();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
