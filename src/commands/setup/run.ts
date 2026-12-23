@@ -16,13 +16,14 @@
  * module, or anything under `../../setup/` that renders — see
  * `tests/cli.node-floor.test.ts`, which walks the graph and fails if it does.
  */
+import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import { loadOptionalEnvFileFromDisk } from "../../config/envFile.js";
 import { configPath, loadConfigOrThrow } from "../../config/manager.js";
 import type { ResolvedAuth } from "../../config/resolve.js";
 import { type Context, type ContextDeps, type GlobalOptions, buildContext } from "../../context.js";
-import { type Writers, defaultWriters } from "../../output.js";
+import { CliError, ExitCode, type Writers, defaultWriters } from "../../output.js";
 import { relativeToRoot, serviceArtifactDir } from "../../setup/artifacts.js";
 import {
   clearCheckpoint,
@@ -34,6 +35,7 @@ import {
   writeCheckpoint,
 } from "../../setup/checkpoint.js";
 import { integrationsNotice, skippedTraceNotice, tracesNotice } from "../../setup/ending.js";
+import { chooseCredentialEnvFile } from "../../setup/envWrite.js";
 import type { SetupError } from "../../setup/errors.js";
 import {
   STAGE_LABELS,
@@ -252,6 +254,16 @@ export async function runSetup(deps: RunSetupDeps): Promise<SetupResult> {
   // because `--resume` has to read the checkpoint before any stage has run, and
   // the checkpoint now lives with the credential rather than at the root.
   const artifactDir = serviceArtifactDir({ root, cwd: deps.cwd, service: flags.service });
+  // Before a key is minted, not after: the stage that writes the key comes later.
+  if (artifactDir === deps.cwd) {
+    const envFile = join(artifactDir, chooseCredentialEnvFile(artifactDir).name);
+    if (statSync(envFile, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new CliError(
+        `${envFile} is a directory, so setup can't save the API key there; create an empty .env.local beside it and rerun`,
+        ExitCode.usage,
+      );
+    }
+  }
   // Opened before anything else runs, so the sign-in link and the verification
   // code are already inside the frame rather than loose above it. `--json` gets
   // no chrome at all.
