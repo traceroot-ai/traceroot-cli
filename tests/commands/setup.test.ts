@@ -1,5 +1,13 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -372,6 +380,50 @@ describe("the line that closes the wizard", () => {
 });
 
 describe("runSetup", () => {
+  it("stops before any stage when .env is a directory", async () => {
+    mkdirSync(join(dir, ".env"));
+    const { writers, err } = makeWriters();
+    const process = fakeRunProcess({});
+
+    await expect(
+      runSetup({
+        ctx: ctxWith(),
+        cwd: dir,
+        flags: defaultFlags({ agent: "claude" }),
+        writers,
+        canPrompt: false,
+        setupDeps: makeDeps({ auth: authWithKey(), runProcess: process.run }),
+      }),
+    ).rejects.toThrow(/\.env is a directory.*\.env\.local/);
+
+    expect(process.runs).toEqual([]);
+    expect(err.data).toBe("");
+  });
+
+  it("writes to .env.local when .env is a directory", async () => {
+    mkdirSync(join(dir, ".env"));
+    writeFileSync(join(dir, ".env.local"), "");
+    writeFileSync(join(dir, "pyproject.toml"), '[project]\ndependencies = ["pytest"]\n');
+    writeFileSync(join(dir, "main.py"), "x = 1\n");
+    const { writers } = makeWriters();
+
+    const result = await runSetup({
+      ctx: ctxWith(),
+      cwd: dir,
+      flags: defaultFlags({ agent: "claude" }),
+      writers,
+      canPrompt: false,
+      setupDeps: makeDeps({
+        auth: authWithKey(),
+        traces: [traceRow()],
+        runProcess: fakeRunProcess({ gitStatus: ["", " M main.py"] }).run,
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(dir, ".env.local"), "utf8")).toContain("TRACEROOT_API_KEY=");
+  });
+
   it("persists a checkpoint and reports the trace", async () => {
     writeFileSync(join(dir, "pyproject.toml"), '[project]\ndependencies = ["pytest"]\n');
     writeFileSync(join(dir, "main.py"), "x = 1\n");
@@ -903,7 +955,6 @@ describe("the hosts a --handoff run resolves", () => {
     expect(run.context.auth.hostUrl).toEqual({ value: REPO, source: "auto-env-file" });
     expect(run.hostsSetAside).toBeUndefined();
   });
-
   it("resolves the two approved hand-backs exactly as before, and says nothing", () => {
     // Cloud: the page omits --host, because the hosted product is the default.
     const cloud = setupContext({ handoff: CODE }, hermetic);
