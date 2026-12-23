@@ -1,6 +1,7 @@
 import { type Dirent, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { PackageManager } from "../repo/detect.js";
+import { slashPath } from "../util/slashPath.js";
 import type { DetectedService, DetectedStack, StackLanguage } from "./types.js";
 
 /**
@@ -332,7 +333,7 @@ function nodeService(dir: string, repoRoot: string): DetectedService | null {
   if (pkg === null) {
     return null;
   }
-  const relPath = relative(repoRoot, dir) || ".";
+  const relPath = slashPath(relative(repoRoot, dir)) || ".";
   const evidence = [`package.json in ${relPath}`];
 
   const isTypeScript = existsSync(join(dir, "tsconfig.json"));
@@ -397,7 +398,7 @@ function pythonService(dir: string, repoRoot: string): DetectedService | null {
   if (pyproject === null && requirements === null) {
     return null;
   }
-  const relPath = relative(repoRoot, dir) || ".";
+  const relPath = slashPath(relative(repoRoot, dir)) || ".";
   const evidence = [
     pyproject !== null ? `pyproject.toml in ${relPath}` : `requirements.txt in ${relPath}`,
   ];
@@ -898,11 +899,12 @@ export function detectStack(root: string, options: DetectStackOptions = {}): Det
 
   let candidates = services;
 
-  // `--service` as a repo-relative path: `./api/` and `api` name one directory.
+  // `--service` as a repo-relative path: `./api/` and `api` name one directory,
+  // and so does `.\api\`, which is how Windows shells complete it.
   const wanted =
     options.service === undefined
       ? undefined
-      : options.service.replace(/^\.\//, "").replace(/\/+$/, "") || ".";
+      : slashPath(options.service).replace(/^\.\//, "").replace(/\/+$/, "") || ".";
   if (wanted !== undefined) {
     candidates = candidates.filter((s) => s.path === wanted);
   }

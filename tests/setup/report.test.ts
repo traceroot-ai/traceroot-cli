@@ -11,13 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_HOST } from "../../src/commands/constants.js";
-import {
-  REPORT_PATH,
-  renderSetupReport,
-  slashPath,
-  writeSetupReport,
-} from "../../src/setup/report.js";
+import { REPORT_PATH, renderSetupReport, writeSetupReport } from "../../src/setup/report.js";
 import type { ApplicationKeyLocation, SetupContext } from "../../src/setup/types.js";
+import { slashPath } from "../../src/util/slashPath.js";
 
 /** Only the fields the report reads; everything else is unreachable from here. */
 function ctx(overrides: Record<string, unknown> = {}): SetupContext {
