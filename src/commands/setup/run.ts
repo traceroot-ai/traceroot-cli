@@ -522,7 +522,7 @@ export function setupContext(
  */
 export interface SetupCommandDeps {
   context?: SetupContextDeps;
-  setupDeps?: (auth: ResolvedAuth) => SetupDeps;
+  setupDeps?: (auth: ResolvedAuth, timeoutMs: number) => SetupDeps;
   writers?: Writers;
   cwd?: string;
 }
@@ -567,7 +567,7 @@ export async function runSetupCommand(
     cwd: deps.cwd ?? process.cwd(),
     flags,
     writers: deps.writers ?? defaultWriters,
-    setupDeps: { ...(deps.setupDeps ?? defaultSetupDeps)(ctx.auth), hostsSetAside },
+    setupDeps: { ...(deps.setupDeps ?? defaultSetupDeps)(ctx.auth, ctx.timeoutMs), hostsSetAside },
     canPrompt: canPrompt({
       json,
       noInput,
