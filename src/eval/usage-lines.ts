@@ -64,8 +64,7 @@ function runPricing(usage: PricedUsage | null): RunPricing {
  * of the traces processed so far. Nor is a cost it does have said to be final: more of a trace can
  * arrive after TraceRoot first priced it. A run TraceRoot has no trace for can't be priced, and the
  * summary says so rather than print a cost of $0. A run that wasn't read, or whose read failed or
- * found no `usage`, as an older server's doesn't, gets no promise of a cost: only that TraceRoot
- * adds cost and token use once it has processed the traces, which every server does.
+ * found no `usage`, as an older server's doesn't, has no server cost breakdown available to print.
  */
 export function pricedLines(
   uploaded: SavedEvaluation[],
@@ -86,7 +85,7 @@ export function pricedLines(
   );
   // These speak for every command above, so they're only for when no run's table has its cost.
   if (listed.length === uploaded.length && runs.every(({ state }) => state === "not_read")) {
-    return prose("TraceRoot adds cost and token use once it has processed the traces.");
+    return prose("This report has no cost breakdown.");
   }
   if (listed.length === uploaded.length && runs.every(({ state }) => state === "processing")) {
     return prose(

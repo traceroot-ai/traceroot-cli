@@ -2228,9 +2228,8 @@ describe("evals run --upload", () => {
         "  traceroot evals run x_eval.py --baseline run_first",
         "To read the uploaded run from the terminal:",
         "  traceroot evals runs get evr_stub_1",
-        // The stub's run read has no usage, as an older host's, so the summary says only where the
-        // cost shows.
-        "TraceRoot adds cost and token use once it has processed the traces.",
+        // The stub's run read has no usage, as an older host's, so the summary reports the missing breakdown.
+        "This report has no cost breakdown.",
         "",
       ].join("\n"),
     );
@@ -3038,7 +3037,7 @@ describe("evals run --upload", () => {
     expect(run.status).toBe(0);
     expect(asked()).toEqual([WHOAMI]);
     expect(run.stdout).toContain(
-      "TraceRoot adds cost and token use once it has processed the traces.\n",
+      "This report has no cost breakdown.\n",
     );
   });
 
@@ -3058,9 +3057,7 @@ describe("evals run --upload", () => {
 
     expect(human.status).toBe(18);
     expect(human.stdout).toContain("Regression check: failed\n");
-    expect(human.stdout).toContain(
-      "TraceRoot adds cost and token use once it has processed the traces.\n",
-    );
+    expect(human.stdout).toContain("This report has no cost breakdown.\n");
     expect(machine.status).toBe(18);
     expect(json(machine.stdout)).toMatchObject({
       outcome: "regressed",
@@ -3138,7 +3135,7 @@ describe("evals run --upload", () => {
     expect(status).toBe(18);
     const text = stripVTControlCharacters(out.data);
     expect(text).toContain("Regression check: failed\n");
-    expect(text).toContain("TraceRoot adds cost and token use once it has processed the traces.\n");
+    expect(text).toContain("This report has no cost breakdown.\n");
     expect(listeners()).toEqual(before);
   });
 

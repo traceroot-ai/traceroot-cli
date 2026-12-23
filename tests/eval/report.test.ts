@@ -1769,7 +1769,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     scorers: unavailable,
     combined: unavailable,
   });
-  const NEUTRAL_ONE = "TraceRoot adds cost and token use once it has processed the traces.\n";
+  const NEUTRAL_ONE = "This report has no cost breakdown.\n";
 
   /** One uploaded run per name, `evr_<n>` in order, with what the read found for each. */
   function uploadedRuns(
@@ -2018,7 +2018,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
   it.each([
     { found: "a read that failed or found no usage", priced: new Map([["evr_1", null]]) },
     { found: "a run that wasn't read", priced: new Map<string, PricedUsage | null>() },
-  ])("says only where the cost shows for $found", ({ priced }) => {
+  ])("reports the missing cost breakdown for $found", ({ priced }) => {
     const text = summary(uploadedRuns(["agent"], priced));
 
     expect(text).toContain(`${READ_ONE}${NEUTRAL_ONE}`);
@@ -2149,11 +2149,11 @@ describe("renderSummary's priced cost for an uploaded run", () => {
       ]),
     },
     { found: "runs that weren't read", priced: null },
-  ])("says only where the costs show when several runs have $found", ({ priced }) => {
+  ])("reports the missing cost breakdown when several runs have $found", ({ priced }) => {
     const text = summary(uploadedRuns(["agent", "judge"], priced));
 
     expect(text).toContain(
-      "  traceroot evals runs get evr_2\nTraceRoot adds cost and token use once it has processed the traces.\n",
+      "  traceroot evals runs get evr_2\nThis report has no cost breakdown.\n",
     );
     expect(text).not.toContain("Priced by TraceRoot");
     expect(text).not.toContain("still pricing");
@@ -2265,7 +2265,7 @@ describe.each(LANGUAGES)(
 
     const READ_ONE =
       "To read the uploaded run from the terminal:\n  traceroot evals runs get evr_1\n";
-    const NEUTRAL_ONE = "TraceRoot adds cost and token use once it has processed the traces.\n";
+    const NEUTRAL_ONE = "This report has no cost breakdown.\n";
     const LOWER_BOUND =
       "  A figure followed by (n of m calls) leaves out the other calls, so it's a lower bound.\n";
     const SO_FAR =

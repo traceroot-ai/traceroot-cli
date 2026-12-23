@@ -526,8 +526,7 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
   when the SDK doesn't record usage, gets the cost after the command that reads
   it, as `evals runs get` prints it. A run whose read failed, timed out or found
   no `usage` (the server doesn't report the cost), and a run that wasn't read,
-  such as an interrupted one, say only that TraceRoot adds cost and token use
-  once it has processed the traces. Ctrl+C, SIGTERM or SIGHUP during the wait
+  such as an interrupted one, say that this report has no cost breakdown. Ctrl+C, SIGTERM or SIGHUP during the wait
   skips it, since the run has already finished, and the exit code stays the
   run's own, not 130, 143 or 129. The read never changes the regression check or
   the exit code.
