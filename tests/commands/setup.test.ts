@@ -955,6 +955,7 @@ describe("the hosts a --handoff run resolves", () => {
     expect(run.context.auth.hostUrl).toEqual({ value: REPO, source: "auto-env-file" });
     expect(run.hostsSetAside).toBeUndefined();
   });
+
   it("resolves the two approved hand-backs exactly as before, and says nothing", () => {
     // Cloud: the page omits --host, because the hosted product is the default.
     const cloud = setupContext({ handoff: CODE }, hermetic);
