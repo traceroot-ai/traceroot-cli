@@ -3036,9 +3036,7 @@ describe("evals run --upload", () => {
 
     expect(run.status).toBe(0);
     expect(asked()).toEqual([WHOAMI]);
-    expect(run.stdout).toContain(
-      "This report has no cost breakdown.\n",
-    );
+    expect(run.stdout).toContain("This report has no cost breakdown.\n");
   });
 
   it("keeps the exit code and the verdict when reading the cost times out", async () => {
