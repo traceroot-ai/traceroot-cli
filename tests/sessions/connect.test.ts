@@ -41,7 +41,7 @@ function fixture(client: Client) {
   mkdirSync(join(path, "hooks"), { recursive: true });
   writeFileSync(
     join(path, "session-setup.json"),
-    JSON.stringify({ client, protocol: 1, capture: "submitted-turns" }),
+    JSON.stringify({ client, protocol: 2, capture: "submitted-turns" }),
   );
   writeFileSync(
     join(path, "hooks/hooks.json"),
@@ -174,7 +174,14 @@ beforeEach(async () => {
             name: mode === "claude" ? "Claude Code Turn" : "Codex Turn",
             parent_span_id: mode === "child" ? "child" : null,
             span_start_time: time,
-            span_end_time: mode === "pending" ? null : time,
+            span_end_time:
+              mode === "pending"
+                ? null
+                : mode === "refresh"
+                  ? new Date().toISOString()
+                  : mode === "future"
+                    ? new Date(Date.now() + 60000).toISOString()
+                    : time,
           },
         ],
       });
@@ -196,7 +203,7 @@ afterEach(() => {
 });
 
 const keys = () => paths.filter((p) => p.startsWith("POST ") && p.endsWith("api-keys"));
-const status = (attempt: string) => sessions("status", { attempt, wait: false, json: true });
+const status = (attempt: string) => sessions("status", { attempt, json: true });
 const run = (attempt: string) => sessions("connect", { attempt, trustConfirmed: true, json: true });
 async function approve(client: Client, fresh = false) {
   const first = await sessions("connect", {
@@ -233,7 +240,16 @@ function receipt(client: Client, attempt: string) {
   });
   writeFileSync(
     `${path}.receipt`,
-    JSON.stringify({ client, attempt, session, turn: "t", sentAt: stamp, trace, root }),
+    JSON.stringify({
+      client,
+      attempt,
+      session,
+      turn: "t",
+      startedAt: stamp,
+      sentAt: stamp,
+      trace,
+      root,
+    }),
     { mode: 0o600 },
   );
 }
@@ -276,6 +292,21 @@ it("rechecks the selected turn against the server, excluding every unrelated suc
   const raw = readFileSync(join(directory(), "codex.json"), "utf8");
   for (const privateData of [secret, "private input", "private reply", "session-token", "desktop"])
     expect(raw).not.toContain(privateData);
+});
+it("accepts a later Codex finalization only for the same root and exact start time", async () => {
+  const id = await approve("codex");
+  await run(id);
+  receipt("codex", id);
+  const file = join(directory(), `${id}.receipt`);
+  const original = readFileSync(file, "utf8");
+  const r = JSON.parse(original);
+  mode = "future";
+  expect((await status(id)).status).toBe("mismatch");
+  mode = "refresh";
+  writeFileSync(file, JSON.stringify({ ...r, startedAt: r.startedAt - 1 }));
+  expect((await status(id)).status).toBe("mismatch");
+  writeFileSync(file, original);
+  expect((await status(id)).status).toBe("verified");
 });
 it("chooses a project explicitly and resets consent when it changes", async () => {
   const { attempt, status: phase } = await sessions("connect", {
@@ -333,6 +364,11 @@ it("declines old plugins, key overrides and viewers before minting", async () =>
   vi.stubEnv("TRACEROOT_CODEX_API_KEY", "existing");
   expect((await start()).status).toBe("manual_setup");
   vi.stubEnv("TRACEROOT_CODEX_API_KEY", undefined);
+  writeFileSync(
+    join(pluginPath("codex"), "session-setup.json"),
+    JSON.stringify({ client: "codex", protocol: 1, capture: "submitted-turns" }),
+  );
+  expect((await start()).status).toBe("manual_setup");
   rmSync(join(pluginPath("codex"), "session-setup.json"));
   expect((await start()).status).toBe("manual_setup");
   expect(keys()).toHaveLength(0);
@@ -427,19 +463,32 @@ it("records one start and one verification without personal or trace data", asyn
     expect(log).not.toContain(field);
 });
 
-it("verifies after export without waiting inside the connecting turn", async () => {
+it("uses plugins setup and checks once per plugins status invocation", async () => {
   const id = await approve("codex");
   const bin = fileURLToPath(new URL("../../bin/traceroot.mjs", import.meta.url));
-  const { stdout } = await promisify(execFile)(
-    process.execPath,
-    [bin, "sessions", "connect", "--attempt", id, "--trust-confirmed", "--json"],
-    { cwd: home, env: process.env },
-  );
-  expect(JSON.parse(stdout).status).toBe("restart_required");
-  expect(paths.some((p) => p.includes("/traces/"))).toBe(false);
+  async function invoke(...args: string[]) {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [bin, "plugins", ...args, "--attempt", id, "--json"],
+      { cwd: home, env: process.env },
+    );
+    return JSON.parse(stdout);
+  }
+  expect((await invoke("setup", "codex", "--trust-confirmed")).status).toBe("restart_required");
+  expect(load("codex")?.verifier?.bin).toBe(bin);
+  await expect(
+    sessions("connect", { client: "claude-code", attempt: id, json: true }),
+  ).rejects.toThrow(/match the client/);
+  const checks = () => paths.filter((p) => p.includes("/traces/")).length;
+  expect((await invoke("status")).status).toBe("waiting_for_turn");
+  expect(checks()).toBe(0);
   receipt("codex", id);
-  await vi.waitFor(() => expect(load("codex")?.phase).toBe("verified"), { timeout: 4000 });
-  const count = paths.length;
+  mode = "missing";
+  expect((await invoke("status")).status).toBe("waiting_for_turn");
+  expect(checks()).toBe(1);
+  mode = "ok";
+  expect((await invoke("status")).trace_url).toContain(trace);
+  expect(checks()).toBe(2);
   expect((await status(id)).trace_url).toContain(trace);
-  expect(paths).toHaveLength(count);
+  expect(checks()).toBe(2);
 }, 10000);

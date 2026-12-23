@@ -47,6 +47,8 @@ export interface Attempt {
   loginExpired?: boolean;
   keyName?: string;
   binding?: string;
+  // The plugin must never resolve a verifier from the working directory or PATH.
+  verifier?: { node: string; bin: string; credentials: string; signature: string };
   armedAt?: number;
   uiBase?: string;
   verifiedAt?: number;
@@ -152,7 +154,7 @@ export function clientFor(id: string): Client {
   if (/^[a-f0-9]{32}$/.test(id)) {
     for (const client of clients) if (load(client)?.attempt === id) return client;
   }
-  fail("Unknown attempt. Start a new sessions connect.");
+  fail("Unknown attempt. Run traceroot plugins setup <client> again.");
 }
 
 // Optional local staging measurements. Never serialize the attempt state,
@@ -194,11 +196,12 @@ export function save(a: Attempt, phase: Phase): void {
 }
 export function stop(a: Attempt, phase: "verified" | "denied" | "expired"): void {
   a.binding = undefined;
+  a.verifier = undefined;
   a.session = undefined;
   a.account = undefined;
   if (phase !== "verified") a.traceUrl = undefined;
   save(a, phase);
-  for (const suffix of [".receipt", ".turn"])
+  for (const suffix of [".receipt", ".turn", ".retry", ".claimed"])
     rmSync(join(directory(), a.attempt + suffix), { force: true });
 }
 export async function locked<T>(client: Client, action: () => Promise<T>): Promise<T> {

@@ -50,7 +50,7 @@ function checkCapability(client: Client, path: string): boolean {
     | undefined;
   return (
     manifest.client === client &&
-    manifest.protocol === 1 &&
+    manifest.protocol === 2 &&
     manifest.capture === "submitted-turns" &&
     Array.isArray(hooks?.UserPromptSubmit) &&
     hooks.UserPromptSubmit.length > 0 &&

@@ -32,13 +32,12 @@ export interface SessionOptions extends GlobalOptions {
   install?: boolean;
   trustConfirmed?: boolean;
   cancel?: boolean;
-  wait?: boolean;
 }
 function label(text: string): string {
   return text.replace(/\p{C}/gu, " ").slice(0, 150);
 }
 function resume(a: Attempt): string {
-  return `traceroot sessions connect --attempt ${a.attempt}`;
+  return `traceroot plugins setup ${a.client} --attempt ${a.attempt}`;
 }
 function pause(a: Attempt, phase: Phase, next: string): Result {
   save(a, phase);
@@ -219,7 +218,7 @@ export async function sessions(
     fail("Session setup requires account login. Omit --env-file and --api-key.");
   const client = flags.attempt ? clientFor(flags.attempt) : flags.client;
   if (!client || !clients.includes(client) || (flags.client && flags.client !== client))
-    fail("Choose --client codex or --client claude-code.");
+    fail("Choose codex or claude-code and match the client used for this attempt.");
   const timeoutMs = resolveTimeoutMs(flags.timeout, process.env);
   const result = await locked(client, async (): Promise<Result> => {
     const last = load(client);
@@ -255,14 +254,13 @@ export async function sessions(
                 return user?.id === last.account ? user?.provider : undefined;
               },
               timeoutMs,
-              flags.wait !== false,
             ),
           );
         } catch {
           return {
             status: "retry",
             attempt: last.attempt,
-            next: `Check the connection and retry traceroot sessions status --attempt ${last.attempt}`,
+            next: `Check the connection and retry traceroot plugins status --attempt ${last.attempt}`,
           };
         }
       }

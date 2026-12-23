@@ -76,10 +76,10 @@ describe("buildProgram", () => {
     }
   });
 
-  it("limits sessions to setup and verification", () => {
+  it("limits plugins to setup and verification", () => {
     const program = buildProgram();
-    const group = program.commands.find((cmd) => cmd.name() === "sessions");
-    expect(group?.commands.map((cmd) => cmd.name())).toEqual(["connect", "status"]);
+    const group = program.commands.find((cmd) => cmd.name() === "plugins");
+    expect(group?.commands.map((cmd) => cmd.name())).toEqual(["setup", "status"]);
   });
 
   it("registers top-level commands in the fixed help order", () => {
@@ -104,7 +104,7 @@ describe("buildProgram", () => {
       "sql",
       "datasets",
       "evals",
-      "sessions",
+      "plugins",
       "skills",
       "instrument",
       "doctor",

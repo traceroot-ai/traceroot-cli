@@ -6,7 +6,7 @@ import { registerEvalsRun } from "./evals-run.js";
 import { registerInstrument } from "./instrument.js";
 import { registerLogin } from "./login.js";
 import { registerLogout } from "./logout.js";
-import { registerSessions } from "./sessions.js";
+import { registerPlugins } from "./plugins.js";
 import { registerSetup } from "./setup.js";
 import { registerSkills } from "./skills.js";
 import { registerStatus } from "./status.js";
@@ -35,7 +35,7 @@ export function registerCommands(program: Command, deps: RegistryDeps = {}): voi
   // Beside the platform reads (`evals list`, `evals runs`), against the real
   // GROUPS: a test that registers its own groups needn't know about this one.
   registerEvalsRun(ensureGroup(program, "evals"));
-  registerSessions(ensureGroup(program, "sessions", { sessions: "Connect coding sessions" }));
+  registerPlugins(ensureGroup(program, "plugins", { plugins: "Connect coding sessions" }));
   registerSkills(program);
   registerInstrument(program);
   registerDoctor(program);

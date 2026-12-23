@@ -1,7 +1,9 @@
 import { createHmac } from "node:crypto";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createApiClient } from "../api/client.js";
 import type { CreatedApiKey, SetupApi } from "../api/setup.js";
+import { credentialsPath } from "../auth/credentials.js";
 import { writeFileSecure } from "../util/secureFile.js";
 import { noRedirect } from "./account.js";
 import { type Plugin, configure } from "./plugins.js";
@@ -79,11 +81,34 @@ export async function provision(
     if (created) writeFileSecure(pin, "");
     configure(a.client, a.host, key, plugin);
     a.armedAt = Date.now();
+    // Only a saved account can verify non-interactively. Bind the exact
+    // executable and login file to this attempt, never the account token.
+    if (!process.env.TRACEROOT_TOKEN) {
+      const node = process.execPath;
+      const bin = fileURLToPath(new URL("../../bin/traceroot.mjs", import.meta.url));
+      const credentials = credentialsPath();
+      const signature = createHmac("sha256", key)
+        .update(
+          [
+            "verify-v2",
+            a.binding,
+            a.session ?? "",
+            a.armedAt,
+            a.expiresAt,
+            node,
+            bin,
+            credentials,
+          ].join("\0"),
+        )
+        .digest("hex");
+      a.verifier = { node, bin, credentials, signature };
+    }
     save(a, "waiting_for_turn");
     if (created) writeFileSecure(pin, a.host);
     return pending(a, true);
   } catch {
     a.binding = undefined;
+    a.verifier = undefined;
     if (existing) {
       save(a, "needs_trust");
       return {
