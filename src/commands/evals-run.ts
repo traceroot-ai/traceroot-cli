@@ -16,7 +16,8 @@
  * 5. the comparison;
  * 6. for an uploaded run, one read of the cost TraceRoot priced it at and its run number, after the
  *    runner has exited and the report is built, bounded at 3 seconds, and cut short by Ctrl+C (see
- *    {@link readUploaded}).
+ *    {@link readUploaded}). The command then exits as soon as its output is written, since a read
+ *    cut off while it connects would keep the process open for seconds more.
  *
  * Everything that comes from the run or the lookup is printed through `clean()`, so an escape
  * sequence in an evaluation name, a case id or a runner's message can't act on the terminal.
@@ -66,6 +67,7 @@ import {
   ExitCode,
   type Writers,
   defaultWriters,
+  exitOnceWritten,
   logProgress,
   reportError,
   writeJson,
@@ -123,8 +125,8 @@ export interface UploadAccess {
    */
   readFlags: string[];
   /**
-   * Whether the command that opens an uploaded run must name the project: it must unless the CLI
-   * here would read the run with the upload key (see {@link readNeedsProject}).
+   * Whether the command that opens an uploaded run must name the project: it must when the CLI
+   * here would read the run under a login (see {@link readNeedsProject}).
    */
   readNeedsProject: boolean;
 }
@@ -185,7 +187,7 @@ export function registerEvalsRun(evals: Command): void {
     .addHelpText("after", HELP)
     .action(
       async (file: string, opts: { baseline?: string; upload?: boolean }, command: Command) => {
-        process.exitCode = await runEvalsRun({
+        const code = await runEvalsRun({
           file,
           baseline: opts.baseline,
           json: command.optsWithGlobals().json === true,
@@ -194,6 +196,10 @@ export function registerEvalsRun(evals: Command): void {
           env: process.env,
           writers: defaultWriters,
         });
+        process.exitCode = code;
+        if (opts.upload === true) {
+          exitOnceWritten(code);
+        }
       },
     );
 }
@@ -206,43 +212,71 @@ function uploadAccess(command: Command): UploadAccess {
   const context = contextFromCommand(command);
   const key = apiKeyFromCommand(command);
   const host = context.auth.hostUrl;
+  const repeatsEnvFile = key.source === "env-file" || host.source === "env-file";
+  const envFile = command.optsWithGlobals().envFile as string | undefined;
+  // The command that opens the run reads nothing from an env file it doesn't repeat, not even a
+  // login that outranks what's set here.
+  const { credential } = repeatsEnvFile
+    ? context.auth
+    : contextFromCommand(command, { loadEnvFile: () => ({}) }).auth;
   return {
     apiKey: key.value,
     host: host.value ?? DEFAULT_HOST,
     timeoutMs: context.timeoutMs,
-    readFlags: readFlags(key.source, host, command.optsWithGlobals().envFile as string | undefined),
-    readNeedsProject: readNeedsProject(context.auth.credential),
+    readFlags: readFlags(
+      key.source,
+      host,
+      repeatsEnvFile ? envFile : undefined,
+      readsWithAnotherKey(credential, key),
+    ),
+    readNeedsProject: readNeedsProject(credential, key),
   };
 }
 
 /**
- * Whether the command that opens an uploaded run must name the project: it must unless the CLI
- * here would read the run with the upload key. The credential it would read with is the upload key
- * whenever it is an API key, since the CLI ranks the keys alike for both. A browser login or
- * `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and a read
- * under a login needs a project.
+ * Whether the command that opens an uploaded run must name the project: it must when the CLI here
+ * would read the run under a browser login or a session in `TRACEROOT_TOKEN`, which outranks
+ * `TRACEROOT_API_KEY`, the config file's key and `./.env`'s; a read under a login needs a project.
+ * A read under the upload key needs none, and neither does one under another API key, which
+ * `TRACEROOT_TOKEN` can hold: the command then asks for the upload key
+ * ({@link readsWithAnotherKey}).
  */
-function readNeedsProject(credential: ResolvedCredential): boolean {
-  return credential.kind !== "api-key";
+function readNeedsProject(credential: ResolvedCredential, uploadKey: ResolvedField): boolean {
+  return credential.value !== uploadKey.value && credential.kind !== "api-key";
+}
+
+/**
+ * Whether the CLI here would read the run with an API key other than the upload key, as when
+ * `TRACEROOT_TOKEN` holds one. Such a key reads its own project whatever `--project` says, so the
+ * command that opens the run has to ask for the upload key.
+ */
+function readsWithAnotherKey(credential: ResolvedCredential, uploadKey: ResolvedField): boolean {
+  return credential.kind === "api-key" && credential.value !== uploadKey.value;
 }
 
 /**
  * The flags a later command needs to read an uploaded run from the same host with the same key.
  * Only a flag holds for this command alone, so only the flags that gave the key or the host are
- * repeated: `--host` and `--env-file` as given, and `--api-key <key>` for a key given with
+ * repeated: `--host` and `envFile` as given, and `--api-key <key>` for a key given with
  * `--api-key`, which is never printed. A key or host from the environment, the config file or
- * `./.env` reaches the later command the same way. Whether it also needs `--project` depends on the
- * credential, not on these flags (see {@link readNeedsProject}).
+ * `./.env` reaches the later command the same way, unless another key outranks it there
+ * ({@link readsWithAnotherKey}), which `--api-key <key>` settles too. Whether it also needs
+ * `--project` depends on the credential, not on these flags (see {@link readNeedsProject}).
  */
-function readFlags(key: AuthSource, host: ResolvedField, envFile: string | undefined): string[] {
+function readFlags(
+  key: AuthSource,
+  host: ResolvedField,
+  envFile: string | undefined,
+  anotherKey: boolean,
+): string[] {
   const flags: string[] = [];
   if (host.source === "flag" && host.value !== undefined) {
     flags.push(`--host ${shellWord(host.value)}`);
   }
-  if ((key === "env-file" || host.source === "env-file") && envFile !== undefined) {
+  if (envFile !== undefined) {
     flags.push(`--env-file ${shellWord(envFile)}`);
   }
-  if (key === "flag") {
+  if (key === "flag" || anotherKey) {
     flags.push("--api-key <key>");
   }
   return flags;

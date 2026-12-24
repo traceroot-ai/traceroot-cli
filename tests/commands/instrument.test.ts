@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runInstrument } from "../../src/commands/instrument.js";
 import { CliError, type Writers } from "../../src/output.js";
 import type { RepoDetection } from "../../src/repo/detect.js";
+import { withoutForcedColor } from "../helpers/plainColor.js";
 import { StringSink } from "../helpers/stringSink.js";
+
+withoutForcedColor();
 
 let cwd: string;
 

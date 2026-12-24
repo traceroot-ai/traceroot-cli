@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import type { FindingDetail } from "../../api/client.js";
 import { CliError, ExitCode, type Writers, writeJson } from "../../output.js";
 import { fieldLines } from "../../render/fields.js";
+import { sanitizeTerminalText } from "../../render/sanitize.js";
 import { createStyler } from "../../render/style.js";
 import { formatTimestamp } from "../../util/index.js";
 import { onceOption } from "../flags.js";
@@ -50,7 +51,7 @@ export function renderFinding(finding: FindingDetail, writers: Writers, timeZone
         ["Trace ID", finding.trace_id],
         ["Finding ID", sanitizeFindingId(finding.finding_id)],
         ["Time", formatTimestamp(finding.timestamp, timeZone)],
-        ["Summary", finding.summary || "—"],
+        ["Summary", finding.summary || "—", "multiline"],
       ],
       styler,
     ),
@@ -74,7 +75,7 @@ export function renderFinding(finding: FindingDetail, writers: Writers, timeZone
     );
   }
 
-  // RCA. With a result: a bare `RCA:` header, then the result verbatim (it
+  // RCA. With a result: a bare `RCA:` header, then the multiline text (it
   // already carries its own formatting — usually a markdown list — so no added
   // bullets, or the markers double up). No RCA → `RCA:  (none)`; an in-progress
   // RCA with no result yet keeps its status (e.g. `RCA:  processing`).
@@ -83,9 +84,7 @@ export function renderFinding(finding: FindingDetail, writers: Writers, timeZone
     lines.push(...fieldLines([["RCA", "(none)"]], styler));
   } else if (finding.rca.result) {
     lines.push(styler.bold("RCA:"));
-    for (const resultLine of finding.rca.result.trim().split("\n")) {
-      lines.push(resultLine);
-    }
+    lines.push(sanitizeTerminalText(finding.rca.result.trim(), "multiline"));
   } else {
     lines.push(...fieldLines([["RCA", finding.rca.status]], styler));
   }

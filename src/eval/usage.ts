@@ -1,7 +1,8 @@
 /**
  * The LLM use a run recorded: how many LLM calls each case's task and scorers made, the tokens
  * they reported and what they cost, as the SDK's runner counted them from the calls its
- * instrumentation saw. The runner records it in each case's line and the CLI adds it up per run.
+ * instrumentation saw. The runner records it in each case's line, and the CLI adds it up per run.
+ * The run file has the runner's own sum, which the CLI reads only for a run with no case lines.
  *
  * Nothing here is ever a guess. A token count no call reported is null, never 0; a cost no call
  * reported is unknown, never free; and a run whose SDK records no usage says so rather than
@@ -71,9 +72,9 @@ export function coverageOf<F extends SumField>(field: F): `llm_calls_with_${F}` 
 export type Unreadable = "unreadable";
 
 /**
- * A case line's `usage`: undefined when the line has no `usage` key, which an SDK that doesn't
- * record usage writes; null when the SDK captured none for the run (it instrumented no LLM client);
- * `unreadable` when the value can't be read; otherwise the case's usage.
+ * The `usage` of a case line, or of a run file: undefined when there is no `usage` key, which an
+ * SDK that doesn't record usage writes; null when the SDK captured none for the run; `unreadable`
+ * when the value can't be read; otherwise the usage.
  */
 export function readCaseUsage(
   line: Record<string, unknown>,
@@ -127,9 +128,9 @@ function covered(sum: number | null, rawCalls: unknown, llmCalls: number): [numb
   return [sum, calls];
 }
 
-/** A whole, non-negative count, or null for anything else. */
+/** A whole, non-negative count a number holds exactly, or null for anything else. */
 function count(value: unknown): number | null {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
 /** A finite, non-negative amount, or null for anything else. */
@@ -192,9 +193,9 @@ export function sumBuckets(buckets: readonly UsageBucket[]): UsageBucket {
 
 /**
  * What a run's cases say about its LLM use:
- * - `reported`: at least one case recorded usage;
- * - `not_captured`: the SDK records usage, but captured none, because the evaluation instrumented
- *   no LLM client;
+ * - `reported`: at least one case recorded usage, or no case finished under an SDK that captured it;
+ * - `not_captured`: the SDK records usage, but couldn't see the run's LLM calls, as when the
+ *   evaluation instrumented no LLM client, or its OpenTelemetry setup kept the SDK from seeing them;
  * - `not_recorded`: the SDK that ran it doesn't record usage;
  * - `unreadable`: no case recorded usage the CLI can read, and at least one recorded a value it
  *   can't.
@@ -213,17 +214,22 @@ export interface RunUsage {
   cases_with_usage: number;
 }
 
-/** A run's LLM use, from its case lines' `usage`. */
+/**
+ * A run's LLM use, from its case lines' `usage`. A run none of whose cases finished has no case
+ * lines, so `own`, the run file's `usage`, says then whether the SDK records usage.
+ */
 export function runUsage(
   usages: ReadonlyArray<CaseUsage | Unreadable | null | undefined>,
+  own: CaseUsage | Unreadable | null | undefined,
 ): RunUsage {
-  const recorded = usages.filter(
+  const read = usages.length === 0 ? [own] : usages;
+  const recorded = read.filter(
     (usage): usage is CaseUsage => typeof usage === "object" && usage !== null,
   );
   if (recorded.length === 0) {
-    const status = usages.includes("unreadable")
+    const status = read.includes("unreadable")
       ? "unreadable"
-      : usages.some((usage) => usage !== undefined)
+      : read.some((usage) => usage !== undefined)
         ? "not_captured"
         : "not_recorded";
     return {
@@ -239,6 +245,6 @@ export function runUsage(
     task: sumBuckets(recorded.map((usage) => usage.task)),
     scorers: sumBuckets(recorded.map((usage) => usage.scorers)),
     cases: usages.length,
-    cases_with_usage: recorded.length,
+    cases_with_usage: usages.length === 0 ? 0 : recorded.length,
   };
 }
