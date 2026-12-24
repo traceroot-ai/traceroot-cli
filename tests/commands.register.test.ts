@@ -76,9 +76,10 @@ describe("buildProgram", () => {
     }
   });
 
-  it("does not register a sessions command (deferred until the SQL query surface lands)", () => {
+  it("limits plugins to setup and verification", () => {
     const program = buildProgram();
-    expect(childNames(program)).not.toContain("sessions");
+    const group = program.commands.find((cmd) => cmd.name() === "plugins");
+    expect(group?.commands.map((cmd) => cmd.name())).toEqual(["setup", "status"]);
   });
 
   it("registers top-level commands in the fixed help order", () => {
@@ -103,6 +104,7 @@ describe("buildProgram", () => {
       "sql",
       "datasets",
       "evals",
+      "plugins",
       "skills",
       "instrument",
       "doctor",
