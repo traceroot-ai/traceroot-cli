@@ -6,7 +6,7 @@ build graph imports the backend.
 
 - Backend source: `backend/rest/openapi/public.json`
 - Backend commit: [`68dd3f4d27143d15c3ce1faddd144f58db262b40`](https://github.com/traceroot-ai/traceroot/commit/68dd3f4d27143d15c3ce1faddd144f58db262b40) (branch `main`, merge of #3797)
-- sha256(openapi.json): `c7cfbba2c41a4f9b4eecb39fc77ef1abbdfae3e3dd3691282e67aa5af2edcce3`
+- sha256(openapi.json): `8ff3b6e0774df7ef134c6c095e27bf09f5196265182cec60af07dabd32f6d2a2`
 - Vendored on: 2026-12-11
 
 This snapshot includes the server-owned `integrations_url` for `GET /api/v1/public/whoami` from [backend PR #3797](https://github.com/traceroot-ai/traceroot/pull/3797).
