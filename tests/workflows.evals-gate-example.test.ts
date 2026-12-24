@@ -422,23 +422,38 @@ describe("the publish workflow", () => {
     expect(Object.keys(workflow).sort()).toEqual(["jobs", "name", "on", "permissions"]);
     expect(Object.keys(workflow.jobs)).toEqual(["deploy"]);
     expect(Object.keys(deploy).sort()).toEqual(["environment", "permissions", "runs-on"]);
+    // A step's `env` can only name the release tag and the token that reads the release.
     for (const step of scripts) {
-      expect(Object.keys(step).sort()).toEqual(["name", "run"]);
+      const { env, ...rest } = step;
+      expect(Object.keys(rest).sort()).toEqual(["name", "run"]);
+      expect(["GH_TOKEN", "TAG"]).toEqual(expect.arrayContaining(Object.keys(env ?? {})));
     }
     // The only way to publish is the last step, and it comes after the check.
+    const local = "./.github/actions/verify-skill-source";
     expect(steps.flatMap((step) => step.uses?.split("@")[0] ?? [])).toEqual([
       "actions/checkout",
       "actions/setup-node",
+      local,
     ]);
+    const action = load(
+      readFileSync(fileURLToPath(new URL(`${local.slice(2)}/action.yml`, ROOT)), "utf8"),
+    ) as { runs: { steps: Step[] } };
+    for (const step of action.runs.steps) {
+      expect(step.run ?? "").not.toMatch(/npm +publish|npm +(run|exec)|npx/);
+    }
+    const notPublishing = expect.not.stringMatching(/npm +publish|npm +(run|exec)|npx/);
     expect(scripts.map((step) => step.run?.trim())).toEqual([
+      notPublishing,
       expect.stringMatching(/^npm install -g npm@\d+$/),
       "npm ci",
-      expect.not.stringMatching(/publish|npm (run|exec)|npx/),
+      notPublishing,
       "npm run lint",
       "npm run build",
       "node scripts/check-gate-sdk-floors.mjs",
       "npm test",
+      "npm run pack:check",
       "npm publish --provenance --access public",
     ]);
+    expect(steps.at(-1)?.run?.trim()).toBe("npm publish --provenance --access public");
   });
 });
