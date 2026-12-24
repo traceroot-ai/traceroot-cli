@@ -1556,6 +1556,24 @@ describe("renderSummary's LLM use", () => {
     expect(idle).not.toContain("LLM USE");
   });
 
+  it("says how many cases a zero count covers when some recorded no usage", () => {
+    const run = report([
+      evaluation("agent", "run_a", [
+        item("measured", { usage: { task: emptyBucket(), scorers: emptyBucket() } }),
+        item("uncaptured", { usage: null }),
+        item("missing"),
+      ]),
+    ]);
+
+    const text = summary(run);
+
+    expect(text).toContain(
+      "LLM use: no call through an instrumented LLM client in the 1 of the run's 3 cases that recorded it.\n",
+    );
+    expect(text).not.toContain("LLM USE");
+    expect(toDocument(run)).toMatchObject({ runs: [{ usage: { cases: 3, cases_with_usage: 1 } }] });
+  });
+
   it("names the TypeScript setup, and no setting that SDK doesn't read, when no usage was captured", () => {
     const of = report(
       [evaluation("agent", "run_a", [item("a", { usage: null })])],
