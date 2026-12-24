@@ -67,6 +67,27 @@ traceroot login --api-key tr-...      # key mode: validates, saves ./.traceroot/
 traceroot traces list --limit 10
 ```
 
+## Connect a coding session
+
+This preview requires a plugin with the submitted-turn boundary and receipt protocol. The two clients roll out independently. For an unsupported build, use the [Codex guide](https://github.com/traceroot-ai/traceroot-codex-plugin#readme) or [Claude Code guide](https://github.com/traceroot-ai/traceroot-claude-code-plugin#readme).
+
+```sh
+TRACEROOT_CODEX_SESSION_SETUP=1 traceroot plugins setup codex --project <id>
+TRACEROOT_CLAUDE_CODE_SESSION_SETUP=1 traceroot plugins setup claude-code --project <id>
+```
+
+Use the flag for your client on each plugins setup command. Omit `--project` to choose a project. For a self-hosted deployment specify `--host` and, if different, `--auth-host`. The command uses your account login and skips repository setup, including local .env files. If you also want to trace an application, run `traceroot setup` separately.
+
+Review the account and project before enabling capture. This applies to new turns across the client, including prompts, replies and tool results that may contain source code. You can turn the plugin off in client settings. The CLI asks for native trust separately. It saves the ingest key in Codex user settings or the Claude Code keychain. Keep existing keys in place if you use manual configuration.
+
+After restarting the client, send a message in the original chat. With `--fresh` or no original session ID, send the exact marker shown in your chosen chat instead. A marker verifies only the selected chat.
+
+With a saved login the plugin checks the first exported turn once. It shows the link when the completed trace matches that chat and project. If ingestion is still pending, the next message in the same chat asks the coding agent to check once more. To check manually (including when using an environment token), run `traceroot plugins status --attempt <id>`. Each invocation checks at most once and keeps a pending receipt. There is no background polling.
+
+Use `--json` for the current status and next action. Resume with the command shown in `next`, including the client’s preview flag, or add `--cancel` to close the attempt. Verification expires after 30 minutes. If a key request was interrupted, cancelling keeps the key name visible. Have an admin check the project and revoke the key if present. Once the key is gone, run the displayed command with `--confirm-cleanup <key-name>`. If only local activation failed, resume the same attempt to finish without minting a second key.
+
+For staging measurements, set `TRACEROOT_SESSION_SETUP_METRICS=1`. The CLI records local stage events in `~/.config/traceroot/session-setup/stages.jsonl`. Group by attempt ID to count retries once and distinguish original and selected chats. No events are sent to a service.
+
 ## Configuration
 
 The CLI authenticates with either a **browser login** (a session credential
@@ -119,6 +140,8 @@ project-scoped and need none of this.
 | `setup doctor` | Diagnose a setup run that did not complete: the `doctor` checks, plus how far the run got and what stopped it. `--service <path>` |
 | `login` | Sign in with the browser (device flow) and store the session credential; with `--api-key`, validate and save the key instead. |
 | `logout` | Revoke the session server-side (best-effort) and remove the local credential. |
+| `plugins setup <client>` | Connect Codex or Claude Code to a project. See [Connect a coding session](#connect-a-coding-session). |
+| `plugins status` | Check a completed turn and open its verified link. `--attempt <id>` |
 | `status` | Show the identity your credentials resolve to — email/workspaces (browser login) or workspace/project/key hint (API key), plus host and source. |
 | `workspaces list` | List the workspaces you can access (browser login only). |
 | `projects list` | List the projects you can access, across workspaces; the `PROJECT ID` column is what `--project` takes. `--workspace-id <id>` |
