@@ -132,6 +132,25 @@ A browser login identifies *you*, not a project, so project-scoped reads
 saves the project it sets up as `project_id` there. API keys are already
 project-scoped and need none of this.
 
+### Request timeout
+
+Each API request is given 30 seconds before the CLI gives up on it. Change the
+limit with the global `--timeout <ms>` flag or the `TRACEROOT_TIMEOUT_MS`
+environment variable; the flag wins when both are set:
+
+```sh
+traceroot traces list --timeout 5000          # this command only
+export TRACEROOT_TIMEOUT_MS=120000            # every command in this shell
+```
+
+The value is a positive whole number of milliseconds, at most `2147483647`;
+anything else exits `2` before a request is sent. A request that runs out of
+time exits `5` (see [Exit codes](#exit-codes)). The limit is per request, so a
+command that makes several can take longer in total. The variable is read from
+the environment only, not from `--env-file` or `./.env`. `traceroot setup` uses
+its own fixed limits for some of its steps, and its `--trace-timeout` is a
+separate wait, in seconds, for the first trace to arrive.
+
 ## Commands
 
 | Command | Description |

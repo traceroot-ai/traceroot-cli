@@ -69,7 +69,10 @@ export function buildProgram(overrides: BuildOverrides = {}): Command {
     .option("--project <id>", "project id to scope reads to (required with a browser login)")
     .option("--env-file <path>", "path to a .env file to load")
     .option("--json", "emit machine-readable JSON output for supported commands")
-    .option("--timeout <ms>", "per-request network timeout in milliseconds (default: 30000)");
+    .option(
+      "--timeout <ms>",
+      "per-request network timeout in milliseconds (env: TRACEROOT_TIMEOUT_MS, default: 30000)",
+    );
   registerCommands(program, overrides.registry);
   // Make the exit-code contract discoverable from `traceroot --help` so scripts
   // know how to branch on failures (mirrors the README table).
