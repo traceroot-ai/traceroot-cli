@@ -268,6 +268,7 @@ describe("runSkillsInstall (--json)", () => {
       path: ".claude/skills/traceroot-instrument-repo",
       installed: true,
       overwritten: false,
+      files: expect.arrayContaining(["SKILL.md"]),
     });
     expect(out.data.trimEnd().split("\n")).toHaveLength(1);
     expect(err.data).toBe("");
@@ -287,6 +288,25 @@ describe("runSkillsInstall (--json)", () => {
     expect(parsed.data.installed).toBe(false);
     expect(parsed.data.dryRun).toBe(true);
     expect(existsSync(join(cwd, ".claude", "skills", "traceroot-quickstart"))).toBe(false);
+  });
+
+  it("lists the files it wrote, the same list a dry-run plans", async () => {
+    const args = { ...base, skillName: "traceroot-quickstart", cwd, json: true };
+    const filesOf = (sink: StringSink): string[] =>
+      (JSON.parse(sink.data) as { data: { files: string[] } }).data.files;
+
+    const plan = makeWriters();
+    await runSkillsInstall({ ...args, dryRun: true, writers: plan.writers });
+    const real = makeWriters();
+    await runSkillsInstall({ ...args, writers: real.writers });
+
+    const files = filesOf(real.out);
+    expect(files).toContain("SKILL.md");
+    expect(files).toEqual(filesOf(plan.out));
+    const target = join(cwd, ".claude", "skills", "traceroot-quickstart");
+    for (const file of files) {
+      expect(existsSync(join(target, ...file.split("/")))).toBe(true);
+    }
   });
 });
 
