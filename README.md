@@ -134,8 +134,8 @@ project-scoped and need none of this.
 
 ### Request timeout
 
-Each API request is given 30 seconds before the CLI gives up on it. Change the
-limit with the global `--timeout <ms>` flag or the `TRACEROOT_TIMEOUT_MS`
+An API request is given 30 seconds by default before the CLI gives up on it.
+Change the limit with the global `--timeout <ms>` flag or the `TRACEROOT_TIMEOUT_MS`
 environment variable; the flag wins when both are set:
 
 ```sh
@@ -147,9 +147,18 @@ The value is a positive whole number of milliseconds, at most `2147483647`;
 anything else exits `2` before a request is sent. A request that runs out of
 time exits `5` (see [Exit codes](#exit-codes)). The limit is per request, so a
 command that makes several can take longer in total. The variable is read from
-the environment only, not from `--env-file` or `./.env`. `traceroot setup` uses
-its own fixed limits for some of its steps, and its `--trace-timeout` is a
-separate wait, in seconds, for the first trace to arrive.
+the environment only, not from `--env-file` or `./.env`.
+
+Two commands keep limits of their own, which neither the flag nor the variable
+changes:
+
+- `traceroot login`, when an API key is already saved, looks up whose key it is
+  for its "already logged in" warning with a fixed 5 second limit. If that
+  lookup runs out of time, the warning names only the host and the command
+  carries on.
+- `traceroot setup` uses fixed limits for some of its steps, and its
+  `--trace-timeout` is a separate wait, in seconds, for the first trace to
+  arrive.
 
 ## Commands
 
