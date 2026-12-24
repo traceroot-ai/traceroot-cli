@@ -375,10 +375,15 @@ describe("interpreterWord", () => {
     expect(interpreterWord(combining, "win32", {})).toBe(combining);
   });
 
-  it("writes a Windows path with a space as a PowerShell call", () => {
-    expect(
-      interpreterWord("C:\\Users\\Dev User\\app\\.venv\\Scripts\\python.exe", "win32", {}),
-    ).toBe("& 'C:\\Users\\Dev User\\app\\.venv\\Scripts\\python.exe'");
+  it("double-quotes only the folders with spaces for cmd and PowerShell", () => {
+    const path = "C:\\Users\\Dev User\\My App\\.venv\\Scripts\\python.exe";
+    expect(interpreterWord(path, "win32", {})).toBe(
+      'C:\\Users\\"Dev User"\\"My App"\\.venv\\Scripts\\python.exe',
+    );
+    expect(interpreterWord(path, "win32", { MSYSTEM: "MINGW64" })).toBe(`'${path}'`);
+  });
+
+  it("keeps PowerShell quoting for paths with spaces and an apostrophe", () => {
     expect(interpreterWord("C:\\it's here\\python.exe", "win32", {})).toBe(
       "& 'C:\\it''s here\\python.exe'",
     );
@@ -406,25 +411,28 @@ describe("interpreterWord", () => {
     expect(interpreterWord(venv, "win32", { MSYSTEM: "MINGW64" })).toBe(`'${venv}'`);
   });
 
-  it.skipIf(WINDOWS)(
-    "puts the Windows spelling in the fix when asked for that platform",
-    async () => {
-      // Under a folder with a space in its name, so the path has to be quoted.
-      const project = join(dir, "my app");
-      const python = venvIn(project, "3.11.9", null);
-      const file = evalFile(project);
+  it.each([
+    { traceroot: null, args: "install traceroot" },
+    { traceroot: "0.2.0", args: "install --upgrade traceroot" },
+  ])("prints a command for both Windows shells with pip $args", async ({ traceroot, args }) => {
+    const executable = "C:\\my app\\.venv\\Scripts\\python.exe";
+    const found = await findPythonRunner(evalFile(dir), {
+      cwd: dir,
+      env: { PATH: emptyPath() },
+      platform: "win32",
+      runProcess: async () => ({
+        exitCode: 0,
+        output: JSON.stringify({ executable, python: "3.11.9", traceroot }),
+        durationMs: 1,
+        timedOut: false,
+        spawnFailed: false,
+      }),
+    });
 
-      const found = await findPythonRunner(file, {
-        cwd: project,
-        env: { PATH: emptyPath() },
-        platform: "win32",
-      });
-
-      expect(found.ok).toBe(false);
-      if (found.ok) return;
-      expect(found.failure.fix).toBe(`& '${python}' -m pip install traceroot`);
-    },
-  );
+    expect(found.ok).toBe(false);
+    if (found.ok) return;
+    expect(found.failure.fix).toBe(`C:\\"my app"\\.venv\\Scripts\\python.exe -m pip ${args}`);
+  });
 });
 
 /** The real `python3` on PATH when it has `importlib.metadata`, else null. */
