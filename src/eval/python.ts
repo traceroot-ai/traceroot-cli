@@ -64,6 +64,8 @@ export interface PythonLookupOptions {
   /** The environment the runner gets, so the probe sees the packages it will. */
   env: NodeJS.ProcessEnv;
   runProcess?: RunProcess;
+  /** The platform whose shells the fix commands are written for. Defaults to this one. */
+  platform?: NodeJS.Platform;
 }
 
 /**
@@ -101,6 +103,7 @@ export async function findPythonRunner(
   }
 
   const { interpreter, answer } = probed;
+  const program = interpreterWord(interpreter, options.platform, options.env);
   const named = `${interpreter} (Python ${answer.python})`;
   if (answer.traceroot === null) {
     return {
@@ -108,7 +111,7 @@ export async function findPythonRunner(
       failure: {
         kind: "sdk_missing",
         message: `traceroot is not installed for ${named}.`,
-        fix: `${shellWord(interpreter)} -m pip install traceroot`,
+        fix: `${program} -m pip install traceroot`,
       },
     };
   }
@@ -118,7 +121,7 @@ export async function findPythonRunner(
       failure: {
         kind: "sdk_too_old",
         message: `traceroot ${answer.traceroot} is installed for ${named}; running an evaluation needs ${PYTHON_SDK_FLOOR} or later.`,
-        fix: `${shellWord(interpreter)} -m pip install --upgrade traceroot`,
+        fix: `${program} -m pip install --upgrade traceroot`,
       },
     };
   }
@@ -269,7 +272,32 @@ function noInterpreterMessage(unanswered: Unanswered, dir: string, root: string)
   return `${program} did not ${asked}${lastLine === "" ? "." : `: ${lastLine}`}`;
 }
 
-/** A path as one POSIX shell word, quoted the way setup quotes the interpreter in its install command. */
-function shellWord(path: string): string {
-  return `'${path.replaceAll("'", "'\\''")}'`;
+/** A Windows path that cmd and PowerShell both run as it is, with no quoting. */
+const BARE_WINDOWS_PATH = /^[\w.:\\/-]+$/;
+
+/**
+ * An interpreter's path as the start of a command the user can paste into their shell.
+ *
+ * On POSIX, and in Git Bash or MSYS2 on Windows (which set `MSYSTEM`), that is one single-quoted
+ * shell word, quoted the way setup quotes the interpreter in its install command.
+ *
+ * cmd and PowerShell don't read single quotes that way: cmd takes the quote as part of the file
+ * name, and PowerShell reads a quoted string as a value, not a command, and stops at the `-m` after
+ * it. Both run a path without quotes, so a path made only of characters neither shell reads
+ * specially is printed as it is. No one spelling of any other path, one with a space in it for
+ * example, runs in both. That one is written for PowerShell, the default Windows terminal: `&`
+ * runs the quoted string as a command, and `'` is doubled inside it.
+ */
+export function interpreterWord(
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (platform !== "win32" || (env.MSYSTEM ?? "") !== "") {
+    return `'${path.replaceAll("'", "'\\''")}'`;
+  }
+  if (BARE_WINDOWS_PATH.test(path)) {
+    return path;
+  }
+  return `& '${path.replaceAll("'", "''")}'`;
 }

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { PYTHON_SDK_FLOOR, findPythonRunner } from "../../src/eval/python.js";
+import { PYTHON_SDK_FLOOR, findPythonRunner, interpreterWord } from "../../src/eval/python.js";
 import {
   type RunProcess,
   type RunProcessOptions,
@@ -347,6 +347,66 @@ describe.skipIf(WINDOWS)("checking the installed traceroot", () => {
     expect(found.failure.message).toBe(`traceroot is not installed for ${python} (Python 3.11.9).`);
     expect(found.failure.fix).toBe(`'${python}' -m pip install traceroot`);
   });
+});
+
+describe("interpreterWord", () => {
+  const venv = "C:\\Users\\dev\\app\\.venv\\Scripts\\python.exe";
+
+  it("single-quotes a path for a POSIX shell", () => {
+    expect(interpreterWord("/home/dev/my app/.venv/bin/python", "linux", {})).toBe(
+      "'/home/dev/my app/.venv/bin/python'",
+    );
+    expect(interpreterWord("/home/dev/it's/.venv/bin/python", "darwin", {})).toBe(
+      "'/home/dev/it'\\''s/.venv/bin/python'",
+    );
+  });
+
+  // cmd reads `'C:\...\python.exe'` as a file name that starts with a quote, and PowerShell reads
+  // it as a string and stops at `-m`. Both run the path without quotes.
+  it("leaves a Windows path that needs no quoting as it is", () => {
+    expect(interpreterWord(venv, "win32", {})).toBe(venv);
+  });
+
+  it("writes a Windows path with a space as a PowerShell call", () => {
+    expect(
+      interpreterWord("C:\\Users\\Dev User\\app\\.venv\\Scripts\\python.exe", "win32", {}),
+    ).toBe("& 'C:\\Users\\Dev User\\app\\.venv\\Scripts\\python.exe'");
+    expect(interpreterWord("C:\\it's here\\python.exe", "win32", {})).toBe(
+      "& 'C:\\it''s here\\python.exe'",
+    );
+  });
+
+  it.each(["%", "&", "$", "(", ";", ","])(
+    "quotes a Windows path that has %s in it",
+    (character) => {
+      const path = `C:\\a${character}b\\python.exe`;
+      expect(interpreterWord(path, "win32", {})).toBe(`& '${path}'`);
+    },
+  );
+
+  it("single-quotes a path in Git Bash on Windows, which sets MSYSTEM", () => {
+    expect(interpreterWord(venv, "win32", { MSYSTEM: "MINGW64" })).toBe(`'${venv}'`);
+  });
+
+  it.skipIf(WINDOWS)(
+    "puts the Windows spelling in the fix when asked for that platform",
+    async () => {
+      const python = venvIn(dir, "3.11.9", null);
+      const file = evalFile(dir);
+
+      const found = await findPythonRunner(file, {
+        cwd: dir,
+        env: { PATH: emptyPath() },
+        platform: "win32",
+      });
+
+      expect(found.ok).toBe(false);
+      if (found.ok) return;
+      expect(found.failure.fix).toBe(
+        `${interpreterWord(python, "win32", {})} -m pip install traceroot`,
+      );
+    },
+  );
 });
 
 /** The real `python3` on PATH when it has `importlib.metadata`, else null. */
