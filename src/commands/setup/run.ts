@@ -255,14 +255,12 @@ export async function runSetup(deps: RunSetupDeps): Promise<SetupResult> {
   // the checkpoint now lives with the credential rather than at the root.
   const artifactDir = serviceArtifactDir({ root, cwd: deps.cwd, service: flags.service });
   // Before a key is minted, not after: the stage that writes the key comes later.
-  if (artifactDir === deps.cwd) {
-    const envFile = join(artifactDir, chooseCredentialEnvFile(artifactDir).name);
-    if (statSync(envFile, { throwIfNoEntry: false })?.isDirectory()) {
-      throw new CliError(
-        `${envFile} is a directory, so setup can't save the API key there; create an empty .env.local beside it and rerun`,
-        ExitCode.usage,
-      );
-    }
+  const envFile = join(artifactDir, chooseCredentialEnvFile(artifactDir).name);
+  if (statSync(envFile, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new CliError(
+      `${envFile} is a directory, so setup can't save the API key there; create an empty .env.local beside it and rerun`,
+      ExitCode.usage,
+    );
   }
   // Opened before anything else runs, so the sign-in link and the verification
   // code are already inside the frame rather than loose above it. `--json` gets
