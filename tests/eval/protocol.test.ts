@@ -722,6 +722,60 @@ describe("an inline dataset's revision", () => {
   });
 });
 
+describe("text that isn't JSON", () => {
+  /** Why a run file that holds `text` can't be read. */
+  function reason(text: string): string {
+    try {
+      parseRunFile(text);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    throw new Error("the text was read");
+  }
+
+  it.each([
+    { what: "a value that isn't one", text: '{"name": xtr-payload}', at: "'x'", position: 9 },
+    { what: "a misspelled literal", text: '{"ok": trap, "a": "payload"}', at: "'a'", position: 9 },
+    { what: "a trailing comma", text: '["payload", "payload",]', at: "']'", position: 22 },
+    { what: "text", text: "payload of a case", at: "'p'", position: 0 },
+    { what: "a lone undefined", text: "undefined", at: "'u'", position: 0 },
+    {
+      what: "a character outside the BMP",
+      text: '["payload", \u{1f600}]',
+      at: "'\u{1f600}'",
+      position: 12,
+    },
+  ])("names the token of $what, and never quotes the text around it", ({ text, at, position }) => {
+    expect(reason(text)).toBe(
+      `run file: not valid JSON (Unexpected token ${at} in JSON at position ${position} (line 1 column ${position + 1}))`,
+    );
+  });
+
+  it("gives the line and column in a file of several lines", () => {
+    const text = JSON.stringify({ name: "payload", tags: ["a", "b"] }, null, 2);
+
+    expect(reason(text.replace('"b"', "payload"))).toBe(
+      "run file: not valid JSON (Unexpected token 'p' in JSON at position 48 (line 5 column 5))",
+    );
+  });
+
+  it("points past a bare NaN, which it reads, at what it can't", () => {
+    expect(reason('{"mean": NaN, "low": -Infinity, "name": xtr-payload}')).toBe(
+      "run file: not valid JSON (Unexpected token 'x' in JSON at position 40 (line 1 column 41))",
+    );
+  });
+
+  it.each([
+    { text: "", says: "Unexpected end of JSON input" },
+    { text: '{"mean": NaN, "name": "pay', says: "Unterminated string in JSON at position 26" },
+    { text: "{ name: 1 }", says: "Expected property name or '}' in JSON at position 2" },
+    { text: '{"a": 1} pay', says: "Unexpected non-whitespace character after JSON at position 9" },
+    { text: "[1NaN]", says: "Expected ',' or ']' after array element in JSON at position 2" },
+  ])("keeps the parser's own reason when it quotes no text: $says", ({ text, says }) => {
+    expect(reason(text)).toContain(`run file: not valid JSON (${says}`);
+  });
+});
+
 /**
  * traceroot writes a float that is NaN or infinite as a bare `NaN`, `Infinity` or `-Infinity`,
  * which isn't JSON. These tests put such tokens into copies of a recorded run.

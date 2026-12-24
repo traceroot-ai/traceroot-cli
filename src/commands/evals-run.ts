@@ -169,12 +169,12 @@ const HELP = [
   "same scorers, metrics and scorer policy, and pass every check, each verdict",
   "recomputed from its scorer's threshold. Cases given as a plain list to",
   `${SDK_NAMES.typescript} are refused: give them as a Dataset. It needs`,
-  `${GATE_SDKS}, not a`,
-  "pre-release. Under --gate:",
+  `${GATE_SDKS}; a pre-release of either`,
+  "version is refused. Under --gate:",
   "  0    every required check passes",
-  "  2    refused: --gate without --baseline, a run id, an SDK too old, or a",
-  "       baseline or new run the gate can't judge, such as one whose checks or",
-  "       scorer policy changed; there is no quality verdict",
+  "  2    a usage error (no --baseline, a run id, latest), or refused: an SDK too",
+  "       old, or a baseline or new run the gate can't judge, such as one whose",
+  "       checks or scorer policy changed; there is no quality verdict",
   "  4    no baseline run file at that path; with --upload, also a 404 from",
   "       TraceRoot",
   `  ${EVALS_RUN_EXIT_CODES.harness}   the evaluation couldn't run, or with --upload wasn't uploaded in full`,
@@ -295,7 +295,7 @@ export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
  * record what the gate reads. Human mode reports it as the usage error it is, on stderr. Under
  * `--json` the command prints `report` instead, a document with no run and the refused `gate`, as
  * for a gate refused after the run, so a reader of the document gets the refusal's reasons and
- * codes. The report holds nothing the upload key can be in: it was built from runs scrubbed of it.
+ * codes. The report is scrubbed of the upload key as it is built ({@link refusedBeforeRun}).
  */
 class RefusedBeforeRun extends CliError {
   constructor(
@@ -365,10 +365,8 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
   }
   // Which interpreter a Python file runs under is the one thing a venv mix-up hides.
   const under = runner.language === "python" ? ` (${clean(runner.argv[0])})` : "";
-  logProgress(
-    `Running ${clean(options.file)} with ${SDK_NAMES[runner.language]} ${clean(runner.sdkVersion)}${under}`,
-    writers,
-  );
+  const running = `Running ${clean(options.file)} with ${SDK_NAMES[runner.language]} ${clean(runner.sdkVersion)}${under}`;
+  logProgress(withoutKeys(running, secrets), writers);
   const outcome = await runEvalRunner({
     argv: runner.argv,
     cwd,
@@ -435,7 +433,7 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
       break;
   }
 
-  print(withoutUploadKey(report), options);
+  print(withoutUploadKey(report, secrets), options);
   if (failed !== null && !options.json) {
     reportError(failed, {}, writers);
   }
@@ -565,7 +563,7 @@ function readGateBaseline(
     throw new CliError(`no baseline run file at ${clean(ref)}`, ExitCode.notFound);
   }
   if (!load.ok) {
-    const message = withoutKeys(load.message, secrets);
+    const { message } = load;
     throw refusedBeforeRun(`can't read the baseline run: ${clean(message)}`, {
       file,
       baseline: null,
@@ -620,31 +618,32 @@ interface Refusal {
   runner?: EvalRunner;
   /** The upload whose key TraceRoot accepted. Absent when the refusal came before the key check. */
   upload?: Upload | null;
-  /** The upload key, which the baseline is scrubbed of for the document. */
+  /** The upload key, which the report is scrubbed of. */
   secrets: readonly Secret[];
-  /** Each read from the runs scrubbed of `secrets`. */
   reasons: GateReason[];
 }
 
 /**
  * The refusal of a gate before the evaluation ran: the usage error human mode prints, carrying the
  * `--json` document's report. No run was judged, so the gate block has no new run and no failing
- * check, and the document has no run.
+ * check, and the document has no run. The report is scrubbed of the upload key here, so that
+ * whatever prints it needs no scrub of its own; the message is, like every error's
+ * ({@link withoutKeyInError}).
  */
 function refusedBeforeRun(message: string, refusal: Refusal): RefusedBeforeRun {
-  const baseline = scrubbed(refusal.baseline, refusal.secrets);
-  return new RefusedBeforeRun(message, {
+  const report: Report = {
     outcome: "refused",
     file: refusal.file,
     runner: refusal.runner ?? null,
     runs: [],
-    baseline,
+    baseline: refusal.baseline,
     upload: refusal.upload ?? null,
     verdict: null,
     signal: null,
     failure: null,
-    gate: refusedGate(baseline, refusal.reasons),
-  });
+    gate: refusedGate(refusal.baseline, refusal.reasons),
+  };
+  return new RefusedBeforeRun(message, withoutUploadKey(report, refusal.secrets));
 }
 
 /** A run id is a plain name: no folder in it, and not `.` or `..`. */
@@ -988,23 +987,21 @@ function print(report: Report, options: EvalsRunOptions): void {
 }
 
 /**
- * The report as it is printed, with every string the run gave it scrubbed of the upload key: in
- * its runs, the baseline, the verdict, the failure and the gate. A task or scorer that calls a
- * service with the key can raise an error that quotes it, as one quoting a request's Authorization
- * header does, and the summary and the `--json` document print errors, case ids, names and reasons
- * from the run. The runner's own output is scrubbed as it is written ({@link runEvalRunner}); this
- * does the same for what the run saved. It runs before anything is formatted, so a value the
- * summary clips can't keep part of the key either. The verdict was made from the run as saved. The
- * gate quotes the runs in its reasons as it judges them, cut short past a width, so it judged copies
- * scrubbed already ({@link compareFinished}).
+ * The report as it is printed, with every string the run or the project gave it scrubbed of
+ * `secrets`, the upload key: in its runs, the baseline, the verdict, the failure, the gate and the
+ * installed SDK's version. A task or scorer that calls a service with the key can raise an error
+ * that quotes it, as one quoting a request's Authorization header does, and the summary and the
+ * `--json` document print errors, case ids, names and reasons from the run. The runner's own output
+ * is scrubbed as it is written ({@link runEvalRunner}); this does the same for what the run saved.
+ * It runs before anything is formatted, so a value the summary clips can't keep part of the key
+ * either. The verdict was made from the run as saved. The gate quotes the runs in its reasons as it
+ * judges them, cut short past a width, so it judged copies scrubbed already
+ * ({@link compareFinished}).
  */
-function withoutUploadKey(report: Report): Report {
-  if (report.upload === null) {
-    return report;
-  }
-  const secrets = [report.upload.target.apiKey];
+function withoutUploadKey(report: Report, secrets: readonly Secret[]): Report {
   return {
     ...report,
+    runner: scrubbed(report.runner, secrets),
     runs: scrubbed(report.runs, secrets),
     baseline: scrubbed(report.baseline, secrets),
     verdict: scrubbed(report.verdict, secrets),

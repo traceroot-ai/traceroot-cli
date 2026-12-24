@@ -151,7 +151,7 @@ export type GateReasonCode =
   | "truncated"
   /** Counts that are missing or don't match the case lines. */
   | "counts"
-  /** No recorded scorer policy, or one the gate can't read. */
+  /** No recorded scorer policy, one the gate can't read, or a field the SDK couldn't record. */
   | "no_policy"
   /** No recorded ownership, or ownership the gate can't read. */
   | "no_ownership"
@@ -562,19 +562,30 @@ function readSpecs(value: unknown, side: Side, findings: Findings): Map<string, 
       findings.refuse("ownership", `${who} declares two scorers named ${quote(name)}`);
     }
     specs.set(name, spec);
-    checkSpec(name, spec, who, findings);
+    checkSpec(name, spec, side, findings);
   }
   return specs;
 }
 
 /** Refuses a scorer the gate can't hold to its policy. */
-function checkSpec(name: string, spec: Spec, who: string, findings: Findings): void {
+function checkSpec(name: string, spec: Spec, side: Side, findings: Findings): void {
+  const who = the(side);
+  const unrecorded = POLICY_FIELDS.filter((field) => holdsUnrecorded(spec[field]));
+  for (const field of unrecorded) {
+    const again = side === "baseline" ? ", then record the baseline again" : "";
+    findings.refuse(
+      "no_policy",
+      `${quote(name)} has a value in its ${field} that the SDK couldn't record in ${who}, so a change to it can't be seen: give ${field} only values JSON can hold${again}`,
+    );
+  }
   const version = versionOf(spec.version);
   if (version === null) {
-    findings.refuse(
-      "unversioned",
-      `${quote(name)} declares no version in ${who}: the gate needs an explicit version on every scorer, so that a changed grader is a new version`,
-    );
+    if (!unrecorded.includes("version")) {
+      findings.refuse(
+        "unversioned",
+        `${quote(name)} declares no version in ${who}: the gate needs an explicit version on every scorer, so that a changed grader is a new version`,
+      );
+    }
   } else if (
     spec.scorer_type === "llm_judge" &&
     spec.source !== undefined &&
@@ -587,7 +598,12 @@ function checkSpec(name: string, spec: Spec, who: string, findings: Findings): v
     );
   }
   const threshold = spec.threshold;
-  if (threshold !== undefined && threshold !== null && typeof threshold !== "number") {
+  if (
+    threshold !== undefined &&
+    threshold !== null &&
+    typeof threshold !== "number" &&
+    !unrecorded.includes("threshold")
+  ) {
     findings.refuse(
       "no_policy",
       `${quote(name)} in ${who} declares a threshold that isn't a number: ${show(threshold)}`,
@@ -1048,6 +1064,28 @@ const POLICY_FIELDS = [
   "messages",
 ];
 
+/**
+ * Whether a policy field is, or holds at any depth, what @traceroot-ai/traceroot writes in place of
+ * a value it can't read: `{ "unserializable": true, "reason": ... }`. Two different values give the
+ * same one, so equal fields that hold it aren't an unchanged policy.
+ */
+function holdsUnrecorded(value: unknown): boolean {
+  // A list of what is left to look at, since a run file can nest deeper than calls can.
+  const left = [value];
+  while (left.length > 0) {
+    const next = left.pop();
+    if (isRecord(next) && next.unserializable === true) {
+      return true;
+    }
+    if (typeof next === "object" && next !== null) {
+      for (const item of Object.values(next)) {
+        left.push(item);
+      }
+    }
+  }
+  return false;
+}
+
 /** The fields that never fail the gate. `source` is noted when it differs. */
 const UNCHECKED_FIELDS = new Set(["source", "language", "description", "metadata"]);
 
@@ -1067,6 +1105,10 @@ function comparePolicies(
       continue;
     }
     for (const field of POLICY_FIELDS) {
+      if (holdsUnrecorded(old[field]) || holdsUnrecorded(now[field])) {
+        // Refused already: whether the field changed is what the runs don't say.
+        continue;
+      }
       const was = policyValue(field, old[field]);
       const is = policyValue(field, now[field]);
       if (!isDeepStrictEqual(was, is)) {
