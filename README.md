@@ -634,7 +634,7 @@ envelope:
 | Code | Meaning |
 | ---- | ------- |
 | `0` | Nothing newly fails or newly errors, or no baseline was given. |
-| `2` | Invalid arguments, or a baseline the new run can't be compared with: sampled, interrupted, of another evaluation or dataset, or with a case that repeats a score name. Also `--baseline latest` when several evaluations finished, or when every case errored in the run it picked. The reason is printed. |
+| `2` | Invalid arguments, or a baseline the new run can't be compared with: sampled, interrupted, of another evaluation or dataset, or with a case that repeats a score name. Also `--baseline latest` when several evaluations finished, or when every case errored in the run it picked and no case and scorer pair passed. The reason is printed. |
 | `3` | `--upload` found no project API key, or TraceRoot rejected it. Nothing ran. |
 | `4` | The baseline run doesn't exist, or `--baseline latest` found no earlier complete run of the evaluation. |
 | `5` | `--upload` couldn't reach TraceRoot. Nothing ran. |
