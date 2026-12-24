@@ -1,6 +1,6 @@
 {
   "name": "traceroot-cli",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "type": "module",
   "description": "Set up traceroot in your repository, then work with your traces, findings, detectors and evaluations from the terminal.",
   "license": "Apache-2.0",
@@ -34,6 +34,9 @@
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
     "codegen": "openapi-typescript openapi.json -o src/api/generated/schema.ts",
     "codegen:check": "node scripts/codegen-check.mjs",
+    "skills:refresh": "node scripts/refresh-skills.mjs",
+    "skills:check": "node scripts/check-skills-provenance.mjs",
+    "pack:check": "node scripts/pack-check.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "lint": "biome lint .",
     "format": "biome format --write .",
@@ -46,13 +49,17 @@
     "uninstall:local": "npm rm -g traceroot-cli"
   },
   "dependencies": {
-    "@traceroot-ai/tools": "0.8.0",
     "@clack/prompts": "^1.7.0",
+    "@traceroot-ai/tools": "0.8.0",
     "commander": "^12.1.0",
-    "picocolors": "^1.1.1"
+    "fast-string-width": "^3.0.2",
+    "markdown-it": "^14.3.4",
+    "picocolors": "^1.1.1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
+    "@types/markdown-it": "^14.2.0",
     "@types/node": "^20.16.5",
     "js-yaml": "^4.3.2",
     "openapi-typescript": "^7.13.0",

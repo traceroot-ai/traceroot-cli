@@ -12,7 +12,8 @@
       "coverage",
       "src/api/generated",
       "openapi.json",
-      "tests/fixtures/eval"
+      "tests/fixtures/eval",
+      "assets/skills"
     ]
   },
   "organizeImports": {

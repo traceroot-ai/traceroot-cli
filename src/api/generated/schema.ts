@@ -5073,6 +5073,11 @@ export interface components {
         WhoamiResponse: {
             /** Host */
             host: string;
+            /**
+             * Integrations Url
+             * @description Public UI link to the authenticated key's workspace Integrations page.
+             */
+            integrations_url: string;
             /** Key Hint */
             key_hint: string | null;
             /** Key Name */

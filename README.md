@@ -15,6 +15,9 @@ Setup signs you in, picks or creates a project, writes a project API key into yo
 application's env file, has Claude Code or Codex add the traceroot SDK, and waits for
 the first trace. It needs Node.js 20.12 or later; every other command runs on 20.3.
 
+- Signing in with a project API key? You can omit `--project`. If you pass it,
+  the ID or name must match the key's project. To select a different project,
+  use its key or sign in with your user account.
 - Using another coding agent? Pass `--no-instrument` and setup writes the change out
   as a task for it to run.
 - Self-hosting? Point setup at your deployment with `--host` (the API origin) and
@@ -146,15 +149,15 @@ project-scoped and need none of this.
 | `alerts delete <id>` | Permanently delete an alert. `--reason <text>` (3–500 characters, recorded on the audit row) |
 | `dashboards list` | List the project's dashboards, default first: each one's dashboard id, name, whether it is the default, widget count and last update. The `DASHBOARD ID` column is what `dashboards get` takes. |
 | `dashboards get <id>` | Show one dashboard and its widgets: each one's widget id, title, display and query. |
-| `dashboards create` | Create a dashboard. `--from-file <path>`, `--name`, `--description` |
+| `dashboards create` | Create a dashboard after signing in with `traceroot login`. `--from-file <path>`, `--name`, `--description` |
 | `dashboards update <id>` | Rename a dashboard or change its description. `--from-file <path>`, `--name`, `--description` |
 | `dashboards delete <id>` | Permanently delete a dashboard and its widgets. `--reason <text>` |
 | `widgets get <id>` | Show one saved widget: its title, type and the query spec exactly as stored. |
-| `widgets data <id>` | Answer a saved widget for a window, without re-sending its spec. `--range <preset>`, `--start-time`/`--end-time` |
-| `widgets create` | Add a widget to a dashboard. `--from-file <path>`, `--dashboard-id`, `--title`, `--type`, `--spec` |
+| `widgets data <id>` | Run a saved query widget for a window. Trace feeds return `skipped`. To query traces with a feed's field filters, use `sql` and express the filters in a `WHERE` clause. `--range <preset>`, `--start-time`/`--end-time` |
+| `widgets create` | Add a widget to a dashboard after signing in with `traceroot login`. `--from-file <path>`, `--dashboard-id`, `--title`, `--type`, `--spec` |
 | `widgets update <id>` | Edit a widget's title, spec or display config. A sent spec replaces the whole spec. `--from-file <path>`, `--title`, `--spec`, `--display-config` |
 | `widgets delete <id>` | Permanently delete one widget from its dashboard. `--reason <text>` |
-| `detectors create` | Create a detector. `--from-file <path>`, `--name`, `--template`, `--prompt` |
+| `detectors create` | Create a detector after signing in with `traceroot login`. `--from-file <path>`, `--name`, `--template`, `--prompt` |
 | `detectors update <id>` | Edit a detector: prompt, enabled, sampling, RCA, output schema or trigger conditions. `--from-file <path>`, `--name`, `--prompt`, `--enabled`, `--sample-rate`, … |
 | `detectors delete <id>` | Permanently delete a detector; its findings stay readable. `--reason <text>` |
 | `projects create` | Create a project in a workspace. `--from-file <path>`, `--name`, `--workspace-id` |
@@ -174,7 +177,7 @@ project-scoped and need none of this.
 | `evals runs get <run-id>` | Show one run: the dataset version it pinned, how its cases came out, its per-scorer means and per-case cost and duration, and a link to open it. |
 | `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--gate`, accept the run only if every check passes against a reviewed baseline run file, as a required CI check. With `--upload`, also send the run and its traces to TraceRoot. With `--summary-file`, also append a Markdown summary for a CI job. `--baseline <run id or path>`, `--gate`, `--upload`, `--summary-file <path>` |
 | `skills list` | List first-party traceroot skills and install status across supported agents. |
-| `skills install [skill]` | Copy a bundled skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
+| `skills install [skill]` | Install an official skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
 | `instrument` | Generate an agent-ready prompt to add traceroot tracing to this repo. Prompts for missing agent/output path in an interactive terminal. `--agent <agent>`, `--print`, `--output <path>`, `--force` |
 | `doctor` | Diagnose credentials, repo shape, runtime env, installed skills, and any setup run (`pass`/`warn`/`fail`). `--service <path>` |
 
@@ -492,8 +495,9 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
   so it is accepted.
 - **The revision is of the cases as they are when the run starts**, and run
   files hold no case metadata. If your application can change an object it shares
-  with a case's metadata, pass `dataset.snapshot()`, which copies the cases: a
-  change made during the run could otherwise alter a check unseen.
+  with a case's metadata, give each case its own copy, such as with
+  `copy.deepcopy` or `structuredClone`: a change made during the run could
+  otherwise alter a check unseen.
 - **The baseline must be one every check passes.** It ran every case
   (`run_mode` `full`), stores its payloads in full, no case raised, every scorer
   declares a version, every check is on every case, and each passes. Anything
@@ -726,10 +730,22 @@ envelope:
 
 ## Skills & agents
 
-Make your coding agent traceroot-aware without touching your application source. The
-CLI ships two first-party skills. Installing a skill copies bundled files from this
-package; the install step does not fetch from the network or run install scripts.
-Install targets depend on the agent:
+The CLI reads the public catalog from the main branch of
+[traceroot-ai/traceroot-skills](https://github.com/traceroot-ai/traceroot-skills).
+Each list or install checks the current commit without requiring login. Install copies the
+selected skill and all its references from that commit. New skills are available as soon
+as they land in the catalog. To update an installed copy, reinstall it explicitly.
+
+After resolving a valid online catalog, the CLI saves a complete copy in the user's cache.
+If a catalog request fails or the snapshot fails validation, the CLI warns and uses the last
+verified cached revision. If no usable cache exists, it uses the skills packaged with the CLI.
+A dry-run reads the available catalog without writing cache or agent files. Refreshing the
+catalog leaves installed skills untouched.
+
+This build ships
+`traceroot-instrument-repo`, `traceroot-quickstart` and `traceroot-cli`.
+JSON output includes the source and its revision or CLI version in `catalog`. On fallback, `catalog.fallbackReason` explains why the live catalog could not be used. The existing
+`data` field contains the result. Setup always uses its packaged instrumentation skill.
 
 - `--agent claude` → project-local `.claude/skills/<skill>/`
 - `--agent codex` → global `$CODEX_HOME/skills/<skill>/` (defaults to `~/.codex/skills/`)
@@ -737,13 +753,14 @@ Install targets depend on the agent:
 
 `skills install` and `instrument` are interactive: run them without the required
 flags in a terminal and they prompt (skill, then agent; or agent, then output
-path), accepting a default on Enter. Pass the flags to skip the prompts.
+path). Press Enter to accept a displayed default. Pass the flags to skip the prompts.
 
 ```sh
 traceroot skills list                                              # available skills + per-agent install status
 
 traceroot skills install                                           # interactive: prompts for skill, then agent
 traceroot skills install traceroot-instrument-repo --agent claude  # add tracing to an app
+traceroot skills install traceroot-cli --agent generic             # read project data from the terminal
 traceroot skills install traceroot-quickstart --agent codex        # install for Codex (~/.codex/skills)
 
 traceroot instrument                                               # interactive: prompts for agent, then output path
@@ -756,3 +773,11 @@ traceroot doctor                                                   # check crede
 `skills install` and `instrument` refuse to overwrite an existing target without
 `--force` (in a terminal they ask first); `--dry-run` reports what `skills install`
 would write without touching disk.
+
+## Documentation
+
+- [CLI guide](https://traceroot.ai/docs/cli/get-started)
+- [MCP server](https://traceroot.ai/docs/mcp/get-started)
+- [Tracing setup](https://traceroot.ai/docs/tracing/get-started)
+- [Python SDK reference](https://traceroot.ai/docs/tracing/python-sdk)
+- [TypeScript SDK reference](https://traceroot.ai/docs/tracing/typescript-sdk)
