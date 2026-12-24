@@ -380,8 +380,11 @@ describe("the line that closes the wizard", () => {
 });
 
 describe("runSetup", () => {
-  it("stops before any stage when .env is a directory", async () => {
-    mkdirSync(join(dir, ".env"));
+  it.each([
+    { service: undefined, at: ".env" },
+    { service: "api", at: "api/.env" },
+  ])("stops before any stage when $at is a directory", async ({ service, at }) => {
+    mkdirSync(join(dir, at), { recursive: true });
     const { writers, err } = makeWriters();
     const process = fakeRunProcess({});
 
@@ -389,7 +392,7 @@ describe("runSetup", () => {
       runSetup({
         ctx: ctxWith(),
         cwd: dir,
-        flags: defaultFlags({ agent: "claude" }),
+        flags: defaultFlags({ agent: "claude", service }),
         writers,
         canPrompt: false,
         setupDeps: makeDeps({ auth: authWithKey(), runProcess: process.run }),
@@ -421,7 +424,9 @@ describe("runSetup", () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(readFileSync(join(dir, ".env.local"), "utf8")).toContain("TRACEROOT_API_KEY=");
+    expect(readFileSync(join(dir, ".env.local"), "utf8")).toContain(
+      "TRACEROOT_API_KEY=tr-existing-key-value",
+    );
   });
 
   it("persists a checkpoint and reports the trace", async () => {
