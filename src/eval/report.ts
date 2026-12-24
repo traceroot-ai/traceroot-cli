@@ -979,7 +979,9 @@ function evaluationUsage(usage: RunUsage, runner: EvalRunner, view: View): strin
     return prose(
       usage.cases === 0
         ? "LLM use: none counted, because no case finished."
-        : "LLM use: no call through an instrumented LLM client.",
+        : usage.cases_with_usage < usage.cases
+          ? `LLM use: no call through an instrumented LLM client in the ${usage.cases_with_usage} of the run's ${usage.cases} cases that recorded it.`
+          : "LLM use: no call through an instrumented LLM client.",
     );
   }
   const roles: [string, UsageBucket][] = [["TASK", task]];
