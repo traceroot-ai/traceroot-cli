@@ -64,7 +64,8 @@ function runPricing(usage: PricedUsage | null): RunPricing {
  * of the traces processed so far. Nor is a cost it does have said to be final: more of a trace can
  * arrive after TraceRoot first priced it. A run TraceRoot has no trace for can't be priced, and the
  * summary says so rather than print a cost of $0. A run that wasn't read, or whose read failed or
- * found no `usage`, as an older server's doesn't, has no server cost breakdown available to print.
+ * found no `usage`, as an older server's doesn't, has no server cost breakdown available to print;
+ * a cost row in its table is then only the cost the SDK recorded.
  */
 export function pricedLines(
   uploaded: SavedEvaluation[],
@@ -85,7 +86,13 @@ export function pricedLines(
   );
   // These speak for every command above, so they're only for when no run's table has its cost.
   if (listed.length === uploaded.length && runs.every(({ state }) => state === "not_read")) {
-    return prose("This report has no cost breakdown.");
+    // A table can still show the cost the SDK recorded, which is a breakdown, just not a priced one:
+    // any evaluation's table, uploaded or not.
+    return prose(
+      [...usages.values()].some(showsRecordedCost)
+        ? "The cost above is what the SDK recorded; this report has no priced cost breakdown."
+        : "This report has no cost breakdown.",
+    );
   }
   if (listed.length === uploaded.length && runs.every(({ state }) => state === "processing")) {
     return prose(
@@ -356,6 +363,18 @@ export function runUsages(runs: SavedEvaluation[]): ReadonlyMap<SavedEvaluation,
     }
   }
   return usages;
+}
+
+/**
+ * Whether an evaluation's LLM use table has a `cost` row: a call the SDK counted for a role the
+ * table shows reported a cost (see {@link evaluationUsage}).
+ */
+function showsRecordedCost(usage: RunUsage | undefined): boolean {
+  return (
+    usage !== undefined &&
+    printsTable(usage) &&
+    (usage.task.cost !== null || (usage.scorers.llm_calls > 0 && usage.scorers.cost !== null))
+  );
 }
 
 /**

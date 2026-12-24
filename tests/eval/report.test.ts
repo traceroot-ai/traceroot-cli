@@ -2159,7 +2159,7 @@ describe("renderSummary's priced cost for an uploaded run", () => {
     expect(text).not.toContain("still pricing");
   });
 
-  it("keeps saying where the cost shows when the runs weren't read", () => {
+  it("reports the missing cost breakdown when the runs weren't read", () => {
     const text = summary(uploadedRuns(["agent"], null));
 
     expect(text).toContain(`${READ_ONE}${NEUTRAL_ONE}`);
@@ -2478,12 +2478,62 @@ describe.each(LANGUAGES)(
       { found: "a read that failed or found no usage", priced: new Map([["evr_1", null]]) },
       { found: "a run that wasn't read", priced: new Map<string, PricedUsage | null>() },
       { found: "no read at all", priced: null },
-    ])("has no estimated cost for $found, and says where the cost shows", ({ priced }) => {
+    ])("has no estimated cost for $found, and says there's no cost breakdown", ({ priced }) => {
       const text = summary(uploaded(["agent"], priced));
 
       expect(text).toContain("LLM USE");
       expect(text).not.toContain("estimated");
       expect(text).toContain(`${READ_ONE}${NEUTRAL_ONE}`);
+    });
+
+    const RECORDED_ONE =
+      "The cost above is what the SDK recorded; this report has no priced cost breakdown.\n";
+
+    it.each([
+      { found: "a read that failed or found no usage", priced: new Map([["evr_1", null]]) },
+      { found: "a run that wasn't read", priced: new Map<string, PricedUsage | null>() },
+      { found: "no read at all", priced: null },
+    ])("says the table's cost is the SDK's for $found when the SDK recorded one", ({ priced }) => {
+      const usage = {
+        task: used({ ...SDK_TASK, cost: 0.0123, llm_calls_with_cost: 20, currency: "USD" }),
+        scorers: SDK_SCORERS,
+      };
+      const text = summary(uploaded(["agent"], priced, usage));
+
+      expect(text).toMatch(/^cost +\$0\.0123/m);
+      expect(text).not.toContain("estimated");
+      expect(text).toContain(`${READ_ONE}${RECORDED_ONE}`);
+      expect(text).not.toContain(NEUTRAL_ONE);
+    });
+
+    it("says the table's cost is the SDK's when only the scorers recorded one", () => {
+      const usage = {
+        task: SDK_TASK,
+        scorers: used({ ...SDK_SCORERS, cost: 0.0004, llm_calls_with_cost: 6, currency: "USD" }),
+      };
+      const text = summary(uploaded(["agent"], null, usage));
+
+      expect(text).toMatch(/^cost +unknown +\$0\.0004/m);
+      expect(text).toContain(`${READ_ONE}${RECORDED_ONE}`);
+    });
+
+    it.each([
+      { found: "a read that failed or found no usage", priced: new Map([["evr_2", null]]) },
+      { found: "a run that wasn't read", priced: new Map<string, PricedUsage | null>() },
+      { found: "no read at all", priced: null },
+    ])("says a local evaluation's table cost is the SDK's for $found", ({ priced }) => {
+      const costed = {
+        task: used({ ...SDK_TASK, cost: 0.0123, llm_calls_with_cost: 20, currency: "USD" }),
+        scorers: SDK_SCORERS,
+      };
+      const both = uploaded(["agent", "judge"], priced);
+      // The first evaluation wasn't uploaded, so it has no run id and no read command.
+      const local = evaluation("agent", "run_0", [item("a", { usage: costed })]);
+      const text = summary({ ...both, runs: [local, ...both.runs.slice(1)] });
+
+      expect(text).toMatch(/^ *cost +\$0\.0123/m);
+      expect(text).toContain(`  traceroot evals runs get evr_2\n${RECORDED_ONE}`);
+      expect(text).not.toContain(NEUTRAL_ONE);
     });
 
     it("keeps the priced line after the command when the SDK captured no usage, so there is no table", () => {
