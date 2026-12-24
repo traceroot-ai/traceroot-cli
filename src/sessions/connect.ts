@@ -10,6 +10,7 @@ import {
   type Client,
   type Phase,
   type Result,
+  baseUrl,
   clientFor,
   clients,
   fail,
@@ -36,6 +37,13 @@ export interface SessionOptions extends GlobalOptions {
   cancel?: boolean;
   confirmCleanup?: string;
 }
+function changedHost(a: Attempt, flags: SessionOptions): boolean {
+  return (
+    (flags.host !== undefined && baseUrl(flags.host) !== a.host) ||
+    (flags.authHost !== undefined && baseUrl(flags.authHost) !== a.authHost)
+  );
+}
+
 function label(text: string): string {
   return text.replace(/\p{C}/gu, " ").slice(0, 150);
 }
@@ -238,8 +246,7 @@ export async function sessions(
       if (last.activationPin && Date.now() < last.expiresAt && !flags.cancel) {
         if (flags.attempt && command === "connect") {
           if (
-            (flags.host && flags.host !== last.host) ||
-            (flags.authHost && flags.authHost !== last.authHost) ||
+            changedHost(last, flags) ||
             (flags.project && flags.project !== last.project) ||
             flags.fresh ||
             flags.switchAccount
@@ -261,11 +268,7 @@ export async function sessions(
         return finish(last, expired(last));
       if (last.phase === "verified") return verified(last);
       if (last.phase === "denied" || flags.cancel) return denied(last);
-      if (
-        (flags.host && flags.host !== last.host) ||
-        (flags.authHost && flags.authHost !== last.authHost)
-      )
-        fail("Start a new connection to change hosts.");
+      if (changedHost(last, flags)) fail("Start a new connection to change hosts.");
       if (last.phase === "waiting_for_turn") {
         if ((flags.project && flags.project !== last.project) || flags.fresh || flags.switchAccount)
           fail("Start a new connection to change the verified destination or chat.");

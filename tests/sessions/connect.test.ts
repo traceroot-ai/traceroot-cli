@@ -626,9 +626,11 @@ it.each(
     await expect(
       sessions("connect", { attempt: id, project: "other", json: true }),
     ).rejects.toThrow(/destination/);
-    expect((await sessions("connect", { attempt: id, host, project, json: true })).status).toBe(
-      "restart_required",
-    );
+    const retry = { attempt: id, host: `${host}/`, authHost: `${host}/`, project, json: true };
+    for (const change of [{ host: `${host}/other` }, { authHost: `${host}/issuer` }])
+      await expect(sessions("connect", { ...retry, ...change })).rejects.toThrow(/destination/);
+    expect((await sessions("connect", retry)).status).toBe("restart_required");
+    expect((await sessions("connect", retry)).status).toBe("waiting_for_turn");
     expect(keys()).toHaveLength(1);
     expect((await status(id)).status).toBe("waiting_for_turn");
     if (client === "claude-code") mode = "claude";
