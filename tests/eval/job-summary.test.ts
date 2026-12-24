@@ -283,6 +283,21 @@ describe("md", () => {
     );
   });
 
+  it("writes a long run of backticks as escapes, since GitHub reads no fence longer than 80", () => {
+    expect(codeSpan(md("`".repeat(20)))?.fence).toHaveLength(21);
+    for (const length of [21, 79, 80, 81, 5000]) {
+      const value = `${"`".repeat(length)}[open](https://evil.example) @octocat`;
+
+      const span = md(value, 100_000);
+
+      expect(codeSpan(span)).toEqual({
+        fence: "`",
+        text: `${"\\u0060".repeat(length)}[open](https://evil.example) @octocat`,
+      });
+      expect(codeSpan(md(value))?.fence).toBe("`");
+    }
+  });
+
   it("leaves | and backslashes as they are, since code shows every character", () => {
     expect(md("a|b")).toBe("`a|b`");
     expect(md("a\\|b\\")).toBe("`a\\|b\\`");

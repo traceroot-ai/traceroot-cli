@@ -615,13 +615,13 @@ function listed(items: string[]): string[] {
  * those inside code. It is put on one line and cut short past `width` characters, with each control,
  * bidirectional or zero-width character written as its `\u` escape, so it can't break a table row
  * or reorder what follows it when shown. The span's backtick fence is longer than any run of
- * backticks in it. Code shows a backslash, so a `|` is escaped only in a table ({@link row}).
+ * backticks in it, and a long run is written as escapes too, to keep the fence one GitHub reads.
+ * Code shows a backslash, so a `|` is escaped only in a table ({@link row}).
  */
 export function md(text: string, width = TEXT_WIDTH): string {
-  const visible = text.replace(
-    INVISIBLE,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
+  const escaped = (chars: string) =>
+    chars.replace(/[\s\S]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  const visible = text.replace(INVISIBLE, escaped).replace(LONG_BACKTICKS, escaped);
   const body = visible.length > width ? `${visible.slice(0, width - 1)}…` : visible;
   if (body === "") {
     return "";
@@ -641,3 +641,6 @@ export function md(text: string, width = TEXT_WIDTH): string {
 const INVISIBLE =
   // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the intent.
   /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+
+/** A run of backticks too long to fence: GitHub reads no code span whose fence has more than 80. */
+const LONG_BACKTICKS = /`{21,}/g;

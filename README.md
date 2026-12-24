@@ -629,7 +629,7 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
 - **Every value from a run prints as code**, such as `` `tc_password` ``, so
   none of it reads as Markdown, HTML, a link or a mention, and `|` can't end a
   table cell. A control, bidirectional or zero-width character prints as its
-  `\u` escape.
+  `\u` escape, and so does each backtick in a run of more than twenty.
 - **Every list is capped**: ten failing checks, ten evaluations, and ten lines of
   each kind under "Execution and upload", then how many more; twenty reasons
   or notes. So the summary stays far below GitHub's 1 MiB limit for a step.
@@ -637,7 +637,9 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
   the error's first line for a wrong argument, a missing baseline or a missing
   API key, and only the kind of failure otherwise. A gate refused before the
   run, of its baseline or its SDK, appends the gate's summary with each reason.
-  Either way, a malformed field of the baseline is named without what it holds.
+  Either way, a field that makes the baseline unreadable is named without its
+  value. An error in how the command is written, such as an unknown option,
+  appends nothing.
 - **The path is a regular file**, or one to create. A FIFO, a folder or a device
   is refused and left alone, and so is the file the command's own stdout or
   stderr goes to, by its name or as `/dev/stdout`. `/dev/null` is accepted, and

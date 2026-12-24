@@ -300,8 +300,8 @@ function readFlags(key: AuthSource, host: ResolvedField, envFile: string | undef
  *
  * When nothing ran, or no evaluation finished, it throws a {@link CliError} instead, which the
  * central handler reports on stderr, unless the gate refused before the run ({@link reportRefusal}):
- * 2 for a bad file or baseline, 4 for a baseline that doesn't exist, 3 or 5 when `--upload` has no key TraceRoot accepts or can't reach it, and 17 when the
- * runner couldn't be found or failed.
+ * 2 for a bad file or baseline, 4 for a baseline that doesn't exist, 3 or 5 when `--upload` has no
+ * key TraceRoot accepts or can't reach it, and 17 when the runner couldn't be found or failed.
  */
 export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
   try {

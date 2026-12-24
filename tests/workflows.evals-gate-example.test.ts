@@ -39,7 +39,7 @@ const CHECKOUT = { uses: "actions/checkout" };
 const PROJECT_DIR = "candidate/${{ matrix.project }}";
 const NOT_CANCELLED = "${{ !cancelled() }}";
 
-/** The whole workflow as YAML reads it: without comments, its scripts as their commands. */
+/** The whole workflow as YAML reads it: without its comments, and its scripts as their commands. */
 const EXPECTED = {
   name: "Evals gate example",
   on: {
@@ -62,7 +62,8 @@ const EXPECTED = {
     TSX_VERSION: RELEASE,
   },
   jobs: {
-    // No `if`, since GitHub reports a skipped job as Success, and no `continue-on-error`.
+    // No `if`: a skipped matrix job never reports its required checks, and a skipped job without a
+    // matrix reports Success. And no `continue-on-error`.
     gate: {
       name: "Evals gate (${{ matrix.language }})",
       "runs-on": expect.stringMatching(/^ubuntu-/),
@@ -261,13 +262,15 @@ function scriptOf(name: string): string {
 /**
  * A step's script as the shell reads it: one command per line, without its indent, its comments and
  * its blank lines. A `\` at the very end of a line joins the next one to it, but not at the end of a
- * comment: the line after such a comment is a command like any other.
+ * comment: the line after such a comment is a command like any other. A comment with an expression is
+ * kept: GitHub puts the expression's value in the script before the shell reads it, and a value of
+ * several lines goes on past the comment as commands.
  */
 function commands(text: string): string[] {
   const found: string[] = [];
   let joining = false;
   for (const line of text.split("\n").map((part) => part.trimStart())) {
-    if (!joining && (line === "" || line.startsWith("#"))) {
+    if (!joining && (line === "" || (line.startsWith("#") && !line.includes("${{")))) {
       continue;
     }
     const part = line.replace(/\s*\\$/, "");
@@ -397,18 +400,45 @@ describe("the example gate workflow", () => {
   });
 });
 
+describe("a comment in a script", () => {
+  it("is left out of its commands, but not when GitHub expands an expression in it", () => {
+    expect(commands("# why\nnode gate.mjs # for ${{ github.actor }}\n")).toEqual([
+      "node gate.mjs # for ${{ github.actor }}",
+    ]);
+    expect(commands("  # For: ${{ github.event.pull_request.body }}\nnode gate.mjs")).toEqual([
+      "# For: ${{ github.event.pull_request.body }}",
+      "node gate.mjs",
+    ]);
+  });
+});
+
 describe("the publish workflow", () => {
   it("checks that the gate's SDK floor releases are published, after the build and before publishing", () => {
-    const publish = read(PUBLISH).jobs.deploy?.steps ?? [];
-    const at = (wanted: (step: Step) => boolean) =>
-      publish.flatMap((s, i) => (wanted(s) ? [i] : []));
-    const build = at((step) => step.name === "Build");
-    const check = at((step) => step.run === "node scripts/check-gate-sdk-floors.mjs");
-    const publishes = at((step) => /\bnpm publish\b/.test(step.run ?? ""));
+    const workflow = read(PUBLISH);
+    const { steps = [], ...deploy } = workflow.jobs.deploy ?? {};
+    const scripts = steps.filter((step) => step.run !== undefined);
 
-    expect([build.length, check.length, publishes.length]).toEqual([1, 1, 1]);
-    expect(build[0]).toBeLessThan(check[0] ?? -1);
-    expect(check[0]).toBeLessThan(publishes[0] ?? -1);
-    expect(Object.keys(publish[check[0] ?? -1] ?? {}).sort()).toEqual(["name", "run"]);
+    // One job, whose steps run in order and stop at the first that fails: no key here changes that.
+    expect(Object.keys(workflow).sort()).toEqual(["jobs", "name", "on", "permissions"]);
+    expect(Object.keys(workflow.jobs)).toEqual(["deploy"]);
+    expect(Object.keys(deploy).sort()).toEqual(["environment", "permissions", "runs-on"]);
+    for (const step of scripts) {
+      expect(Object.keys(step).sort()).toEqual(["name", "run"]);
+    }
+    // The only way to publish is the last step, and it comes after the check.
+    expect(steps.flatMap((step) => step.uses?.split("@")[0] ?? [])).toEqual([
+      "actions/checkout",
+      "actions/setup-node",
+    ]);
+    expect(scripts.map((step) => step.run?.trim())).toEqual([
+      expect.stringMatching(/^npm install -g npm@\d+$/),
+      "npm ci",
+      expect.not.stringMatching(/publish|npm (run|exec)|npx/),
+      "npm run lint",
+      "npm run build",
+      "node scripts/check-gate-sdk-floors.mjs",
+      "npm test",
+      "npm publish --provenance --access public",
+    ]);
   });
 });

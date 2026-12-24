@@ -2364,6 +2364,23 @@ describe("evals run --upload", () => {
     expect(machine.stderr).not.toContain('"error"');
   });
 
+  it("keeps outcome not_uploaded when the summary of a run that wasn't uploaded can't be written", async () => {
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_first" });
+
+    const path = join("missing", "summary.md");
+    const args = ["x_eval.py", "--upload", "--summary-file", path, "--json"];
+    const run = await evalsRunWith(uploadEnv(), ...args);
+
+    expect(run.status).toBe(17);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "not_uploaded",
+      failure: { kind: "summary_file" },
+      summary_file: { error: expect.stringContaining("ENOENT") },
+    });
+    expect(run.stderr).toContain("error: couldn't write the summary to ");
+  });
+
   it("exits 18, not 17, when a case regressed in a run that wasn't uploaded", async () => {
     nodeProject();
     saveRun(`${TYPESCRIPT}/all-pass`, "run_first");
@@ -3144,6 +3161,22 @@ describe("evals run --summary-file", () => {
       failure: null,
       summary_file: { error: expect.stringContaining("ENOENT") },
     });
+  });
+
+  it("exits on the signal for an interrupted run whose summary can't be written", async () => {
+    gatedProject(syntheticRun("python"), { spec: { wait: true } });
+
+    const path = join("missing", "summary.md");
+    const args = ["x_eval.py", "--gate", "--baseline", BASELINE, "--summary-file", path, "--json"];
+    const run = await interrupt("SIGINT", ...args);
+
+    expect(run.status).toBe(130);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "interrupted",
+      failure: null,
+      summary_file: { error: expect.stringContaining("ENOENT") },
+    });
+    expect(run.stderr).toContain("error: couldn't write the summary to ");
   });
 
   it("keeps a runner failure as the failure when the summary can't be written either", () => {

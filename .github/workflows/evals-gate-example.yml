@@ -29,8 +29,9 @@ name: Evals gate example
 # replaces the baseline pair. Turn on "Require branches to be up to date before merging", or use a
 # merge queue. The `edited` type reruns the check when a pull request's base branch changes.
 #
-# Never put an `if:` on the gate job: GitHub reports a skipped job as Success, so the required check
-# would pass with no gate run.
+# Never put an `if:` on the gate job. A skipped matrix job never reports its required checks, so
+# nothing can merge. Without the matrix, GitHub reports the skipped job as Success, and the required
+# check passes with no gate run.
 #
 # It needs no secret, so a pull request from a fork runs the same way. A project whose task needs a
 # model key has to fail when the key isn't there, never skip; and candidate code never runs under
