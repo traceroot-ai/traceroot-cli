@@ -32,6 +32,7 @@ export function renderDataset(ds: DatasetDetail, writers: Writers, timeZone?: st
 }
 
 export const datasetsGet: Enhancer = {
+  description: "Show a dataset and its current published version.",
   // No flags of its own. Without this the factory derives `--project-id` from the
   // tool's schema, and the project comes from the global --project on every other
   // read, as it does on the four sibling evaluation reads.

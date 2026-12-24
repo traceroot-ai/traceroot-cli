@@ -10,7 +10,11 @@ import type { Context } from "../../src/context.js";
 import { buildDoctorReport } from "../../src/doctor/checks.js";
 import type { Writers } from "../../src/output.js";
 import type { RepoDetection } from "../../src/repo/detect.js";
+import { bundledCatalog } from "../../src/skills/catalog.js";
+import { withoutForcedColor } from "../helpers/plainColor.js";
 import { StringSink } from "../helpers/stringSink.js";
+
+withoutForcedColor();
 
 let cwd: string;
 let codexHome: string;
@@ -172,6 +176,7 @@ describe("runDoctor", () => {
       // Followed as printed: the install, run from the directory it names.
       const { writers } = makeWriters();
       await runSkillsInstall({
+        catalog: bundledCatalog(),
         skillName: "traceroot-instrument-repo",
         agentId: "claude",
         cwd,
