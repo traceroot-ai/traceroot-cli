@@ -384,6 +384,16 @@ describe("interpreterWord", () => {
     );
   });
 
+  it.each(["\u2018", "\u2019", "\u201a", "\u201b"])(
+    "doubles the smart single quote %s in a PowerShell path",
+    (quote) => {
+      const path = `C:\\Users\\O${quote}Brien\\python.exe`;
+      expect(interpreterWord(path, "win32", {})).toBe(
+        `& 'C:\\Users\\O${quote}${quote}Brien\\python.exe'`,
+      );
+    },
+  );
+
   it.each(["%", "&", "$", "(", ";", ","])(
     "quotes a Windows path that has %s in it",
     (character) => {

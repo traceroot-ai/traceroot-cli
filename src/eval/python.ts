@@ -289,7 +289,8 @@ const BARE_WINDOWS_PATH = /^[\p{L}\p{M}\p{N}_.:\\/-]+$/u;
  * it. Both run a path without quotes, so a path made only of characters neither shell reads
  * specially is printed as it is. No one spelling of any other path, one with a space in it for
  * example, runs in both. That one is written for PowerShell, the default Windows terminal: `&`
- * runs the quoted string as a command, and `'` is doubled inside it.
+ * runs the quoted string as a command. PowerShell treats both straight and curly single quotes
+ * as delimiters, so double each one inside the path.
  */
 export function interpreterWord(
   path: string,
@@ -302,5 +303,5 @@ export function interpreterWord(
   if (BARE_WINDOWS_PATH.test(path)) {
     return path;
   }
-  return `& '${path.replaceAll("'", "''")}'`;
+  return `& '${path.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
 }
