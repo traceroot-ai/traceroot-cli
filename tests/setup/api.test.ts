@@ -255,10 +255,14 @@ describe("a host that stops answering", () => {
 
   beforeEach(async () => {
     server = createServer((req, res) => {
-      // `/workspaces` sends its headers and then stalls; everything else never answers.
+      // `/workspaces` and `/api-keys/stalled` send their headers and then stall;
+      // everything else never answers.
       if (req.url?.endsWith("/workspaces")) {
         res.writeHead(200, { "content-type": "application/json" });
         res.write('{"data":');
+      } else if (req.url?.endsWith("/api-keys/stalled")) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.write('{"detail":');
       }
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -275,14 +279,18 @@ describe("a host that stops answering", () => {
     const expected = { status: 0, message: `request to ${host} timed out after 0.1s` };
     await expect(api.listProjects()).rejects.toMatchObject(expected);
     await expect(api.listWorkspaces()).rejects.toMatchObject(expected);
+    // An error status whose body stalls is a timeout too, not a missing endpoint.
+    await expect(api.revokeApiKey("stalled")).rejects.toMatchObject(expected);
   });
 
   it("limits the requests setup makes in production, which name no limit", async () => {
     const deps = defaultSetupDeps(authEmpty(), 100);
     const timedOut = /timed out after 0\.1s/;
-    await expect(deps.createSetupApi({ host, apiKey: "k" }).listProjects()).rejects.toThrow(
-      timedOut,
-    );
+    const api = deps.createSetupApi({ host, apiKey: "k" });
+    await expect(api.listProjects()).rejects.toThrow(timedOut);
+    const key = { name: "n", projectId: "p_1", expiresInDays: null };
+    await expect(api.createApiKey(key)).rejects.toThrow(timedOut);
+    await expect(api.createProjectApiKey(key)).rejects.toThrow(timedOut);
     await expect(
       deps.createTokenProvider({ authHost: host, sessionToken: "s" }).getAccessToken(),
     ).rejects.toThrow(timedOut);
