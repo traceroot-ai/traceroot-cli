@@ -1,0 +1,14 @@
+name: Verify the bundled skills against their source
+description: Rebuild the CLI bundle from the recorded commit in the official skills repository.
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: traceroot-ai/traceroot-skills
+        ref: main
+        fetch-depth: 0
+        path: .skills-upstream
+        persist-credentials: false
+    - shell: bash
+      run: bash scripts/check-skills-source.sh .skills-upstream

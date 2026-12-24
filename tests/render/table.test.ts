@@ -49,6 +49,41 @@ describe("renderTable", () => {
     expect((lines[2] as string).indexOf("tail")).toBe(headerYIdx);
   });
 
+  it("removes terminal controls from headers and cells before measuring columns", () => {
+    const out = renderTable(
+      ["NA\n\tME", "ID"],
+      [
+        ["alpha\r\nbeta", "1\x1b[2J"],
+        ["東京", "2\x1b]0;injected title\x07"],
+      ],
+    );
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: asserting that controls are absent.
+    expect(out).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/);
+    expect(out).not.toContain("injected title");
+    expect(out).toContain("NA ME");
+    expect(out).toContain("alpha beta");
+    expect(out).toContain("東京");
+  });
+
+  it.each([
+    ["\x1b]0;title\x07", "ok"],
+    ["\x1b]0;title\x1b\\", "ok"],
+    ["\u009d0;title\u009c", "ok"],
+    ["\u009d0;first\x07\u009d0;second\u009c", "ok"],
+    ["\u009d0;unfinished", "o0;unfinishedk"],
+  ])("removes complete OSC spans and retains unfinished text (%j)", (span, expected) => {
+    expect(renderTable(["NAME"], [[`o${span}k`]])).toBe(`NAME\n${expected}`);
+  });
+
+  it("preserves the CLI's intentional styling after sanitization", () => {
+    const out = renderTable(["A\x1b[31m"], [["value\n"]], {
+      headerStyle: (line) => `\x1b[1m${line}\x1b[0m`,
+    });
+    expect(out).toContain("\x1b[1m");
+    expect(out).toContain("\x1b[0m");
+    expect(out).not.toContain("31m");
+  });
+
   it("does not emit ANSI color codes", () => {
     const out = renderTable(["A"], [["1"]]);
     // biome-ignore lint/suspicious/noControlCharactersInRegex: testing for ESC
@@ -62,6 +97,18 @@ describe("fitTable", () => {
     ["exact_match", "0.667", "3 of 4"],
     ["正确性", "1", "4 of 4"],
   ];
+
+  it("removes terminal controls from headers and cells before measuring columns", () => {
+    const out = fitTable(
+      ["NA\n\tME", "ID"],
+      [
+        ["alpha\r\nbeta", "1\x1b[2J"],
+        ["東京", "2\x1b]0;injected title\x07"],
+      ],
+      { width: 80 },
+    );
+    expect(out).toEqual(["NA ME       ID", "alpha beta  1", "東京        2"]);
+  });
 
   it("prints whole, lined up on display width, when it fits", () => {
     expect(fitTable(headers, rows, { width: 80, indent: "  " })).toEqual([
@@ -102,6 +149,32 @@ describe("fitTable", () => {
         labels: [false, false],
       }),
     ).toEqual(["tc_d2682fce6e8c00532e62", "  KeyError: 'rubric'"]);
+  });
+
+  it("breaks a word of a last column that is prose when it's wider than its line, wrapped or stacked", () => {
+    const rows = [["case-1", "quality", `KeyError: ${"x".repeat(50)} in 例外が発生しました`]];
+    const options = { wrapLast: true, labels: [false, true, false] };
+
+    const wrapped = fitTable(["CASE", "SCORER", "ERROR"], rows, { ...options, width: 40 });
+    const stacked = fitTable(["CASE", "SCORER", "ERROR"], rows, { ...options, width: 24 });
+
+    expect(wrapped).toEqual([
+      "CASE    SCORER   ERROR",
+      "case-1  quality  KeyError:",
+      `                 ${"x".repeat(23)}`,
+      `                 ${"x".repeat(23)}`,
+      "                 xxxx in",
+      "                 例外が発生しました",
+    ]);
+    expect(stacked).toEqual([
+      "case-1",
+      "  scorer quality",
+      "    KeyError:",
+      `    ${"x".repeat(20)}`,
+      `    ${"x".repeat(20)}`,
+      "    xxxxxxxxxx in",
+      "    例外が発生しました",
+    ]);
   });
 
   it("leaves an empty value out of a stacked row, labelled or not", () => {
