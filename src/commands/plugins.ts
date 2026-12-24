@@ -26,6 +26,10 @@ export function registerPlugins(group: Command): void {
     .option("--approve", "accept the capture notice shown for this attempt")
     .option("--install", "install after reviewing the destination")
     .option("--trust-confirmed", "acknowledge trust already granted in the client")
+    .option(
+      "--confirm-cleanup <key-name>",
+      "confirm an admin checked the named key is absent or revoked",
+    )
     .option("--cancel", "close this attempt without changing plugin settings")
     .action((client, _, cmd) => run("connect", cmd, client));
   group

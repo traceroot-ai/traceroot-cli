@@ -40,10 +40,16 @@ export async function account(
   if (!userStorage(credentialsPath())) fail("Use a credentials file outside the current project.");
   const stored = readCredential(a.host);
   const env = process.env;
+  // A plugin setting alone is not consent to forward a personal session.
+  // A general token host remains authoritative if Codex overrides its own destination.
+  const tokenHost =
+    env.TRACEROOT_HOST_URL ||
+    (a.client === "codex" && env.TRACEROOT_CODEX_HOST_URL) ||
+    (a.explicitHost === true ? a.host : DEFAULT_HOST);
   const personal =
     env.TRACEROOT_TOKEN &&
     !/^tr[_-]/.test(env.TRACEROOT_TOKEN) &&
-    baseUrl(env.TRACEROOT_HOST_URL || DEFAULT_HOST) === a.host &&
+    baseUrl(tokenHost) === a.host &&
     baseUrl(env.TRACEROOT_AUTH_URL || a.host) === a.authHost
       ? env.TRACEROOT_TOKEN
       : undefined;

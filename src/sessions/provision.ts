@@ -7,15 +7,33 @@ import { credentialsPath } from "../auth/credentials.js";
 import { writeFileSecure } from "../util/secureFile.js";
 import { noRedirect } from "./account.js";
 import { type Plugin, configure } from "./plugins.js";
-import { type Attempt, type Result, baseUrl, directory, save } from "./state.js";
+import { type Attempt, type Result, baseUrl, directory, resume, save } from "./state.js";
 import { pending } from "./verify.js";
 
 export function cleanup(a: Attempt): Result {
   return {
     status: "cleanup_required",
     attempt: a.attempt,
-    next: `Check plugin settings and ask an admin to revoke any key named ${a.keyName} in project ${a.project} before starting over.`,
+    next: `Check the plugin settings and remove the failed connection. Have an admin confirm that ${a.keyName} in project ${a.project} is absent or revoked. Only then run ${resume(a)} --confirm-cleanup ${a.keyName}`,
   };
+}
+
+// Native read-back succeeded. If either local write fails, resume only
+// activation from the saved checkpoint. Never mint or revoke a second key.
+export function activate(a: Attempt): Result {
+  if (!a.activationPin || !a.keyName || Date.now() >= a.expiresAt) return cleanup(a);
+  try {
+    writeFileSecure(join(directory(), `${a.activationPin}.host`), a.host);
+    a.activationPin = undefined;
+    save(a, "waiting_for_turn");
+    return pending(a, true);
+  } catch {
+    return {
+      status: "retry",
+      attempt: a.attempt,
+      next: `Check local write permissions and resume with ${resume(a)}`,
+    };
+  }
 }
 
 export async function provision(
@@ -28,6 +46,7 @@ export async function provision(
   const project = a.project;
   if (!project || !a.workspace || !a.consentAt || !plugin.installed) throw new Error();
   let created: CreatedApiKey | undefined;
+  let configured = false;
   const existing = plugin.key;
   if (existing && plugin.currentHost !== a.host) {
     return {
@@ -80,6 +99,7 @@ export async function provision(
     const pin = join(directory(), `${tag}.host`);
     if (created) writeFileSecure(pin, "");
     configure(a.client, a.host, key, plugin);
+    configured = true;
     a.armedAt = Date.now();
     // Only a saved account can verify non-interactively. Bind the exact
     // executable and login file to this attempt, never the account token.
@@ -103,8 +123,12 @@ export async function provision(
         .digest("hex");
       a.verifier = { node, bin, credentials, signature };
     }
+    if (created) {
+      a.activationPin = tag;
+      save(a, "provisioning");
+      return activate(a);
+    }
     save(a, "waiting_for_turn");
-    if (created) writeFileSecure(pin, a.host);
     return pending(a, true);
   } catch {
     a.binding = undefined;
@@ -117,6 +141,9 @@ export async function provision(
         next: "Check the existing key, destination and plugin settings. Only a matching ingest key can be reused.",
       };
     }
+    // Once the credential is in native storage, do not leave a revoked key
+    // there. The earlier provisioning record retains its name even on disk failure.
+    if (created && configured) return cleanup(a);
     if (created && admin) {
       try {
         await api.revokeProjectApiKey(project, created.id);

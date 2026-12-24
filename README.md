@@ -84,7 +84,7 @@ After restarting the client, send a message in the original chat. With `--fresh`
 
 With a saved login the plugin checks the first exported turn once. It shows the link when the completed trace matches that chat and project. If ingestion is still pending, the next message in the same chat asks the coding agent to check once more. To check manually (including when using an environment token), run `traceroot plugins status --attempt <id>`. Each invocation checks at most once and keeps a pending receipt. There is no background polling.
 
-Use `--json` for the current status and next action. Resume with the command shown in `next`, including the client’s preview flag, or add `--cancel` to close the attempt. Verification expires after 30 minutes. If a key request was interrupted, check the named key with a workspace admin before starting over.
+Use `--json` for the current status and next action. Resume with the command shown in `next`, including the client’s preview flag, or add `--cancel` to close the attempt. Verification expires after 30 minutes. If a key request was interrupted, cancelling keeps the key name visible. Have an admin check the project and revoke the key if present. Once the key is gone, run the displayed command with `--confirm-cleanup <key-name>`. If only local activation failed, resume the same attempt to finish without minting a second key.
 
 For staging measurements, set `TRACEROOT_SESSION_SETUP_METRICS=1`. The CLI records local stage events in `~/.config/traceroot/session-setup/stages.jsonl`. Group by attempt ID to count retries once and distinguish original and selected chats. No events are sent to a service.
 

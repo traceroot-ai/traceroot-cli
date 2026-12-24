@@ -29,19 +29,21 @@ export function resume(a: Attempt): string {
   return `${previewFlag[a.client]}=1 traceroot plugins setup ${a.client} --attempt ${a.attempt}`;
 }
 
-export type Phase =
-  | "start"
-  | "needs_login"
-  | "needs_project"
-  | "needs_consent"
-  | "needs_plugin"
-  | "needs_trust"
-  | "provisioning"
-  | "cleanup_required"
-  | "waiting_for_turn"
-  | "denied"
-  | "expired"
-  | "verified";
+const phases = [
+  "start",
+  "needs_login",
+  "needs_project",
+  "needs_consent",
+  "needs_plugin",
+  "needs_trust",
+  "provisioning",
+  "cleanup_required",
+  "waiting_for_turn",
+  "denied",
+  "expired",
+  "verified",
+] as const;
+export type Phase = (typeof phases)[number];
 export interface Attempt {
   client: Client;
   attempt: string;
@@ -58,6 +60,8 @@ export interface Attempt {
   images?: boolean;
   loginExpired?: boolean;
   keyName?: string;
+  activationPin?: string;
+  explicitHost?: boolean;
   binding?: string;
   // The plugin must never resolve a verifier from the working directory or PATH.
   verifier?: { node: string; bin: string; credentials: string; signature: string };
@@ -150,6 +154,46 @@ export function directory(): string {
 function filename(client: Client): string {
   return join(directory(), `${client}.json`);
 }
+function validPhase(a: Attempt): boolean {
+  if (!phases.includes(a.phase)) return false;
+  if (a.armedAt !== undefined && (!Number.isSafeInteger(a.armedAt) || a.armedAt < a.createdAt))
+    return false;
+  if (a.uiBase !== undefined && baseUrl(a.uiBase) !== a.uiBase) return false;
+  if (a.keyName !== undefined && a.keyName !== `sessions-${a.client}-${a.attempt}`) return false;
+  if (a.phase === "cleanup_required" && (!a.keyName || !a.project)) return false;
+  if (
+    a.activationPin !== undefined &&
+    (a.phase !== "provisioning" || !a.keyName || !/^[a-f0-9]{64}$/.test(a.activationPin))
+  )
+    return false;
+  if (a.phase === "waiting_for_turn" || a.activationPin) {
+    if (!a.account || !a.workspace || !a.project || !a.binding || !a.uiBase || !a.armedAt)
+      return false;
+  }
+  if (a.phase !== "verified")
+    return a.traceUrl === undefined && a.original === undefined && a.verifiedAt === undefined;
+  if (
+    !a.uiBase ||
+    !a.workspace ||
+    typeof a.project !== "string" ||
+    !a.project ||
+    !a.armedAt ||
+    typeof a.original !== "boolean" ||
+    !a.verifiedAt ||
+    !Number.isSafeInteger(a.verifiedAt) ||
+    a.verifiedAt < a.armedAt ||
+    a.verifiedAt >= a.expiresAt ||
+    typeof a.traceUrl !== "string"
+  )
+    return false;
+  const prefix = tracePrefix(a.uiBase, a.project);
+  return a.traceUrl.startsWith(prefix) && /^[a-f0-9]{32}$/.test(a.traceUrl.slice(prefix.length));
+}
+
+export function tracePrefix(uiBase: string, project: string): string {
+  return `${baseUrl(uiBase)}/projects/${encodeURIComponent(project)}/traces?traceId=`;
+}
+
 export function load(client: Client): Attempt | undefined {
   const file = filename(client);
   try {
@@ -160,7 +204,9 @@ export function load(client: Client): Attempt | undefined {
     if (
       a.client !== client ||
       !/^[a-f0-9]{32}$/.test(a.attempt) ||
-      !Number.isFinite(a.expiresAt) ||
+      !Number.isSafeInteger(a.createdAt) ||
+      !Number.isSafeInteger(a.expiresAt) ||
+      !validPhase(a) ||
       baseUrl(a.host) !== a.host ||
       baseUrl(a.authHost) !== a.authHost
     )
@@ -220,7 +266,11 @@ export function stop(a: Attempt, phase: "verified" | "denied" | "expired"): void
   a.verifier = undefined;
   a.session = undefined;
   a.account = undefined;
-  if (phase !== "verified") a.traceUrl = undefined;
+  if (phase !== "verified") {
+    a.traceUrl = undefined;
+    a.original = undefined;
+    a.verifiedAt = undefined;
+  }
   save(a, phase);
   for (const suffix of [".receipt", ".turn", ".retry", ".claimed"])
     rmSync(join(directory(), a.attempt + suffix), { force: true });

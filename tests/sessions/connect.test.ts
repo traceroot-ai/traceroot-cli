@@ -453,9 +453,13 @@ it("checks client and login paths against the whole checkout before issuing a ke
   expect(paths).toEqual([]);
 });
 
-it.each(["codex", "claude-code"] as const)(
-  "resumes %s with the preview flag and verifies UTC without a suffix",
-  async (client) => {
+it.each(
+  (["codex", "claude-code"] as const).flatMap((client) =>
+    ["Asia/Shanghai", "America/Los_Angeles", "UTC"].map((tz) => ({ client, tz })),
+  ),
+)(
+  "resumes $client with the preview flag and verifies UTC without a suffix in $tz",
+  async ({ client, tz }) => {
     const first = await sessions("connect", { client, host, project, json: true });
     const flag =
       client === "codex" ? "TRACEROOT_CODEX_SESSION_SETUP" : "TRACEROOT_CLAUDE_CODE_SESSION_SETUP";
@@ -481,7 +485,19 @@ it.each(["codex", "claude-code"] as const)(
     if (client === "claude-code") mode = "claude";
     receipt(client, first.attempt);
     time = time.replace("Z", "000");
-    expect((await status(first.attempt)).status).toBe("verified");
+    const result = await promisify(execFile)(
+      process.execPath,
+      [
+        fileURLToPath(new URL("../../bin/traceroot.mjs", import.meta.url)),
+        "plugins",
+        "status",
+        "--attempt",
+        first.attempt,
+        "--json",
+      ],
+      { cwd: home, env: { ...process.env, TZ: tz } },
+    );
+    expect(JSON.parse(result.stdout).status).toBe("verified");
   },
 );
 
@@ -544,3 +560,134 @@ it("uses plugins setup and checks once per plugins status invocation", async () 
   expect((await status(id)).trace_url).toContain(trace);
   expect(checks()).toBe(2);
 }, 10000);
+
+it("keeps an uncertain key visible across cancel, expiry and new setup until cleanup is confirmed", async () => {
+  mode = "lost";
+  const attempt = await approve("codex");
+  const name = `sessions-codex-${attempt}`;
+  await run(attempt);
+  const opts = { client: "codex" as const, attempt, json: true };
+  const cancel = await sessions("connect", { ...opts, cancel: true });
+  expect(cancel.status).toBe("cleanup_required");
+  expect(cancel.next).toContain(name);
+  const a = load("codex");
+  if (!a) throw new Error();
+  save({ ...a, expiresAt: Date.now() - 1 }, "cleanup_required");
+  expect((await sessions("connect", { client: "codex", host, project, json: true })).status).toBe(
+    "cleanup_required",
+  );
+  await expect(sessions("connect", { ...opts, confirmCleanup: "wrong" })).rejects.toThrow(/name/);
+  expect(load("codex")?.keyName).toBe(name);
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../../bin/traceroot.mjs", import.meta.url)),
+      "plugins",
+      "setup",
+      "codex",
+      "--attempt",
+      attempt,
+      "--confirm-cleanup",
+      name,
+      "--json",
+    ],
+    { cwd: home, env: process.env },
+  );
+  expect(JSON.parse(stdout).status).toBe("denied");
+  expect(load("codex")?.keyName).toBeUndefined();
+  expect(keys()).toHaveLength(1);
+});
+
+it.each(
+  (["codex", "claude-code"] as const).flatMap((client) =>
+    ["pin", "state"].map((failure) => ({ client, failure })),
+  ),
+)(
+  "resumes $client after a $failure write fails without revoking or duplicating the configured key",
+  async ({ client, failure }) => {
+    role = "ADMIN";
+    const id = await approve(client);
+    const secure = await import("../../src/util/secureFile.js");
+    const real = secure.writeFileSecure;
+    const hit = vi.spyOn(secure, "writeFileSecure").mockImplementation((file, data) => {
+      if (
+        failure === "pin"
+          ? file.endsWith(".host") && data === host
+          : file.endsWith(".json") && data.includes('"phase":"waiting_for_turn"')
+      )
+        throw new Error("simulated disk full");
+      real(file, data);
+    });
+    const failed = await run(id);
+    expect(failed.status).toBe("retry");
+    expect(paths.some((p) => p.startsWith("DELETE"))).toBe(false);
+    expect((await status(id)).status).toBe("retry");
+    hit.mockRestore();
+    await expect(
+      sessions("connect", { attempt: id, project: "other", json: true }),
+    ).rejects.toThrow(/destination/);
+    expect((await sessions("connect", { attempt: id, host, project, json: true })).status).toBe(
+      "restart_required",
+    );
+    expect(keys()).toHaveLength(1);
+    expect((await status(id)).status).toBe("waiting_for_turn");
+    if (client === "claude-code") mode = "claude";
+    receipt(client, id);
+    expect((await status(id)).status).toBe("verified");
+  },
+);
+
+it.each(["flag", "codex-env", "global-env"] as const)(
+  "uses an environment login for a self-host selected by %s",
+  async (source) => {
+    rmSync(join(home, "credentials.json"));
+    vi.stubEnv("TRACEROOT_TOKEN", "session-token");
+    if (source === "codex-env") vi.stubEnv("TRACEROOT_CODEX_HOST_URL", host);
+    if (source === "global-env") vi.stubEnv("TRACEROOT_HOST_URL", host);
+    const r = await sessions("connect", {
+      client: "codex",
+      host: source === "flag" ? host : undefined,
+      project,
+      json: true,
+    });
+    expect(r.status).toBe("needs_consent");
+    expect(
+      (await sessions("connect", { attempt: r.attempt, approve: true, json: true })).status,
+    ).toBe("needs_trust");
+    expect(keys()).toHaveLength(0);
+  },
+);
+
+it("does not send a personal environment token to a host selected solely by a plugin or to a different issuer", async () => {
+  rmSync(join(home, "credentials.json"));
+  vi.stubEnv("TRACEROOT_TOKEN", "session-token");
+  writeFileSync(config(), JSON.stringify({ host_url: host }));
+  const opts = { client: "codex" as const, project, json: true };
+  const r = await sessions("connect", opts);
+  expect(r.status).toBe("needs_login");
+  await sessions("connect", { attempt: r.attempt, cancel: true, json: true });
+  expect((await sessions("connect", { ...opts, host, authHost: `${host}/issuer` })).status).toBe(
+    "needs_login",
+  );
+  expect(paths).toEqual([]);
+});
+
+it("rejects unknown phases and incomplete or substituted verified records", async () => {
+  const id = await approve("codex");
+  await run(id);
+  receipt("codex", id);
+  expect((await status(id)).status).toBe("verified");
+  const a = load("codex");
+  const file = join(directory(), "codex.json");
+  for (const invalid of [
+    { phase: "surprise" },
+    { verifiedAt: undefined },
+    { traceUrl: undefined },
+    { original: "false" },
+    { traceUrl: `https://other.invalid/projects/studio/traces?traceId=${trace}` },
+    { phase: "expired" },
+  ]) {
+    writeFileSync(file, JSON.stringify({ ...a, ...invalid }));
+    await expect(status(id)).rejects.toThrow(/session setup state/);
+  }
+});

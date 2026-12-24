@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { TraceDetail } from "../api/client.js";
 import type { TokenProvider } from "../auth/token.js";
 import { parseBackendTime } from "../util/index.js";
-import { type Attempt, type Result, directory, resume, stop } from "./state.js";
+import { type Attempt, type Result, directory, resume, stop, tracePrefix } from "./state.js";
 
 type Turn = { session: string; turn: string; submittedAt: number };
 type Receipt = {
@@ -93,7 +93,8 @@ function inspectTrace(
     return "mismatch";
   if (!root.span_end_time) return "pending";
   const end = parseBackendTime(root.span_end_time)?.getTime();
-  const expected = `${a.uiBase}/projects/${encodeURIComponent(detail.project_id)}/traces?traceId=${r.trace}`;
+  if (!a.uiBase) return "mismatch";
+  const expected = tracePrefix(a.uiBase, detail.project_id) + r.trace;
   // Codex Stop precedes task_complete. A later hook can re-export the same
   // root with a later end, so match the immutable turn start to the millisecond.
   if (a.client === "codex" && start !== r.startedAt) return "mismatch";

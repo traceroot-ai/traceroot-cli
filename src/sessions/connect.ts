@@ -4,7 +4,7 @@ import { CliError, ExitCode } from "../output.js";
 import { confirm, isInteractive, readLine } from "../prompt.js";
 import { account, destination, noRedirect } from "./account.js";
 import { type Plugin, guide, hooksEnabled, inspect, install } from "./plugins.js";
-import { cleanup, provision } from "./provision.js";
+import { activate, cleanup, provision } from "./provision.js";
 import {
   type Attempt,
   type Client,
@@ -34,6 +34,7 @@ export interface SessionOptions extends GlobalOptions {
   install?: boolean;
   trustConfirmed?: boolean;
   cancel?: boolean;
+  confirmCleanup?: string;
 }
 function label(text: string): string {
   return text.replace(/\p{C}/gu, " ").slice(0, 150);
@@ -227,9 +228,34 @@ export async function sessions(
       (last.phase === "provisioning" || last.phase === "cleanup_required") &&
       last.keyName
     ) {
-      if (!flags.cancel || !flags.attempt) return cleanup(last);
-      return denied(last);
+      if (flags.confirmCleanup !== undefined) {
+        if (command !== "connect" || !flags.attempt || flags.confirmCleanup !== last.keyName)
+          fail("Specify the original attempt and the exact key name after confirming cleanup.");
+        last.keyName = undefined;
+        last.activationPin = undefined;
+        return denied(last);
+      }
+      if (last.activationPin && Date.now() < last.expiresAt && !flags.cancel) {
+        if (flags.attempt && command === "connect") {
+          if (
+            (flags.host && flags.host !== last.host) ||
+            (flags.authHost && flags.authHost !== last.authHost) ||
+            (flags.project && flags.project !== last.project) ||
+            flags.fresh ||
+            flags.switchAccount
+          )
+            fail("Resume activation without changing the destination or chat.");
+          return activate(last);
+        }
+        return { status: "retry", attempt: last.attempt, next: resume(last) };
+      }
+      if (last.activationPin) {
+        last.activationPin = undefined;
+        save(last, "cleanup_required");
+      }
+      return cleanup(last);
     }
+    if (flags.confirmCleanup !== undefined) fail("No pending key cleanup for this attempt.");
     if (last && flags.attempt) {
       if (Date.now() >= last.expiresAt || last.phase === "expired")
         return finish(last, expired(last));
@@ -300,6 +326,7 @@ export async function sessions(
       }
       if (last && !["denied", "verified", "expired"].includes(last.phase)) stop(last, "expired");
       a.project = flags.project;
+      a.explicitHost = !!flags.host;
       save(a, "start");
     }
     try {
