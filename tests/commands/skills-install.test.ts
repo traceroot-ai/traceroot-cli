@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -300,13 +300,21 @@ describe("runSkillsInstall (--json)", () => {
     const real = makeWriters();
     await runSkillsInstall({ ...args, writers: real.writers });
 
+    // The whole bundled skill, so a list that leaves a file out fails here.
     const files = filesOf(real.out);
-    expect(files).toContain("SKILL.md");
+    expect(files).toEqual([
+      "SKILL.md",
+      "references/python-quickstart.md",
+      "references/ts-quickstart.md",
+    ]);
     expect(files).toEqual(filesOf(plan.out));
+    // And what is on disk, read without going through the list it reported.
     const target = join(cwd, ".claude", "skills", "traceroot-quickstart");
-    for (const file of files) {
-      expect(existsSync(join(target, ...file.split("/")))).toBe(true);
-    }
+    const onDisk = (readdirSync(target, { recursive: true }) as string[])
+      .filter((entry) => statSync(join(target, entry)).isFile())
+      .map((entry) => entry.replaceAll("\\", "/"))
+      .sort();
+    expect(onDisk).toEqual(files);
   });
 });
 
