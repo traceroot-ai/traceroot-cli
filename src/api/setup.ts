@@ -280,7 +280,8 @@ export function createSetupApi(opts: SetupApiOptions): SetupApi {
       let detail: string | undefined;
       try {
         detail = errorDetail(await res.json());
-      } catch {
+      } catch (err) {
+        throwIfTimeout(err);
         // Unreadable / non-JSON error body.
       }
       // Read the body, then classify. Declaring every 404 a missing endpoint
