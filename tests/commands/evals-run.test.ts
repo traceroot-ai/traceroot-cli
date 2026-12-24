@@ -2049,11 +2049,12 @@ describe("evals run --upload", () => {
 
     /**
      * A route the key could take from a run into the gate block, and where the document then holds
-     * it, scrubbed. `baseline` changes the reviewed pair, `candidate` the new run; `refused` routes
-     * stop before the evaluation runs.
+     * it, scrubbed. `baseline` changes the reviewed pair, `candidate` the new run.
      */
     interface Route {
       route: string;
+      /** The version of the installed traceroot, in place of one that records what the gate reads. */
+      installed?: (key: string) => string;
       baseline?: (run: SyntheticRun, key: string) => void;
       candidate?: (run: SyntheticRun, key: string) => void;
       status: number;
@@ -2128,6 +2129,32 @@ describe("evals run --upload", () => {
         status: 2,
         at: (document) => document.gate.reasons[0].message,
       },
+      {
+        route: "a baseline field of the wrong type that quotes it, refused before the run",
+        baseline: (run, key) => {
+          run.file.status = `completed for ${key}`;
+        },
+        status: 2,
+        at: (document) => document.gate.reasons[0].message,
+      },
+      {
+        route: "the version of an SDK too old, refused before the run",
+        installed: (key) => `0.5.2+${key}`,
+        status: 2,
+        at: (document) => document.gate.reasons[0].message,
+      },
+      {
+        route: "the version of an SDK too old, as the document's sdk",
+        installed: (key) => `0.5.2+${key}`,
+        status: 2,
+        at: (document) => document.sdk.version,
+      },
+      {
+        route: "the version of an SDK that runs",
+        installed: (key) => `0.5.3+${key}`,
+        status: 0,
+        at: (document) => document.sdk.version,
+      },
     ];
 
     function pass(value: unknown) {
@@ -2140,7 +2167,7 @@ describe("evals run --upload", () => {
 
     it.each(ROUTES)(
       "scrubs $route, with the key whole or cut short, from stdout, stderr and the job summary",
-      async ({ baseline, candidate, status, at }) => {
+      async ({ installed, baseline, candidate, status, at }) => {
         const long = await startTraceRootStub({ apiKey: LONG_KEY });
         try {
           for (const [key, env] of [
@@ -2151,6 +2178,9 @@ describe("evals run --upload", () => {
             candidate?.(run, key);
             run.file.run_id = "evr_stub_1";
             gatedProject(run);
+            if (installed !== undefined) {
+              pythonProject(installed(key));
+            }
             const reviewed = syntheticRun("python");
             baseline?.(reviewed, key);
             baselinePair(reviewed);
@@ -2173,6 +2203,23 @@ describe("evals run --upload", () => {
         }
       },
     );
+
+    it("quotes none of a baseline file that isn't JSON, where a syntax error sits by the key", async () => {
+      gatedProject();
+      const path = join(project, BASELINE);
+      write(path, readFileSync(path, "utf8").replace('"routing"', `x${STUB_API_KEY}`));
+
+      const human = await gatedUpload();
+      const machine = await gatedUpload("--json");
+
+      expect([human.status, machine.status]).toEqual([2, 2]);
+      expect(human.stderr).toMatch(
+        /routing\.json: run file: not valid JSON \(Unexpected token 'x' in JSON at position \d+ \(line \d+ column \d+\)\)\n/,
+      );
+      for (const output of [human.stdout, human.stderr, machine.stdout, machine.stderr]) {
+        expect(output).not.toContain(STUB_API_KEY.slice(0, 5));
+      }
+    });
 
     it("prints the failing check's error scrubbed in the summary's table", async () => {
       const run = syntheticRun("python");
@@ -2611,6 +2658,34 @@ describe("evals run --gate", () => {
     },
   );
 
+  it("refuses a pair whose judge prompt the SDK couldn't record in either run, before the runner starts", () => {
+    // Two different prompts would each be recorded as this marker, so the pair looks unchanged.
+    const judged = syntheticRun("python");
+    Object.assign(specOf(judged, "quality"), {
+      scorer_type: "llm_judge",
+      model: "judge-model",
+      messages: { unserializable: true, reason: "Error: SECRET the getter raised" },
+    });
+    gatedProject(judged);
+    baselinePair(judged);
+
+    const human = gated();
+    const machine = gated("--json");
+
+    const reason =
+      "\"quality\" has a value in its messages that the SDK couldn't record in the baseline run, so a change to it can't be seen: give messages only values JSON can hold, then record the baseline again";
+    expect(human.status).toBe(2);
+    expect(human.stderr).toContain(`  - ${reason}\n`);
+    expect(`${human.stdout}${human.stderr}${machine.stdout}`).not.toContain("SECRET");
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "refused",
+      runs: [],
+      gate: { reasons: [{ effect: "refused", code: "no_policy", message: reason }] },
+    });
+    expect(runnerStarted()).toBe(false);
+  });
+
   it("refuses a baseline whose case raised without printing what it raised, in either mode", () => {
     gatedProject();
     const raised = syntheticRun("python");
@@ -2821,7 +2896,7 @@ describe("evals run --gate", () => {
   it("refuses a baseline of cases given inline to @traceroot-ai/traceroot before the runner starts", () => {
     nodeProject({ version: "0.8.4" });
     const inline = syntheticRun("typescript");
-    inline.file.dataset.revision = "local-3";
+    inline.file.dataset.revision = "local-12";
     baselinePair(inline);
     syntheticFile("x_eval.ts", syntheticRun("typescript"));
 
@@ -2830,7 +2905,7 @@ describe("evals run --gate", () => {
 
     expect(human.status).toBe(2);
     expect(human.stderr).toContain(
-      "  - the baseline run's dataset revision, \"local-3\", counts its cases instead of identifying them, as @traceroot-ai/traceroot records cases given as a plain list, so an edited case can't be told from the reviewed one: give the cases as a Dataset\n",
+      "  - the baseline run's dataset revision, \"local-12\", counts its cases instead of identifying them, as @traceroot-ai/traceroot records cases given as a plain list, so an edited case can't be told from the reviewed one: give the cases as a Dataset\n",
     );
     expect(machine.status).toBe(2);
     expect(json(machine.stdout)).toMatchObject({
@@ -2843,7 +2918,7 @@ describe("evals run --gate", () => {
   it("refuses a new run of cases given inline to @traceroot-ai/traceroot, and accepts traceroot's", () => {
     nodeProject({ version: "0.8.4" });
     const inline = syntheticRun("typescript");
-    inline.file.dataset.revision = "local-3";
+    inline.file.dataset.revision = "local-12";
     baselinePair(syntheticRun("typescript"));
     syntheticFile("x_eval.ts", inline);
 
@@ -2867,10 +2942,16 @@ describe("evals run --gate", () => {
     expect(gated().status).toBe(0);
   });
 
-  it("says in --help that only the exit code and outcome mean accepted, and what else exits 4", () => {
+  it("tells usage errors, refusals and accepted pre-releases apart in --help, and what else exits 4", () => {
     const help = evalsRun("--help");
 
     expect(help.status).toBe(0);
+    expect(help.stdout).toContain(
+      "It needs\ntraceroot 0.5.3 or @traceroot-ai/traceroot 0.8.4 or later; a pre-release of either\nversion is refused. Under --gate:\n",
+    );
+    expect(help.stdout).toContain(
+      "  2    a usage error (no --baseline, a run id, latest), or refused: an SDK too\n       old, or a baseline or new run the gate can't judge, such as one whose\n       checks or scorer policy changed; there is no quality verdict\n",
+    );
     expect(help.stdout).toContain(
       "  4    no baseline run file at that path; with --upload, also a 404 from\n       TraceRoot\n",
     );

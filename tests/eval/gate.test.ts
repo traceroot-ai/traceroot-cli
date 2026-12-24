@@ -506,6 +506,72 @@ describe("builder judges", () => {
   });
 });
 
+describe("a policy field an SDK couldn't record", () => {
+  /** What @traceroot-ai/traceroot writes for a value it can't read, whatever the value was. */
+  const UNREADABLE = { unserializable: true, reason: "Error: SECRET the getter raised" };
+
+  /** Sets `field` of the `quality` scorer, which declares everything the gate compares. */
+  const setting = (field: string, value: unknown) =>
+    changed("typescript", (run) => {
+      Object.assign(specOf(run, "quality"), { [field]: value });
+    });
+
+  it.each([
+    { where: "messages", field: "messages", value: UNREADABLE },
+    {
+      where: "one part of a message",
+      field: "messages",
+      value: [{ role: "system", content: [{ text: UNREADABLE }] }],
+    },
+    { where: "model", field: "model", value: UNREADABLE },
+    { where: "key", field: "key", value: UNREADABLE },
+    { where: "scorer_type", field: "scorer_type", value: UNREADABLE },
+    { where: "version", field: "version", value: UNREADABLE },
+    { where: "value_type", field: "value_type", value: UNREADABLE },
+    { where: "direction", field: "direction", value: UNREADABLE },
+    { where: "output_type", field: "output_type", value: UNREADABLE },
+    { where: "required_inputs", field: "required_inputs", value: ["output", UNREADABLE] },
+  ])("refuses it in $where, in either run or both", ({ field, value }) => {
+    const odd = setting(field, value);
+    const plain = syntheticRun("typescript");
+    const message = (who: string, fix: string) =>
+      `"quality" has a value in its ${field} that the SDK couldn't record in ${who}, so a change to it can't be seen: give ${field} only values JSON can hold${fix}`;
+    const inBaseline = {
+      effect: "refused",
+      code: "no_policy",
+      message: message("the baseline run", ", then record the baseline again"),
+    };
+    const inNew = { effect: "refused", code: "no_policy", message: message("the new run", "") };
+
+    expect(baselineProblems(savedRun(odd))).toEqual([inBaseline]);
+    expect(gate(odd, odd).reasons).toEqual([inBaseline, inNew]);
+    expect(gate(plain, odd).reasons).toEqual([inNew]);
+    expect(gate(odd, plain).reasons).toEqual([inBaseline]);
+    expect(gate(odd, odd).decision).toBe("refused");
+  });
+
+  it("refuses it in the threshold, as one that isn't recorded rather than one that isn't a number", () => {
+    const reasons = baselineProblems(savedRun(setting("threshold", UNREADABLE)));
+
+    expect(
+      reasons.filter((reason) => reason.code === "no_policy").map((reason) => reason.message),
+    ).toEqual([expect.stringContaining('"quality" has a value in its threshold that the SDK')]);
+  });
+
+  it("accepts it outside the policy, and a value that only looks like it", () => {
+    const run = changed("typescript", (item) => {
+      Object.assign(specOf(item, "quality"), {
+        metadata: UNREADABLE,
+        description: UNREADABLE,
+        messages: [{ role: "system", content: '{"unserializable": true}', unserializable: false }],
+      });
+    });
+
+    expect(problems(run)).toEqual([]);
+    expect(gate(run, run)).toMatchObject({ decision: "pass", reasons: [] });
+  });
+});
+
 describe("a new run the gate fails (exit 18)", () => {
   it("fails a required case below its threshold although the score's mean went up", () => {
     const after = changed("python", (run) => {
@@ -1139,29 +1205,36 @@ describe("counts and identity", () => {
 describe("a dataset revision that counts the cases", () => {
   // @traceroot-ai/traceroot records cases given as a plain list as local-<count>, which an edit to a
   // case's metadata, read by a scorer, leaves as it was.
-  const inline = (run: SyntheticRun) => {
-    run.file.dataset.revision = "local-3";
+  const inline = (revision: string) => (run: SyntheticRun) => {
+    run.file.dataset.revision = revision;
   };
+  const COUNTED = ["local-3", "local-12", "local-1280"];
 
-  it("refuses a baseline of cases given inline to @traceroot-ai/traceroot, saying to use a Dataset", () => {
-    const run = changed("typescript", inline);
+  it.each(COUNTED)(
+    "refuses a baseline of inline cases, %s, saying to use a Dataset",
+    (revision) => {
+      const run = changed("typescript", inline(revision));
 
-    expect(problems(run)).toEqual(["refused:dataset_revision"]);
-    expect(baselineProblems(savedRun(run))[0]?.message).toBe(
-      "the baseline run's dataset revision, \"local-3\", counts its cases instead of identifying them, as @traceroot-ai/traceroot records cases given as a plain list, so an edited case can't be told from the reviewed one: give the cases as a Dataset",
-    );
-  });
+      expect(problems(run)).toEqual(["refused:dataset_revision"]);
+      expect(baselineProblems(savedRun(run))[0]?.message).toBe(
+        `the baseline run's dataset revision, "${revision}", counts its cases instead of identifying them, as @traceroot-ai/traceroot records cases given as a plain list, so an edited case can't be told from the reviewed one: give the cases as a Dataset`,
+      );
+    },
+  );
 
-  it("refuses a new run of cases given inline to @traceroot-ai/traceroot, against either baseline", () => {
-    const after = changed("typescript", inline);
+  it.each(COUNTED)("refuses a new run of inline cases, %s, against either baseline", (revision) => {
+    const after = changed("typescript", inline(revision));
 
     expect(codes(gate(syntheticRun("typescript"), after).reasons)).toEqual([
       "refused:dataset_revision",
       "refused:not_comparable",
     ]);
-    const both = changed("typescript", inline);
-    expect(gate(both, after).decision).toBe("refused");
-    expect(codes(gate(both, after).reasons)).toContain("refused:dataset_revision");
+    // Against a baseline with the same count, each run is refused for its own revision.
+    const both = changed("typescript", inline(revision));
+    expect(gate(both, after).reasons.map((reason) => reason.message.split(",")[0])).toEqual([
+      "the baseline run's dataset revision",
+      "the new run's dataset revision",
+    ]);
   });
 
   it.each([

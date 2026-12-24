@@ -485,8 +485,8 @@ function parseObject(text: string, where: string): Record<string, unknown> {
   let parsed: unknown;
   try {
     parsed = parseJson(text);
-  } catch (error) {
-    throw new ProtocolError(`${where}: not valid JSON (${(error as Error).message})`);
+  } catch {
+    throw new ProtocolError(`${where}: not valid JSON (${jsonProblem(text)})`);
   }
   if (!isRecord(parsed)) {
     throw new ProtocolError(`${where}: expected a JSON object`);
@@ -505,29 +505,68 @@ function isJson(text: string): boolean {
 
 /**
  * JSON.parse, tried once more on text that fails, with every bare `NaN`, `Infinity` and
- * `-Infinity` outside a string read as null. When that fails too, it throws the first error.
+ * `-Infinity` outside a string read as null. It throws when that fails too.
  */
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
-  } catch (error) {
-    try {
-      return JSON.parse(nonFiniteAsNull(text));
-    } catch {
-      throw error;
-    }
+  } catch {
+    return JSON.parse(withoutNonFinite(text, () => "null"));
   }
 }
 
 /** `-Infinity` comes before `Infinity`, so that its sign goes too. */
 const NON_FINITE_TOKENS = ["-Infinity", "Infinity", "NaN"];
 
-/** `text` with each `NaN`, `Infinity` and `-Infinity` outside a JSON string replaced by `null`. */
-function nonFiniteAsNull(text: string): string {
+/** `text` with each `NaN`, `Infinity` and `-Infinity` outside a JSON string replaced. */
+function withoutNonFinite(text: string, replacement: (token: string) => string): string {
   return replaceOutsideStrings(text, (index) => {
     const token = NON_FINITE_TOKENS.find((word) => text.startsWith(word, index));
-    return token === undefined ? null : { token, replacement: "null" };
+    return token === undefined ? null : { token, replacement: replacement(token) };
   });
+}
+
+/** A JSON.parse message that quotes none of the text: it gives a position, or the text ends early. */
+const QUOTES_NO_TEXT = /^(?:Unexpected end of JSON input|[^"]* at position \d+[^"]*)$/;
+
+/**
+ * Why {@link parseJson} can't read `text`, and where. JSON.parse says both, except for a token it
+ * doesn't expect: there it quotes the text around the token in place of its position. That text can
+ * be part of a case's payload, or of a key that a scrub of the whole key misses, so this names the
+ * token and its position instead, in the same words.
+ */
+function jsonProblem(text: string): string {
+  // A bare NaN or infinity isn't the problem. An empty list as wide stands in, so positions hold.
+  const json = withoutNonFinite(text, (token) => "[]".padEnd(token.length));
+  const message = parseError(json);
+  if (message === null || QUOTES_NO_TEXT.test(message)) {
+    return message ?? "Unexpected token";
+  }
+  // Text cut anywhere after the token has the same error, and text cut before it has another.
+  let before = 0;
+  let past = json.length;
+  while (past - before > 1) {
+    const middle = Math.floor((before + past) / 2);
+    const cut = parseError(json.slice(0, middle));
+    if (cut === null || QUOTES_NO_TEXT.test(cut)) {
+      before = middle;
+    } else {
+      past = middle;
+    }
+  }
+  const token = String.fromCodePoint(text.codePointAt(before) ?? 0);
+  const lines = text.slice(0, before).split("\n");
+  return `Unexpected token '${token}' in JSON at position ${before} (line ${lines.length} column ${(lines.at(-1) ?? "").length + 1})`;
+}
+
+/** JSON.parse's message for `text`, or null when it can read it. */
+function parseError(text: string): string | null {
+  try {
+    JSON.parse(text);
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
 }
 
 /** A JSON number, with its fraction and its exponent as the groups. */

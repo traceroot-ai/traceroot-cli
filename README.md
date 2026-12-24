@@ -480,7 +480,7 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
 - **It needs an SDK that records what the gate reads** in its run files: each
   scorer's policy, the metrics each scorer gave, and the SDK's language and
   version. That is traceroot 0.5.3 or @traceroot-ai/traceroot 0.8.4 or later, for
-  the baseline and the new run. An older SDK, or a pre-release of one of these
+  the baseline and the new run. An older SDK, or a pre-release of either version
   (`0.5.3rc1`, `0.5.3.dev0`, `0.8.4-beta.1`), is refused with exit `2` before the
   evaluation runs. A local build labelled with the release and a local label
   (`0.5.3+local.abc`, `0.8.4+abc`) counts as the release.
@@ -518,7 +518,9 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
   baseline pair. A scorer or metric only the baseline has is a missing check. A
   judge built by a builder function has to declare its version. Which scorer gave
   each metric comes from the run file, and a metric named after another declared
-  scorer, or given by two, exits `2`.
+  scorer, or given by two, exits `2`. So does a policy field that holds a value
+  the SDK couldn't record, which the run file marks `unserializable`, in either
+  run: a change to it can't be seen, so give the field only values JSON can hold.
 - **Some differences are only noted:** a scorer's `source` that differs under an
   unchanged version (a reformat or a comment changes it too), a policy field this
   CLI doesn't know, and runs recorded by different SDKs or SDK versions. The gate
@@ -561,7 +563,7 @@ that isn't a `.json` run file (`2`), or nothing at the path (`4`).
 | Code | Meaning under `--gate` |
 | ---- | ---- |
 | `0` | Every required check passes. |
-| `2` | Refused, with no quality verdict: `--gate` without `--baseline`, a run id or `latest`, an SDK too old, a baseline that isn't one every check passes, cases given as a plain list to @traceroot-ai/traceroot, or a new run the gate can't judge against it, such as one whose checks or scorer policy changed. |
+| `2` | A usage error: `--gate` without `--baseline`, a run id or `latest`, or a path that isn't a `.json` run file. Or refused: an SDK too old, a baseline that isn't one every check passes, cases given as a plain list to @traceroot-ai/traceroot, or a new run the gate can't judge against it, such as one whose checks or scorer policy changed. Neither gives a quality verdict. |
 | `4` | Nothing at the baseline's path. With `--upload`, also a 404 from TraceRoot's key check. |
 | `17` | The evaluation couldn't run, or with `--upload` wasn't uploaded in full. |
 | `18` | A required check fails, errors or is missing in the new run. |
