@@ -490,6 +490,10 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
   reviewed one. A run with such a revision, the baseline's or the new one's, is
   refused with exit `2`. traceroot's revision for a plain list hashes the cases,
   so it is accepted.
+- **The revision is of the cases as they are when the run starts**, and run
+  files hold no case metadata. If your application can change an object it shares
+  with a case's metadata, pass `dataset.snapshot()`, which copies the cases: a
+  change made during the run could otherwise alter a check unseen.
 - **The baseline must be one every check passes.** It ran every case
   (`run_mode` `full`), stores its payloads in full, no case raised, every scorer
   declares a version, every check is on every case, and each passes. Anything
@@ -518,9 +522,11 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
   baseline pair. A scorer or metric only the baseline has is a missing check. A
   judge built by a builder function has to declare its version. Which scorer gave
   each metric comes from the run file, and a metric named after another declared
-  scorer, or given by two, exits `2`. So does a policy field that holds a value
-  the SDK couldn't record, which the run file marks `unserializable`, in either
-  run: a change to it can't be seen, so give the field only values JSON can hold.
+  scorer, or given by two, exits `2`. So does a policy field the run file marks
+  `unserializable`, in either run, as @traceroot-ai/traceroot marks a value it
+  couldn't record: a change to it can't be seen, so give the field only values
+  JSON can hold. traceroot doesn't mark one, so give an LLM judge's `model` as
+  text: a function or a client object there can change unseen.
 - **Some differences are only noted:** a scorer's `source` that differs under an
   unchanged version (a reformat or a comment changes it too), a policy field this
   CLI doesn't know, and runs recorded by different SDKs or SDK versions. The gate
