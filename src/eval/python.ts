@@ -272,8 +272,11 @@ function noInterpreterMessage(unanswered: Unanswered, dir: string, root: string)
   return `${program} did not ${asked}${lastLine === "" ? "." : `: ${lastLine}`}`;
 }
 
-/** A Windows path that cmd and PowerShell both run as it is, with no quoting. */
-const BARE_WINDOWS_PATH = /^[\w.:\\/-]+$/;
+/**
+ * A Windows path that cmd and PowerShell both run as it is, with no quoting. Letters and digits of
+ * any script, not only ASCII: a profile folder named `José` needs no quoting either.
+ */
+const BARE_WINDOWS_PATH = /^[\p{L}\p{M}\p{N}_.:\\/-]+$/u;
 
 /**
  * An interpreter's path as the start of a command the user can paste into their shell.
