@@ -812,8 +812,20 @@ async function checkUpload(
   };
 }
 
-/** A failed key check, said as what it stopped. Anything other than a {@link CliError} is kept. */
+/**
+ * A failed key check, said as what it stopped. A reply that isn't JSON, such as a sign-in page
+ * answered with 200, is one too, without its text. Anything else that isn't a {@link CliError} is
+ * kept.
+ */
 function keyCheckFailure(error: unknown, host: string): unknown {
+  if (error instanceof SyntaxError) {
+    return new KeyCheckFailed(
+      clean(
+        `couldn't check the API key with TraceRoot at ${host}, so the evaluation didn't run: its reply wasn't JSON; check that the host is TraceRoot's`,
+      ),
+      ExitCode.internal,
+    );
+  }
   if (!(error instanceof CliError)) {
     return error;
   }

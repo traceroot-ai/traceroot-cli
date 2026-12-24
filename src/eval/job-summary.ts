@@ -567,12 +567,16 @@ function runLink(saved: SavedEvaluation, report: Report): string {
 
 /**
  * Where TraceRoot shows the baseline run: the link its file saved, when TraceRoot registered it and
- * confirmed closing it. The link is never built from an id and a host.
+ * confirmed closing it. A run it registered without confirming the close is named without a link:
+ * its results may be there, shown as running. The link is never built from an id and a host.
  */
 function baselineLink(run: SavedRun): string {
   const { run_id: id, dashboard_url: url, upload_results: results } = run.file;
-  if (id === null || !results.close_confirmed) {
+  if (id === null) {
     return "not uploaded";
+  }
+  if (!results.close_confirmed) {
+    return `registered as ${md(id)}; TraceRoot didn't confirm completing it`;
   }
   return link(url, id);
 }

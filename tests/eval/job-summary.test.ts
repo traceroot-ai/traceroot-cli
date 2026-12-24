@@ -359,15 +359,17 @@ describe("markdownSummary's links", () => {
     expect(text).not.toContain("javascript");
   });
 
-  it("links the baseline only when TraceRoot confirmed closing its run", () => {
+  it("links the baseline only when TraceRoot confirmed closing its run, and never calls a registered one not uploaded", () => {
     const baseline = syntheticRun("python");
     uploadedAs(baseline, "evr_base", "https://app.example/evaluations/evr_base");
     baseline.file.upload = { ...baseline.file.upload, close_confirmed: false };
 
     const text = summary(gated(baseline, syntheticRun("python")), 0);
 
-    expect(text).toContain("| On TraceRoot | not uploaded | not uploaded |");
-    expect(text).not.toContain("evr_base");
+    expect(text).toContain(
+      "| On TraceRoot | registered as `evr_base`; TraceRoot didn't confirm completing it | not uploaded |",
+    );
+    expect(text).not.toContain("app.example");
   });
 
   it("says a kept run was saved here and may be on TraceRoot already, and names the failure by its kind only", () => {

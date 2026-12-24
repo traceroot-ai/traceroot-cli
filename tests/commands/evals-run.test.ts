@@ -17,6 +17,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2044,6 +2046,45 @@ describe("evals run --upload", () => {
     expect(summary).not.toContain("no route");
     expect(runnerStarted()).toBe(false);
   });
+
+  it.each([
+    { reply: "a sign-in page", type: "text/html", body: "<!DOCTYPE html><p>PAGE-TEXT sign in</p>" },
+    { reply: "an empty body", type: "application/json", body: "" },
+  ])(
+    "writes the job summary when the key check gets $reply with status 200",
+    async ({ type, body }) => {
+      gatedProject();
+      const page = createServer((_request, response) => {
+        response.writeHead(200, { "content-type": type });
+        response.end(body);
+      });
+      await new Promise<void>((listening) => page.listen(0, "127.0.0.1", listening));
+      const host = `http://127.0.0.1:${(page.address() as AddressInfo).port}`;
+      try {
+        const run = await evalsRunWith(
+          { ...uploadEnv(), TRACEROOT_HOST_URL: host },
+          "x_eval.py",
+          "--upload",
+          "--summary-file",
+          "summary.md",
+        );
+
+        expect(run.status).toBe(1);
+        expect(run.stderr).toContain(
+          `error: couldn't check the API key with TraceRoot at ${host}, so the evaluation didn't run: its reply wasn't JSON; check that the host is TraceRoot's\n`,
+        );
+        expect(readFileSync(join(project, "summary.md"), "utf8")).toBe(
+          "### Evaluation run: not finished\n\n`x_eval.py` exited 1 before there was a run to judge: the API key couldn't be checked with TraceRoot; the message is left out here, and the job log has it\n",
+        );
+        for (const left of ["PAGE-TEXT", "DOCTYPE", "JSON input", "Unexpected"]) {
+          expect(run.stderr).not.toContain(left);
+        }
+        expect(runnerStarted()).toBe(false);
+      } finally {
+        await new Promise((closed) => page.close(closed));
+      }
+    },
+  );
 
   describe("--gate keeps the upload key out of everything it prints", () => {
     /** A key long enough that a reason quoting it cuts it short, as the gate cuts a long value. */
