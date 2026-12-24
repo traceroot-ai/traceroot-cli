@@ -6,43 +6,18 @@ import {
   S_STEP_SUBMIT,
   S_WARN,
 } from "@clack/prompts";
-import { createColors } from "picocolors";
-import { type Sink, type Writers, logInfo, logProgress, logWarn } from "../output.js";
-import { canRedraw } from "./tty.js";
+import { Ansis } from "ansis";
+import { type Sink, type Writers, colorEnabled, logInfo, logProgress, logWarn } from "../output.js";
 
-/** A picocolors instance: the role functions a line gets painted with. */
-type Painter = ReturnType<typeof createColors>;
+// Level 2 keeps the wizard's indexed neutral grey available alongside its basic colours.
+const colours = new Ansis(2);
+const plain = new Ansis(0);
 
-/**
- * picocolors, keyed to the stream a line is actually on its way to.
- *
- * picocolors' own default instance decides from *stdout*, once, when it is
- * first imported: `FORCE_COLOR`, `--color`, `CI`, or stdout being a TTY. The
- * wizard draws on stderr, so the frame was painted according to the wrong
- * stream in both directions — `traceroot setup > out.log` on a terminal
- * dropped every colour from a frame that was still on screen, while `traceroot
- * setup 2> setup.log` wrote escape codes into the file.
- *
- * Asking `process.stderr` instead fixed both of those and left the same
- * mistake one layer down. Every renderer here writes through the `writers.err`
- * it was handed, which in production is `process.stderr` and in anything else
- * — a capture, a log file, a second terminal — is not; a palette latched from
- * the process stream would decide colour from a stream the renderer never
- * writes a byte to. So the sink is the argument, as it already is for
- * `stageLineEmitter` and for the line spinner, and nothing in this file
- * decides colour before it knows where the line is going.
- *
- * `canRedraw` is the question the rest of this module already asks about
- * `writers.err`, and it answers all three of the things colour has to respect:
- * a pipe, `TERM=dumb`, and `NO_COLOR`.
- *
- * The role helpers below return a span rather than writing one, so they cannot
- * know their destination: each takes the sink as an optional last argument and
- * falls back to `process.stderr`, which is where every line of the wizard goes
- * when nobody says otherwise. A renderer holding a sink always says.
- */
-function painterFor(sink: Sink): Painter {
-  return createColors(canRedraw(sink, process.env));
+function painterFor(sink: Sink): Ansis {
+  // Dumb terminals default to plain text. Explicit colour preferences still
+  // follow the same policy as setup's stage lines, even on a pipe.
+  const isTTY = sink.isTTY === true && process.env.TERM !== "dumb";
+  return colorEnabled({ isTTY }) ? colours : plain;
 }
 
 /**
@@ -101,9 +76,7 @@ export function wizardIntro(writers: Writers): void {
  * costs something real: the two links a user is meant to click become the least
  * findable things on the screen.
  *
- * Every one of them goes through picocolors, which turns itself off for
- * `NO_COLOR`, for a non-TTY and for `TERM=dumb`. Nothing here second-guesses
- * that.
+ * Every role uses the palette selected for its destination.
  */
 
 /**
@@ -121,7 +94,7 @@ export function wizardIntro(writers: Writers): void {
  * intensity, a link sits in the text and is brighter. Anything that needs to be
  * told apart from a link by colour alone must not be cyan.
  */
-const lightBlue = (sink: Sink): Painter["cyanBright"] => painterFor(sink).cyanBright;
+const lightBlue = (sink: Sink) => painterFor(sink).cyanBright;
 
 /** Written out rather than embedded, so no control character reaches source. */
 const ESC = String.fromCharCode(27);
@@ -234,9 +207,6 @@ export function hyperlinksSupported(
  * going to, which is the same thing that decides its colour.
  */
 export function wizardLink(url: string, hyperlinks?: boolean, sink: Sink = process.stderr): string {
-  // Both halves of the decision come from the same stream: a sink that cannot
-  // take colour cannot take an OSC 8 wrapper either, and the two answers
-  // disagreeing is how a log file ends up with half a hyperlink in it.
   return paintedLink(url, lightBlue(sink), hyperlinks ?? hyperlinksSupported(process.env, sink));
 }
 
@@ -305,28 +275,8 @@ export function wizardEnvVar(name: string, sink: Sink = process.stderr): string 
   return lightBlue(sink)(name);
 }
 
-/**
- * The grey the quiet roles are painted in.
- *
- * A true 256-colour grey, not SGR 90. `color.gray` is "bright black", which is
- * a *palette slot* rather than a colour: the terminal's theme decides what it
- * renders as, and most popular dark themes tint that slot blue. Solarized,
- * Nord and the macOS defaults all do. So text asked to be grey comes out a dark
- * slate blue, and asking harder cannot fix it: the request names a slot and the
- * theme names the colour.
- *
- * `38;5;245` names a specific neutral grey in the xterm-256 cube, which no
- * theme remaps. It costs a terminal that only understands 16 colours, and every
- * terminal in the hyperlink allowlist understands 256 — as does anything
- * setting `TERM=*-256color`. Where it is not understood the sequence is
- * ignored and the text renders at normal weight, which is the same failure
- * `NO_COLOR` already produces and is safe.
- *
- * Routed through picocolors' own enable/disable check so `NO_COLOR`, a pipe
- * and `TERM=dumb` still strip it.
- */
-const greyText = (text: string, sink: Sink): string =>
-  painterFor(sink).isColorSupported ? `${ESC}[38;5;245m${text}${ESC}[39m` : text;
+/** The fixed neutral grey for asides and reference links across terminal themes. */
+const greyText = (text: string, sink: Sink): string => painterFor(sink).fg(245)(text);
 
 /**
  * Supporting detail: true, worth keeping, not what the block is about.
@@ -354,7 +304,7 @@ export function wizardEmphasis(text: string, sink: Sink = process.stderr): strin
  * by links and variable names, both of which are things to go and act on; green
  * is for things to check, and there is nothing left to do to either of them.
  */
-const green = (sink: Sink): Painter["green"] => painterFor(sink).green;
+const green = (sink: Sink) => painterFor(sink).green;
 
 /**
  * A value the run has settled on: a project, a workspace, a name that came back
@@ -513,7 +463,7 @@ export interface FramedOutput {
  * The one place this is decided. A line printed without it sits visibly outside
  * the frame, reading as a sentence about the wizard rather than part of it.
  */
-function onRail(text: string, color: Painter, decorate: (line: string) => string): string {
+function onRail(text: string, color: Ansis, decorate: (line: string) => string): string {
   const rail = color.dim(S_BAR);
   return text
     .split("\n")

@@ -27,6 +27,9 @@ See the [setup guide](https://traceroot.ai/docs/tracing/get-started) for each st
 for troubleshooting, and the [CLI guide](https://traceroot.ai/docs/cli/get-started#run-without-prompts)
 to run it without prompts. `setup --help` lists every option.
 
+The wizard writes to stderr. Set `FORCE_COLOR=1` to keep colours in piped output or
+`NO_COLOR=1` to turn them off.
+
 If a run stops partway, ask setup what went wrong, then continue from where it stopped:
 
 ```sh

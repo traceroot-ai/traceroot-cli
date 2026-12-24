@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Writers } from "../../src/output.js";
+import { canRedraw } from "../../src/setup/tty.js";
 import { StringSink } from "../helpers/stringSink.js";
 
 const ESC = String.fromCharCode(27);
@@ -45,6 +46,7 @@ type Wizard = typeof import("../../src/setup/wizard.js");
 async function wizardWritingTo(streams: { stderr: boolean; stdout: boolean }): Promise<Wizard> {
   vi.stubEnv("TERM", "xterm-256color");
   vi.stubEnv("NO_COLOR", undefined);
+  vi.stubEnv("FORCE_COLOR", undefined);
   stderr.isTTY = streams.stderr;
   stdout.isTTY = streams.stdout;
   vi.resetModules();
@@ -67,10 +69,8 @@ describe("the stream a span's colour is decided from", () => {
     expect(wizardEmphasis("instrument")).toContain(BOLD);
   });
 
-  it("writes nothing but text when stderr is not a terminal", async () => {
-    // The other direction, and the one a forced colour in the environment used
-    // to win: the default instance painted a frame that was on its way into a
-    // file, so `traceroot setup 2> setup.log` filled the log with escape codes.
+  it("writes plain text by default when stderr is not a terminal", async () => {
+    // Redirecting stderr should produce a plain file even if stdout is a terminal.
     const { wizardAside, wizardEmphasis, wizardValue } = await wizardWritingTo({
       stderr: false,
       stdout: true,
@@ -104,6 +104,40 @@ describe("the sink a renderer was handed", () => {
 
     wizardIntro(writers);
     wizardNote(writers, ["Choose how to instrument"]);
+
+    expect(err.data).not.toContain(ESC);
+  });
+
+  it("colours a piped frame when requested and leaves the pipe append-only", async () => {
+    const { wizardIntro, wizardOutro } = await wizardWritingTo({ stderr: false, stdout: false });
+    const { writers, err } = writersOn(false);
+    vi.stubEnv("FORCE_COLOR", "1");
+
+    wizardIntro(writers);
+    wizardOutro(writers, "Setup complete.");
+
+    expect(err.data).toContain(BOLD);
+    expect(err.data).toContain(GREY);
+    expect(canRedraw(err, process.env)).toBe(false);
+  });
+
+  it("honours NO_COLOR when a piped frame has forced colour", async () => {
+    const { wizardIntro } = await wizardWritingTo({ stderr: false, stdout: false });
+    const { writers, err } = writersOn(false);
+    vi.stubEnv("FORCE_COLOR", "1");
+    vi.stubEnv("NO_COLOR", "1");
+
+    wizardIntro(writers);
+
+    expect(err.data).not.toContain(ESC);
+  });
+
+  it("leaves a dumb terminal plain by default", async () => {
+    const { wizardIntro } = await wizardWritingTo({ stderr: true, stdout: true });
+    const { writers, err } = writersOn(true);
+    vi.stubEnv("TERM", "dumb");
+
+    wizardIntro(writers);
 
     expect(err.data).not.toContain(ESC);
   });
