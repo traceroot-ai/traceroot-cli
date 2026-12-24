@@ -21,11 +21,17 @@ export function runCli(...args: string[]): CliResult {
   // exported key/token can't leak in either (a leaked TRACEROOT_TOKEN would
   // mint a live JWT over the network mid-test).
   const cwd = mkdtempSync(join(tmpdir(), "traceroot-cli-"));
-  const result = spawnSync(process.execPath, [binPath, ...args], {
+  const preload = fileURLToPath(new URL("./offlineCatalog.cjs", import.meta.url));
+  const nodeArgs = args.includes("skills")
+    ? ["--require", preload, binPath, ...args]
+    : [binPath, ...args];
+  const result = spawnSync(process.execPath, nodeArgs, {
     encoding: "utf8",
     cwd,
     env: {
       ...process.env,
+      CODEX_HOME: join(cwd, "codex"),
+      XDG_CACHE_HOME: join(cwd, "cache"),
       TRACEROOT_CREDENTIALS_PATH: join(cwd, "credentials.json"),
       TRACEROOT_TOKEN: "",
       TRACEROOT_API_KEY: "",

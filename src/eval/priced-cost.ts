@@ -1,4 +1,4 @@
-import { ApiClient, bearerAuth } from "@traceroot-ai/tools";
+import { ApiClient, REGISTRY, bearerAuth, dispatch } from "@traceroot-ai/tools";
 import { type EvaluationRun, normalizeBaseUrl } from "../api/client.js";
 import { type Wire, formatMean } from "../registry/enhancers/eval-reads.js";
 import { getVersion } from "../version.js";
@@ -17,16 +17,18 @@ export function money(value: number): string {
 /**
  * One bucket as `<label> <amount>`. A missing cost is never printed as a number:
  * unpriced calls read as unknown, and no recorded calls say so, because a
- * code-only scorer and an uninstrumented one look the same to TraceRoot.
+ * code-only scorer and an uninstrumented one look the same to TraceRoot. A bucket
+ * with no calls can still have a cost, from a paid tool.
  */
 function describeBucket(label: string, bucket: Bucket | null | undefined): string {
   if (bucket === null || bucket === undefined) return `${label} unknown`;
   const calls = bucket.llm_calls ?? 0;
   const priced = bucket.priced_llm_calls ?? 0;
   const coverage = `${priced} of ${calls} calls priced`;
-  if (bucket.state === "no_calls") return `${label} no LLM calls recorded`;
   if (bucket.cost === null || bucket.cost === undefined) {
-    return `${label} unknown (${coverage})`;
+    return bucket.state === "no_calls"
+      ? `${label} no LLM calls recorded`
+      : `${label} unknown (${coverage})`;
   }
   const amount = money(bucket.cost);
   return priced < calls ? `${label} ${amount} (${coverage})` : `${label} ${amount}`;
@@ -34,7 +36,8 @@ function describeBucket(label: string, bucket: Bucket | null | undefined): strin
 
 /**
  * The lines that follow the `Cost` label in `evals runs get` (and, later, in the
- * upload summary): one line of cost, plus a note when some results have no trace.
+ * upload summary): one line of cost, plus a note when some results have no
+ * cost breakdown: TraceRoot has no trace for them, or they are from before it kept one.
  */
 export function pricedCostLines(usage: PricedUsage): string[] {
   const pending = usage.results_pending ?? 0;
@@ -46,10 +49,10 @@ export function pricedCostLines(usage: PricedUsage): string[] {
     ];
   }
   if (processed === 0) {
-    return ["unknown: TraceRoot has no trace for this run's cases."];
+    return ["unknown: TraceRoot has no cost breakdown for this run's cases."];
   }
   const lines =
-    usage.combined?.state === "no_calls"
+    usage.combined?.state === "no_calls" && (usage.combined.cost ?? null) === null
       ? ["no LLM calls recorded"]
       : [
           [
@@ -65,7 +68,7 @@ export function pricedCostLines(usage: PricedUsage): string[] {
   return lines;
 }
 
-/** The note for results TraceRoot has no trace for, whose calls no bucket counts, or null for none. */
+/** The note for results TraceRoot has no cost breakdown for, whose calls no bucket counts, or null for none. */
 export function withoutTraceNote(usage: PricedUsage): string | null {
   const withoutTrace = usage.results_without_trace ?? 0;
   if (withoutTrace === 0) {
@@ -73,8 +76,8 @@ export function withoutTraceNote(usage: PricedUsage): string | null {
   }
   const total = (usage.results_processed ?? 0) + (usage.results_pending ?? 0) + withoutTrace;
   return withoutTrace === 1
-    ? `1 of ${total} cases has no trace in TraceRoot, so its calls aren't counted.`
-    : `${withoutTrace} of ${total} cases have no trace in TraceRoot, so their calls aren't counted.`;
+    ? `1 of ${total} cases has no cost breakdown in TraceRoot, so its calls aren't counted.`
+    : `${withoutTrace} of ${total} cases have no cost breakdown in TraceRoot, so their calls aren't counted.`;
 }
 
 /** True while TraceRoot still has results whose trace it hasn't processed. */
@@ -83,10 +86,17 @@ export function isProcessing(usage: PricedUsage): boolean {
   return (usage.results_pending ?? 0) > 0 || buckets.some((b) => b?.state === "processing");
 }
 
-/** True when the cost is final and at least one result was priced from a trace. */
+/**
+ * True when no result's trace is waiting to be processed and at least one was. That makes the cost
+ * what TraceRoot has priced so far, not a final one: a trace counts as processed from its first
+ * spans, and more of them, such as a scorer's, can still arrive.
+ */
 export function isPriced(usage: PricedUsage): boolean {
   return !isProcessing(usage) && (usage.results_processed ?? 0) > 0;
 }
+
+/** The read `evals runs get` makes, so the route is defined once, in the registry. */
+const GET_RUN = REGISTRY.find(({ name }) => name === "get_evaluation_run");
 
 /** How long the end of an uploaded `evals run` waits for TraceRoot's priced cost, all runs together. */
 export const PRICED_READ_TIMEOUT_MS = 3000;
@@ -99,6 +109,10 @@ export const PRICED_READ_TIMEOUT_MS = 3000;
  * aborted and its run maps to null, and the timer is never what keeps the process alive. `signal`
  * ends the call the same way, at once. A run whose read fails, answers with an error status, or has
  * no `usage` maps to null too. Never throws.
+ *
+ * An abort doesn't close a connection that is still being made: one whose TLS handshake stalls is
+ * left to `fetch`, whose own limit for it is 10 seconds, and holds the process open until then. The
+ * command exits by itself once its output is written, so it isn't held.
  */
 export async function readPricedUsage(
   target: UploadTarget,
@@ -128,9 +142,12 @@ export async function readPricedUsage(
       ...(opts.fetchImpl === undefined ? {} : { fetchImpl: opts.fetchImpl }),
     });
     const read = async (id: string): Promise<PricedUsage | null> => {
+      if (GET_RUN === undefined) {
+        return null;
+      }
       try {
-        const path = `/api/v1/public/evaluation-runs/${encodeURIComponent(id)}`;
-        return usageOf(await client.request("get", path, { signal: deadline.signal }));
+        const args = { run_id: id };
+        return usageOf(await dispatch(GET_RUN, args, client, { signal: deadline.signal }));
       } catch {
         return null;
       }

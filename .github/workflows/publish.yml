@@ -21,13 +21,28 @@ jobs:
       name: npm
       url: https://www.npmjs.com/package/traceroot-cli
     permissions:
+      contents: read  # gh release view, and checkout
       id-token: write # npm provenance
     steps:
+      # actions/checkout resolves a bare ref as refs/heads/<ref> before
+      # refs/tags/<ref>, so a branch named v9.9.9 would shadow a tag of the
+      # same name and publish that branch head. Require a real release, then
+      # check out its tag explicitly.
+      - name: Verify the tag is a published release
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          IS_DRAFT=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
+          if [ "$IS_DRAFT" != "false" ]; then
+            echo "::error::$TAG is not a published release"
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
-          # On the release event this is the tag already; on dispatch, build
-          # the tag the input names, never main.
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          ref: refs/tags/${{ github.event.release.tag_name || inputs.tag }}
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -46,9 +61,10 @@ jobs:
         run: npm ci
 
       - name: Verify tag matches package.json version
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           PKG_VERSION=$(node -p "require('./package.json').version")
-          TAG="${{ github.event.release.tag_name || inputs.tag }}"
           TAG_VERSION="${TAG#v}"
           if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
             echo "::error::Release tag ($TAG_VERSION) does not match package.json version ($PKG_VERSION)"
@@ -63,6 +79,17 @@ jobs:
 
       - name: Test
         run: npm test
+
+      # assets/skills/ is committed, so it is in this checkout — but whether it
+      # reaches the archive is decided by `files` in package.json, and .npmrc
+      # sets `ignore-scripts=true`, which suppresses this package's own
+      # lifecycle hooks: neither `prepack` nor `prepublishOnly` can vet the
+      # result. A publish missing those files would succeed and ship a CLI with
+      # no skills to install. Pack for real and read the archive instead.
+      - name: Tarball carries the bundled skills
+        run: npm run pack:check
+
+      - uses: ./.github/actions/verify-skill-source
 
       # No token: npm verifies the OIDC claim that this run came from this
       # repo and workflow. Configure the trusted publisher on npmjs.com first,

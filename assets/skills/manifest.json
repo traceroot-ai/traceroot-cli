@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "skills": [
+    {
+      "name": "traceroot-instrument-repo",
+      "description": "Add traceroot tracing to an existing Python or TypeScript/Node.js app.",
+      "bestFor": [
+        "production apps",
+        "agents",
+        "tools",
+        "LLM calls",
+        "retrieval",
+        "external APIs"
+      ],
+      "bundledWithCli": true
+    },
+    {
+      "name": "traceroot-quickstart",
+      "description": "Minimal runnable demo that produces one traceroot trace.",
+      "bestFor": [
+        "verifying API keys",
+        "seeing traceroot quickly"
+      ],
+      "bundledWithCli": true
+    },
+    {
+      "name": "traceroot-cli",
+      "description": "Read traces, evaluation runs, detector findings, signals and loop runs from the terminal with the traceroot CLI.",
+      "bestFor": [
+        "reading a trace",
+        "evaluation regressions",
+        "detector findings",
+        "recurring problems",
+        "loop runs",
+        "SQL over spans"
+      ],
+      "bundledWithCli": true
+    }
+  ]
+}

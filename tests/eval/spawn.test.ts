@@ -504,6 +504,20 @@ describe("runEvalRunner", () => {
       expect(screen(output)).toContain("before <redacted> after");
     });
 
+    it("never draws the upload key an evaluation's name holds", async () => {
+      const key = "tr-test-upload-08";
+      const { output } = await run(
+        stub("ready();", emit({ ...started, name: `check ${key}` }), "setTimeout(() => {}, 150);"),
+        {
+          upload: { host: "https://traceroot.example", apiKey: makeSecret(key) },
+          progress: STILL_PROGRESS,
+        },
+      );
+
+      expect(output).not.toContain(key);
+      expect(frames(output).some((frame) => frame.includes("check <redacted> · 0"))).toBe(true);
+    });
+
     it("leaves no timer, listener or event file behind", async () => {
       const setInterval = vi.spyOn(globalThis, "setInterval");
       const clearInterval = vi.spyOn(globalThis, "clearInterval");
