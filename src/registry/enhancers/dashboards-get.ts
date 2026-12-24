@@ -134,6 +134,7 @@ export function renderDashboard(dashboard: Dashboard, writers: Writers, timeZone
 }
 
 export const dashboardsGet: Enhancer = {
+  description: "Show a dashboard and its widgets, including their IDs.",
   render(payload: unknown, ctx: RenderContext): void {
     if (ctx.json) {
       writeJson(payload, ctx.writers);

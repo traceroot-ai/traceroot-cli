@@ -46,7 +46,7 @@ export const MAX_TIMEOUT_MS = 2_147_483_647;
  * a value that isn't a positive integer number of milliseconds within Node's
  * timer range.
  */
-function resolveTimeoutMs(flag: string | undefined, env: NodeJS.ProcessEnv): number {
+export function resolveTimeoutMs(flag: string | undefined, env: NodeJS.ProcessEnv): number {
   const raw = flag ?? env.TRACEROOT_TIMEOUT_MS;
   if (raw === undefined) {
     return DEFAULT_TIMEOUT_MS;
