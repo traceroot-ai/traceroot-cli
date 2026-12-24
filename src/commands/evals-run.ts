@@ -197,9 +197,14 @@ const HELP = [
   "runner or TraceRoot raised: it names a failure's kind, and the job log or the",
   "--json document has its message. Values from the run print as code. A run that",
   "stops before there is a run to judge appends a short one, or for a gate refused",
-  "before the run, the refusal's reasons. A summary that can't be written, or a",
-  `path that isn't a regular file, exits ${EVALS_RUN_EXIT_CODES.harness}, unless a check failed (${EVALS_RUN_EXIT_CODES.regressed}) or the run`,
-  "was interrupted.",
+  "before the run, the refusal's reasons. The file is a regular one that the",
+  "command's own output doesn't go to, or /dev/null.",
+  "",
+  `A summary that can't be written exits ${EVALS_RUN_EXIT_CODES.harness}, and stderr says why, under --json too.`,
+  "So does one of a gate refused before the evaluation ran: the outcome is then",
+  "failed, and the gate's decision stays refused. Three things keep their own exit",
+  `code: a check that failed (${EVALS_RUN_EXIT_CODES.regressed}), an interrupted run, and an error before there`,
+  "was a run to judge, such as a wrong argument (2) or a missing baseline file (4).",
 ].join("\n");
 
 export function registerEvalsRun(evals: Command): void {
@@ -294,8 +299,8 @@ function readFlags(key: AuthSource, host: ResolvedField, envFile: string | undef
  * usual `error:` line on stderr. A regression among them exits 18, which outranks the failure's 17.
  *
  * When nothing ran, or no evaluation finished, it throws a {@link CliError} instead, which the
- * central handler reports on stderr: 2 for a bad file or baseline, 4 for a baseline that doesn't
- * exist, 3 or 5 when `--upload` has no key TraceRoot accepts or can't reach it, and 17 when the
+ * central handler reports on stderr, unless the gate refused before the run ({@link reportRefusal}):
+ * 2 for a bad file or baseline, 4 for a baseline that doesn't exist, 3 or 5 when `--upload` has no key TraceRoot accepts or can't reach it, and 17 when the
  * runner couldn't be found or failed.
  */
 export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
@@ -303,35 +308,97 @@ export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
     return await runAndReport(options);
   } catch (error) {
     const scrubbedError = withoutKeyInError(error, options.upload);
-    if (options.summaryFile !== undefined && scrubbedError instanceof CliError) {
-      // A short non-pass summary when the file can be written, or for a gate refused before the
-      // run, the gate's summary with each reason. When it can't be written, the error that stopped
-      // the run is the one to report, with its own exit code.
-      const path = resolve(options.cwd, options.summaryFile);
-      const exitCode = scrubbedError.exitCode;
-      const summary =
-        scrubbedError instanceof RefusedBeforeRun
-          ? markdownSummary(scrubbedError.report, { cwd: options.cwd, exitCode })
-          : preflightSummary({
-              file: options.file,
-              gated: options.gate === true,
-              exitCode,
-              message: scrubbedError.message,
-              kind: scrubbedError instanceof RunnerFailed ? scrubbedError.kind : null,
-              fromTraceRoot: scrubbedError instanceof KeyCheckFailed,
-            });
-      const written = appendSummaryFile(path, summary);
-      if (scrubbedError instanceof RefusedBeforeRun) {
-        scrubbedError.report.summary_file = { path, error: written };
-      }
+    if (scrubbedError instanceof RefusedBeforeRun) {
+      return reportRefusal(scrubbedError, options);
     }
-    if (options.json && scrubbedError instanceof RefusedBeforeRun) {
-      // As a gate refused after the run reports it: the document on stdout, and its exit code.
-      print(scrubbedError.report, options);
-      return scrubbedError.exitCode;
+    if (scrubbedError instanceof CliError) {
+      summarizeError(scrubbedError, options);
     }
     throw scrubbedError;
   }
+}
+
+/**
+ * Reports a gate refused before the evaluation ran the way one refused after it is: its summary,
+ * the document on stdout under `--json` or the error on stderr, and the exit code, which a summary
+ * that can't be written makes 17.
+ */
+function reportRefusal(refusal: RefusedBeforeRun, options: EvalsRunOptions): number {
+  const { report } = refusal;
+  const { exitCode, unwritten } = summarize(report, refusal.exitCode, options);
+  if (options.json) {
+    print(report, options);
+  } else {
+    reportError(refusal, {}, options.writers);
+  }
+  if (unwritten !== null) {
+    reportError(unwritten, {}, options.writers);
+  }
+  return exitCode;
+}
+
+/**
+ * Appends a short non-pass summary of an error that stopped the command before there was a run to
+ * judge to `--summary-file`, when it is given. When it can't be written, stderr says why, and the
+ * error keeps its own exit code: it is the one to fix first.
+ */
+function summarizeError(error: CliError, options: EvalsRunOptions): void {
+  if (options.summaryFile === undefined) {
+    return;
+  }
+  const path = resolve(options.cwd, options.summaryFile);
+  const summary = preflightSummary({
+    file: options.file,
+    gated: options.gate === true,
+    exitCode: error.exitCode,
+    message: error.message,
+    kind: error instanceof RunnerFailed ? error.kind : null,
+    fromTraceRoot: error instanceof KeyCheckFailed,
+  });
+  const unwritten = appendSummaryFile(path, summary);
+  if (unwritten !== null) {
+    reportError(harness(cleanLines(unwrittenMessage(path, unwritten))), {}, options.writers);
+  }
+}
+
+/**
+ * Appends the report's Markdown summary to `--summary-file`, when it is given, and records in the
+ * report how that went. `exitCode` is what the run comes to without it.
+ *
+ * A summary that can't be written is a failure of the harness, which a regression and an interrupt
+ * outrank, and which outranks everything else. The report's outcome then says the same as the exit
+ * code, and its failure names the summary when nothing else failed. The caller prints `unwritten`
+ * on stderr, under `--json` too: the summary is what failed, so the job log is the one place left
+ * to say why.
+ */
+function summarize(
+  report: Report,
+  exitCode: number,
+  options: EvalsRunOptions,
+): { exitCode: number; unwritten: CliError | null } {
+  if (options.summaryFile === undefined) {
+    return { exitCode, unwritten: null };
+  }
+  const path = resolve(options.cwd, options.summaryFile);
+  const error = appendSummaryFile(path, markdownSummary(report, { cwd: options.cwd, exitCode }));
+  report.summary_file = { path, error };
+  if (error === null) {
+    return { exitCode, unwritten: null };
+  }
+  const message = unwrittenMessage(path, error);
+  const unwritten = harness(cleanLines(message));
+  if (exitCode === EVALS_RUN_EXIT_CODES.regressed || report.outcome === "interrupted") {
+    return { exitCode, unwritten };
+  }
+  if (report.outcome !== "not_uploaded") {
+    report.outcome = "failed";
+  }
+  report.failure ??= { kind: SUMMARY_FILE_FAILURE, message };
+  return { exitCode: unwritten.exitCode, unwritten };
+}
+
+function unwrittenMessage(path: string, error: string): string {
+  return `couldn't write the summary to ${path}: ${error}`;
 }
 
 /**
@@ -478,36 +545,15 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
   }
 
   const printed = withoutUploadKey(report, secrets);
-  let code = exitCodeOf(report);
-  let unwritten: CliError | null = null;
-  if (options.summaryFile !== undefined) {
-    const path = resolve(cwd, options.summaryFile);
-    const error = appendSummaryFile(path, markdownSummary(printed, { cwd, exitCode: code }));
-    printed.summary_file = { path, error };
-    if (error !== null) {
-      const message = `couldn't write the summary to ${path}: ${error}`;
-      unwritten = harness(cleanLines(message));
-      // A summary that can't be written is a failure of the harness, which a regression and an
-      // interrupt outrank, and which outranks everything else. The outcome says the same as the
-      // exit code, and the failure names the summary when nothing else failed.
-      if (code !== EVALS_RUN_EXIT_CODES.regressed && report.outcome !== "interrupted") {
-        code = EVALS_RUN_EXIT_CODES.harness;
-        if (printed.outcome !== "not_uploaded") {
-          printed.outcome = "failed";
-        }
-        printed.failure ??= { kind: SUMMARY_FILE_FAILURE, message };
-      }
-    }
-  }
+  const { exitCode, unwritten } = summarize(printed, exitCodeOf(report), options);
   print(printed, options);
   if (!options.json && failed !== null) {
     reportError(failed, {}, writers);
   }
-  // Under --json too: the summary is what failed, so the job log is the one place left to say why.
   if (unwritten !== null) {
     reportError(unwritten, {}, writers);
   }
-  return code;
+  return exitCode;
 }
 
 /** The exit code a run that the runner ran comes to, from its outcome. */

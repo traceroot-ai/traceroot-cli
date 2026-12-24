@@ -573,10 +573,10 @@ Cancellation exits `130`, `143` or `129`, as without `--gate`.
 
 `.github/workflows/evals-gate-example.yml` runs the gate as a check a repository
 can require on the two example projects in `tests/smoke/evals/gate`, one job per
-language, on pull requests (opened, synchronized, reopened, or retargeted to
-another base branch) and in merge queues. It reads the baseline pair from a
-checkout of the base commit, gates a change that replaces the pair against its
-own new pair, appends each job's summary with `--summary-file
+language, on pull requests (opened, synchronized, reopened or edited, which
+includes a change of base branch) and in merge queues. It reads the baseline
+pair from a checkout of the base commit, gates a change that replaces the pair
+against its own new pair, appends each job's summary with `--summary-file
 "$GITHUB_STEP_SUMMARY"`, and keeps both runs as an artifact. Its header comment
 says what it protects against: every module the evaluation imports runs in the
 scoring process, so the control is an approving review on every pull request
@@ -627,19 +627,27 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
 - **Every list is capped**: ten failing checks, ten evaluations, and ten lines of
   each kind under "Execution and upload", then how many more; twenty reasons
   or notes. So the summary stays far below GitHub's 1 MiB limit for a step.
-- **A run that stops before there is a run to judge** appends a short summary,
-  when the file can be written, and exits as it would without
-  `--summary-file`: the error's first line for a wrong argument or a missing
-  baseline, and only the kind of failure otherwise. A gate refused before the
+- **A run that stops before there is a run to judge** appends a short summary:
+  the error's first line for a wrong argument, a missing baseline or a missing
+  API key, and only the kind of failure otherwise. A gate refused before the
   run, of its baseline or its SDK, appends the gate's summary with each reason.
+  Either way, a malformed field of the baseline is named without what it holds.
+- **The path is a regular file**, or one to create. A FIFO, a folder or a device
+  is refused and left alone, and so is the file the command's own stdout or
+  stderr goes to, by its name or as `/dev/stdout`. `/dev/null` is accepted, and
+  keeps nothing.
 - **A summary that can't be written exits `17`**, with `error: couldn't write
-  the summary …` on stderr, under `--json` too, unless a check failed (`18`) or
-  the run was interrupted. So does a path that isn't a regular file, such as a
-  FIFO or a device, which is never written. The run is still saved. Under
-  `--json` the document has `summary_file`: its `path`, and the `error`, null
-  when the summary was written. When the write failure makes the exit `17`,
-  `outcome` is `failed` and, unless the runner failed too, `failure` has `kind`
-  `summary_file`; a gate that failed keeps `regressed` and `18`.
+  the summary …` on stderr, under `--json` too. `outcome` is then `failed`, or
+  stays `not_uploaded`, and unless the runner failed too, `failure` has `kind`
+  `summary_file`. That holds for a gate refused before the evaluation ran as for
+  one refused after it: `gate.decision` stays `refused`, with its reasons. A run
+  that was made is still saved. Under `--json` the document has `summary_file`:
+  its `path`, and the `error`, null when the summary was written.
+- **Three things keep their own exit code** when the summary can't be written,
+  with the same line on stderr: a check that failed (`18`, `outcome`
+  `regressed`), an interrupted run, and an error before there was a run to
+  judge, such as a wrong argument (`2`), a missing baseline file (`4`) or a key
+  check that failed.
 
 ### Exit codes
 
@@ -665,7 +673,8 @@ exception: once its runner has run, its document goes to stdout even when it
 exits `2`, `17` or `18`, or `130`, `143` or `129` after an interrupt, because the
 caller needs the new run's id either way.
 When it stops before the runner starts, or the runner fails before any evaluation
-finishes, it uses the envelope like any other command.
+finishes, it uses the envelope like any other command, unless `--gate` refused
+the baseline or the SDK: that prints the document too.
 
 The six classes above belong to the whole CLI and mean the same thing whichever
 command handed them back, which is why every number below `10` stays reserved for

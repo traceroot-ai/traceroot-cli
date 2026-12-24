@@ -6,9 +6,11 @@ import {
 } from "node:child_process";
 import {
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -16,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -2037,7 +2039,7 @@ describe("evals run --upload", () => {
     expect(run.stderr).toContain("no route for GET /elsewhere/api/v1/public/whoami");
     const summary = readFileSync(join(project, "summary.md"), "utf8");
     expect(summary).toBe(
-      "### Evaluation run: not finished\n\n`x_eval.py` exited 4 before there was a run to judge: TraceRoot's check of the API key failed; its message is left out here, and the job log has it\n",
+      "### Evaluation run: not finished\n\n`x_eval.py` exited 4 before there was a run to judge: the API key couldn't be checked with TraceRoot; the message is left out here, and the job log has it\n",
     );
     expect(summary).not.toContain("no route");
     expect(runnerStarted()).toBe(false);
@@ -3176,38 +3178,261 @@ describe("evals run --summary-file", () => {
     expect(runnerStarted()).toBe(false);
   });
 
+  /** The line on stderr that says why the summary couldn't be written to `path`. */
+  function unwrittenLine(path: string, why: string): string {
+    return `error: couldn't write the summary to ${path}: ${why}`;
+  }
+
   it.each([
     {
-      refusal: "latest as the baseline",
-      baseline: "latest",
-      status: 2,
-      says: "never picks the latest run",
+      refused: "a baseline that fails a check",
+      setUp: () => {
+        const failing = syntheticRun("python");
+        Object.assign(scoreOf(failing, PASSWORD, "quality"), { value: 0.7, passed: false });
+        baselinePair(failing);
+      },
+      code: "baseline_fails",
+      says: "can't be a gate baseline, so nothing ran:",
     },
     {
-      refusal: "a baseline path with nothing at it",
-      baseline: join("baselines", "nope.json"),
-      status: 4,
-      says: "no baseline run file at",
+      refused: "a baseline that isn't a run file",
+      setUp: () => write(join(project, BASELINE), "{ not json"),
+      code: "baseline_unreadable",
+      says: "can't read the baseline run: ",
+    },
+    {
+      refused: "an SDK too old",
+      setUp: () => pythonProject("0.5.2"),
+      code: "sdk_too_old",
+      says: "traceroot 0.5.2 is installed, so nothing ran.",
     },
   ])(
-    "keeps the exit code of $refusal, before any run, when the summary can't be written either",
-    ({ baseline, status, says }) => {
+    "exits 17 when the gate refuses $refused before the run and the summary can't be written, still refused in the document",
+    ({ setUp, code, says }) => {
       gatedProject();
+      setUp();
+      const folder = join(project, "folder");
+      mkdirSync(folder);
 
-      const run = evalsRun(
-        "x_eval.py",
-        "--gate",
-        "--baseline",
-        baseline,
-        "--summary-file",
-        join("missing", "s.md"),
-      );
+      const human = gated("--summary-file", "folder");
+      const machine = gated("--summary-file", "folder", "--json");
 
-      expect(run.status).toBe(status);
-      expect(run.stderr).toContain(says);
+      const why = `${folder} isn't a regular file`;
+      const line = unwrittenLine(folder, why);
+      expect(human.status).toBe(17);
+      // The refusal, then why there is no summary, as after a run.
+      expect(human.stderr).toContain(says);
+      expect(human.stderr.endsWith(`\n${line}\n`)).toBe(true);
+      expect(machine.status).toBe(17);
+      expect(machine.stderr).toContain(`${line}\n`);
+      expect(json(machine.stdout)).toMatchObject({
+        outcome: "failed",
+        runs: [],
+        failure: {
+          kind: "summary_file",
+          message: `couldn't write the summary to ${folder}: ${why}`,
+        },
+        gate: { decision: "refused", reasons: [{ effect: "refused", code }], candidate: null },
+        summary_file: { path: folder, error: why },
+      });
       expect(runnerStarted()).toBe(false);
     },
   );
+
+  it.each([
+    {
+      error: "a wrong baseline argument",
+      args: ["--gate", "--baseline", "latest"],
+      status: 2,
+      code: "usage",
+      says: "never picks the latest run",
+    },
+    {
+      error: "a baseline path with nothing at it",
+      args: ["--gate", "--baseline", join("baselines", "nope.json")],
+      status: 4,
+      code: "not_found",
+      says: "no baseline run file at",
+    },
+    {
+      error: "a key check that fails",
+      args: ["--upload"],
+      status: 5,
+      code: "network",
+      says: "couldn't check the API key with TraceRoot",
+    },
+    {
+      error: "an evaluation file that fails to import",
+      args: [],
+      spec: {
+        events: [
+          { type: "hello", eval_api_version: 1 },
+          { type: "fatal", kind: "import_error", message: "no module named router" },
+        ],
+      },
+      status: 17,
+      code: "harness",
+      says: "no module named router",
+    },
+  ])(
+    "keeps the exit code of $error when the summary can't be written either, and says both on stderr",
+    ({ args, spec, status, code, says }) => {
+      gatedProject();
+      if (spec !== undefined) {
+        evalFile("x_eval.py", spec);
+      }
+      const path = join(project, "missing", "s.md");
+
+      const human = evalsRun("x_eval.py", ...args, "--summary-file", join("missing", "s.md"));
+      const machine = evalsRun(
+        "x_eval.py",
+        ...args,
+        "--summary-file",
+        join("missing", "s.md"),
+        "--json",
+      );
+
+      expect([human.status, machine.status]).toEqual([status, status]);
+      for (const run of [human, machine]) {
+        expect(run.stdout).toBe("");
+        expect(run.stderr).toContain(says);
+        expect(run.stderr).toContain(unwrittenLine(path, "ENOENT"));
+      }
+      // The error document stays the last line, where a script reads it.
+      expect(envelope(machine.stderr).code).toBe(code);
+    },
+  );
+
+  /** {@link gated} with stdout, or stderr, going to `out.txt`, as a job's redirect sends it. */
+  function redirected(stream: "stdout" | "stderr", ...args: string[]) {
+    const out = openSync(join(project, "out.txt"), "w");
+    try {
+      const run = spawnSync(
+        process.execPath,
+        [BIN, "evals", "run", "x_eval.py", "--gate", "--baseline", BASELINE, ...args],
+        {
+          cwd: project,
+          encoding: "utf8",
+          env: cliEnv(),
+          stdio: ["ignore", stream === "stdout" ? out : "pipe", stream === "stderr" ? out : "pipe"],
+          timeout: 15_000,
+        },
+      );
+      return { ...run, file: readFileSync(join(project, "out.txt"), "utf8") };
+    } finally {
+      closeSync(out);
+    }
+  }
+
+  it.each([{ path: "/dev/stdout" }, { path: "out.txt" }])(
+    "refuses $path as the summary file when stdout goes to out.txt, and leaves the document whole",
+    ({ path }) => {
+      gatedProject();
+
+      const run = redirected("stdout", "--summary-file", path, "--json");
+
+      const at = resolve(project, path);
+      expect(run.status).toBe(17);
+      expect(json(run.file)).toMatchObject({
+        outcome: "failed",
+        gate: { decision: "pass" },
+        failure: { kind: "summary_file" },
+        summary_file: { path: at, error: `${at} is where the command's stdout goes` },
+      });
+      expect(run.stderr).toContain(unwrittenLine(at, `${at} is where the command's stdout goes`));
+    },
+  );
+
+  it("refuses the file stderr goes to as the summary file", () => {
+    gatedProject();
+
+    const run = redirected("stderr", "--summary-file", "out.txt", "--json");
+
+    expect(run.status).toBe(17);
+    expect(json(run.stdout ?? "")).toMatchObject({ gate: { decision: "pass" } });
+    expect(run.file).toContain("out.txt is where the command's stderr goes\n");
+    expect(run.file).not.toContain("###");
+  });
+
+  it("takes /dev/null as a summary file that keeps nothing, even when stdout goes there too", () => {
+    gatedProject();
+
+    const run = gated("--summary-file", "/dev/null", "--json");
+    const silent = spawnSync(
+      process.execPath,
+      [
+        ...[BIN, "evals", "run", "x_eval.py", "--gate", "--baseline", BASELINE],
+        ...["--summary-file", "/dev/null"],
+      ],
+      { cwd: project, env: cliEnv(), stdio: "ignore", timeout: 15_000 },
+    );
+
+    expect(run.status).toBe(0);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "ok",
+      summary_file: { path: "/dev/null", error: null },
+    });
+    expect(silent.status).toBe(0);
+  });
+
+  it.each([
+    { how: "under --gate", args: ["--gate"] },
+    { how: "without it", args: [] },
+  ])(
+    "names a malformed field of the baseline's case file $how, and leaves out what it holds",
+    ({ args }) => {
+      gatedProject();
+      const broken = syntheticRun("python");
+      caseOf(broken, PASSWORD).scores = "PAYLOAD-INPUT-0, found in a ticket";
+      baselinePair(broken);
+
+      const run = evalsRun(
+        "x_eval.py",
+        ...args,
+        "--baseline",
+        BASELINE,
+        "--summary-file",
+        "summary.md",
+      );
+
+      expect(run.status).toBe(2);
+      expect(summaryText()).toContain(
+        'routing.cases.jsonl: case line 2: "scores" should be a list`',
+      );
+      expect(summaryText()).not.toContain("PAYLOAD");
+      // The error on stderr has the value.
+      expect(run.stderr).toContain('"scores" should be a list, found "PAYLOAD-INPUT-0');
+    },
+  );
+
+  it("says in the summary that --upload has no project API key, in the command's own words", () => {
+    gatedProject();
+
+    const run = spawnSync(
+      process.execPath,
+      [BIN, "evals", "run", "x_eval.py", "--upload", "--summary-file", "summary.md"],
+      { cwd: project, encoding: "utf8", env: { ...cliEnv(), TRACEROOT_API_KEY: undefined } },
+    );
+
+    expect(run.status).toBe(3);
+    expect(summaryText()).toBe(
+      "### Evaluation run: not finished\n\n`x_eval.py` exited 3 before there was a run to judge: `` `--upload` needs a project API key; a browser login can't upload eval runs. Run `traceroot login --api-key <key>` or set `TRACEROOT_API_KEY`. ``\n",
+    );
+  });
+
+  it("says in --help what a summary that can't be written exits with, and what keeps its own code", () => {
+    const help = evalsRun("--help").stdout.replace(/\s+/g, " ");
+
+    expect(help).toContain(
+      "The file is a regular one that the command's own output doesn't go to, or /dev/null.",
+    );
+    expect(help).toContain(
+      "A summary that can't be written exits 17, and stderr says why, under --json too. So does one of a gate refused before the evaluation ran: the outcome is then failed, and the gate's decision stays refused.",
+    );
+    expect(help).toContain(
+      "Three things keep their own exit code: a check that failed (18), an interrupted run, and an error before there was a run to judge, such as a wrong argument (2) or a missing baseline file (4).",
+    );
+  });
 
   it("writes a summary of an ordinary run too, and adds summary_file to --json only when given", () => {
     pythonProject();
@@ -3259,7 +3484,7 @@ describe("evals run --summary-file", () => {
     expect(run.status).toBe(17);
     expect(run.stderr).toContain("PAYLOAD-INPUT-0");
     expect(summaryText()).toBe(
-      "### Evaluation run: not finished\n\n`x_eval.py` exited 17 before there was a run to judge: the eval runner failed with `import_error`; its message is left out here, and the job log has it\n",
+      "### Evaluation run: not finished\n\n`x_eval.py` exited 17 before there was a run to judge: the eval runner failed with `import_error`; the message is left out here, and the job log has it\n",
     );
   });
 

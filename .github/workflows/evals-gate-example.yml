@@ -14,9 +14,11 @@ name: Evals gate example
 #   of the most recent reviewable push", or a commit pushed after the approval merges unreviewed;
 # - CODEOWNERS on .github/workflows/**, the evaluation and scorer files, the datasets, the baseline
 #   pairs, and the dependency manifests, lockfiles and environment folders (pyproject.toml, uv.lock,
-#   requirements*.txt, package.json, package-lock.json and the other lockfiles, .venv/,
+#   requirements*.txt, package.json, package-lock.json and the other lockfiles, .venv/, venv/, env/,
 #   node_modules/): a committed environment, or a requirement that names another traceroot, can
-#   replace the pinned SDK this job installs;
+#   replace the pinned SDK this job installs. The lists aren't exhaustive: a package of the project
+#   named traceroot, or a tsconfig.json whose `paths` map @traceroot-ai/traceroot to another module,
+#   replaces it too, and only the review of every pull request covers those;
 # - both enforced by branch protection or a ruleset, with no admin bypass.
 # `npm ci` runs the install scripts of the packages in the pull request's lockfile unless
 # ignore-scripts is set, as this repository's .npmrc sets it, and the TypeScript install below
@@ -26,6 +28,9 @@ name: Evals gate example
 # A check that passed stays green when the base branch moves on, as when another pull request
 # replaces the baseline pair. Turn on "Require branches to be up to date before merging", or use a
 # merge queue. The `edited` type reruns the check when a pull request's base branch changes.
+#
+# Never put an `if:` on the gate job: GitHub reports a skipped job as Success, so the required check
+# would pass with no gate run.
 #
 # It needs no secret, so a pull request from a fork runs the same way. A project whose task needs a
 # model key has to fail when the key isn't there, never skip; and candidate code never runs under

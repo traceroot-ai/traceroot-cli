@@ -12,10 +12,19 @@
  * its own, so the summary stays far below GitHub's 1 MiB limit for a step.
  */
 
-import { appendFileSync, closeSync, openSync, readSync, statSync } from "node:fs";
+import {
+  type BigIntStats,
+  appendFileSync,
+  closeSync,
+  fstatSync,
+  openSync,
+  readSync,
+  statSync,
+} from "node:fs";
 import { ExitCode } from "../output.js";
 import { EVALS_RUN_EXIT_CODES, INTERRUPTED_EXIT_CODES } from "./exit-codes.js";
-import type { FailingCheck, Gate } from "./gate.js";
+import type { FailingCheck, Gate, GateReason } from "./gate.js";
+import { withoutFoundValue } from "./protocol.js";
 import {
   LISTED_ERRORS,
   type Report,
@@ -65,11 +74,11 @@ export function markdownSummary(report: Report, context: MarkdownContext): strin
 }
 
 /**
- * What a run that stopped before there was a run to judge writes. For a wrong argument or a
- * baseline that isn't there (exit 2 or 4), the error's first line, which is the CLI's own; for
- * anything else, and for a key check whose message quotes TraceRoot's answer, only what failed:
- * the eval runner's failure kind (`kind`), whose message can quote a dataset row, or TraceRoot's
- * key check, whose answer can echo a request.
+ * What a run that stopped before there was a run to judge writes. For a wrong argument, a baseline
+ * that isn't there or a missing API key (exit 2, 4 or 3), the error's first line, which is the CLI's
+ * own; for anything else, and for a key check whose message quotes TraceRoot's answer, only what
+ * failed: the eval runner's failure kind (`kind`), whose message can quote a dataset row, or the key
+ * check, whose answer can echo a request.
  */
 export function preflightSummary(input: {
   file: string;
@@ -78,20 +87,14 @@ export function preflightSummary(input: {
   message: string;
   /** The eval runner's `fatal` kind, or `crashed`, when the runner failed; otherwise null. */
   kind: string | null;
-  /** Whether the error is TraceRoot's answer to the key check. */
+  /** Whether the error is the key check's, and so can hold what TraceRoot answered. */
   fromTraceRoot: boolean;
 }): string {
   const [first = "", ...rest] = input.message.split(/\r?\n/);
-  const own =
-    !input.fromTraceRoot &&
-    (input.exitCode === ExitCode.usage || input.exitCode === ExitCode.notFound);
-  const failed =
-    input.kind !== null
-      ? runnerFailure(input.kind)
-      : input.fromTraceRoot
-        ? "TraceRoot's check of the API key failed"
-        : "the command failed";
-  const why = own ? md(first) : `${failed}; its message is left out here, and the job log has it`;
+  const own = !input.fromTraceRoot && OWN_ERRORS.has(input.exitCode);
+  const why = own
+    ? md(withoutFoundValue(first), TEXT_WIDTH * 2)
+    : `${preflightFailure(input)}; the message is left out here, and the job log has it`;
   // A 404 from the key check is no missing baseline.
   const outcome = input.fromTraceRoot ? "not finished" : headline(input.exitCode, input.gated);
   const lines = [
@@ -103,6 +106,26 @@ export function preflightSummary(input: {
       : []),
   ];
   return `${lines.join("\n")}\n`;
+}
+
+/** The exit codes of the errors whose message is the CLI's own, before there is a run. */
+const OWN_ERRORS: ReadonlySet<number> = new Set([ExitCode.usage, ExitCode.auth, ExitCode.notFound]);
+
+/** What failed before there was a run to judge, without the error's message. */
+function preflightFailure(input: {
+  exitCode: number;
+  kind: string | null;
+  fromTraceRoot: boolean;
+}): string {
+  if (input.kind !== null) {
+    return runnerFailure(input.kind);
+  }
+  if (!input.fromTraceRoot) {
+    return "the command failed";
+  }
+  return input.exitCode === ExitCode.auth
+    ? "TraceRoot rejected the API key"
+    : "the API key couldn't be checked with TraceRoot";
 }
 
 /** An eval runner's failure, named by its kind only. */
@@ -118,12 +141,12 @@ function runnerFailure(kind: string): string {
  */
 export function appendSummaryFile(path: string, text: string): string | null {
   try {
-    const size = sizeOf(path);
-    if (size === null) {
-      // A FIFO would block the command once the run is over, and a device would take the summary
-      // somewhere else, such as into the --json document on stdout.
-      return `${path} isn't a regular file`;
+    const file = fileAt(path);
+    const refused = file === null ? null : refusalOf(path, file);
+    if (refused !== null) {
+      return refused;
     }
+    const size = Number(file?.size ?? 0);
     const separator = size === 0 ? "" : lastByte(path, size) === "\n" ? "\n" : "\n\n";
     appendFileSync(path, `${separator}${text}`);
     return null;
@@ -135,17 +158,31 @@ export function appendSummaryFile(path: string, text: string): string | null {
   }
 }
 
-/** The file's size, 0 when there is none yet, or null when the path is there and isn't a file. */
-function sizeOf(path: string): number | null {
-  try {
-    const stats = statSync(path);
-    return stats.isFile() ? stats.size : null;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return 0;
-    }
-    throw error;
+/** What is at the path, or null when nothing is yet. Its ids are too large for a number. */
+function fileAt(path: string): BigIntStats | null {
+  return statSync(path, { bigint: true, throwIfNoEntry: false }) ?? null;
+}
+
+/** Why the summary can't go to what is at `path`, or null when it can. */
+function refusalOf(path: string, file: BigIntStats): string | null {
+  const isAt = (other: BigIntStats | null) => other?.dev === file.dev && other.ino === file.ino;
+  // Where a job that keeps no summary sends it, even when its output goes there too.
+  if (isAt(fileAt("/dev/null"))) {
+    return null;
   }
+  // By `/dev/stdout` or by the name of the file it is redirected to, the summary would land in the
+  // --json document, or the document over the summary. On macOS a name under /dev has another
+  // device than the file it stands for, so each stream is looked up both ways.
+  for (const [fd, name] of [
+    [1, "stdout"],
+    [2, "stderr"],
+  ] as const) {
+    if (isAt(fstatSync(fd, { bigint: true })) || isAt(fileAt(`/dev/fd/${fd}`))) {
+      return `${path} is where the command's ${name} goes`;
+    }
+  }
+  // A FIFO would block the command once the run is over, and another device would lose the summary.
+  return file.isFile() ? null : `${path} isn't a regular file`;
 }
 
 function lastByte(path: string, size: number): string {
@@ -186,38 +223,36 @@ function gateLines(report: Report, gate: Gate | null, context: MarkdownContext):
   }
   const candidate = report.runs.find((saved) => saved.path === gate.candidate?.path) ?? null;
   const baseline = report.baseline;
-  const cells = (name: string, before: string, after: string) =>
-    `| ${name} | ${before} | ${after} |`;
   const lines = [DECISIONS[gate.decision], ""];
   lines.push(
     "| | Baseline | New run |",
     "| --- | --- | --- |",
-    cells(
+    row(
       "Run",
       orDash(gate.baseline?.local_run_id ?? null),
       orDash(gate.candidate?.local_run_id ?? null),
     ),
-    cells(
+    row(
       "Run file",
       gate.baseline === null ? "—" : md(displayPath(gate.baseline.path, context.cwd)),
       gate.candidate === null ? "—" : md(displayPath(gate.candidate.path, context.cwd)),
     ),
-    cells(
+    row(
       "Evaluation",
       baseline === null ? "—" : md(baseline.run.file.evaluation_name),
       candidate === null ? "—" : md(candidate.event.name),
     ),
-    cells(
+    row(
       "SDK",
       gate.baseline === null ? "—" : sdkText(gate.baseline.sdk, md),
       gate.candidate === null ? "—" : sdkText(gate.candidate.sdk, md),
     ),
-    cells(
+    row(
       "Cases",
       baseline === null ? "—" : String(baseline.run.cases.length),
       candidate === null ? "—" : String(candidate.event.counts.cases),
     ),
-    cells(
+    row(
       "On TraceRoot",
       baseline === null ? "—" : baselineLink(baseline.run),
       candidate === null ? "—" : runLink(candidate, report),
@@ -237,7 +272,7 @@ function gateLines(report: Report, gate: Gate | null, context: MarkdownContext):
     lines.push(
       `#### Why the gate ${gate.decision === "refused" ? "refused" : "failed"}`,
       "",
-      ...listed(gate.reasons.map((reason) => md(reason.message, TEXT_WIDTH * 2))),
+      ...listed(gate.reasons.map((reason) => md(reasonText(reason), TEXT_WIDTH * 2))),
       "",
     );
   }
@@ -256,6 +291,22 @@ function gateLines(report: Report, gate: Gate | null, context: MarkdownContext):
     );
   }
   return lines;
+}
+
+/**
+ * A reason as the summary gives it. An unreadable baseline's quotes the field that is wrong, which
+ * can be a case's payload, so the summary only names the field.
+ */
+function reasonText(reason: GateReason): string {
+  return reason.code === "baseline_unreadable" ? withoutFoundValue(reason.message) : reason.message;
+}
+
+/**
+ * A row of a table. Each `|` in a cell is escaped, which a cell would otherwise end at. GitHub reads
+ * `\|` as a `|` wherever it is in a cell, inside code and after another backslash too.
+ */
+function row(...cells: string[]): string {
+  return `| ${cells.map((cell) => cell.replaceAll("|", "\\|")).join(" | ")} |`;
 }
 
 /** A value from a run as code, or a dash when there is none. */
@@ -282,9 +333,8 @@ function failingLines(failing: FailingCheck[]): string[] {
     "",
     "| Case | Scorer | Metric | Result |",
     "| --- | --- | --- | --- |",
-    ...listed.map(
-      (check) =>
-        `| ${md(check.case_id)} | ${md(check.scorer)} | ${md(check.metric)} | ${failingResult(check)} |`,
+    ...listed.map((check) =>
+      row(md(check.case_id), md(check.scorer), md(check.metric), failingResult(check)),
     ),
     ...(more > 0 ? ["", `_and ${more} more; the \`--json\` document lists every one._`] : []),
     "",
@@ -334,9 +384,14 @@ function runLines(report: Report): string[] {
   return [
     "| Evaluation | Run | Cases | Errored | On TraceRoot |",
     "| --- | --- | --- | --- | --- |",
-    ...listed.map(
-      (saved) =>
-        `| ${md(saved.event.name)} | ${md(saved.event.local_run_id)} | ${saved.event.counts.cases} | ${saved.event.counts.errored} | ${runLink(saved, report)} |`,
+    ...listed.map((saved) =>
+      row(
+        md(saved.event.name),
+        md(saved.event.local_run_id),
+        String(saved.event.counts.cases),
+        String(saved.event.counts.errored),
+        runLink(saved, report),
+      ),
     ),
     ...(more > 0
       ? ["", `_and ${more} more evaluations; the \`--json\` document lists every one._`]
@@ -378,9 +433,8 @@ function verdictLines(report: Report): string[] {
       : [
           "| Case | Scorer | Result |",
           "| --- | --- | --- |",
-          ...failing.map(
-            (pair) =>
-              `| ${md(pair.case_id)} | ${md(pair.scorer_name)} | ${pairResult(pair.reason, pair.value)} |`,
+          ...failing.map((pair) =>
+            row(md(pair.case_id), md(pair.scorer_name), pairResult(pair.reason, pair.value)),
           ),
           ...(more > 0 ? ["", `_and ${more} more; the \`--json\` document lists every one._`] : []),
           "",
@@ -560,25 +614,22 @@ function listed(items: string[]): string[] {
  * autolink (`https://…`, `www.…`, `mailto:`, a bare email address) or a mention: GitHub reads none of
  * those inside code. It is put on one line and cut short past `width` characters, with each control,
  * bidirectional or zero-width character written as its `\u` escape, so it can't break a table row
- * or reorder what follows it when shown. Its `|` is escaped, so it can't end a table cell, and the
- * span's backtick fence is longer than any run of backticks in it.
+ * or reorder what follows it when shown. The span's backtick fence is longer than any run of
+ * backticks in it. Code shows a backslash, so a `|` is escaped only in a table ({@link row}).
  */
 export function md(text: string, width = TEXT_WIDTH): string {
   const visible = text.replace(
     INVISIBLE,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
-  const clipped = visible.length > width ? `${visible.slice(0, width - 1)}…` : visible;
-  if (clipped === "") {
+  const body = visible.length > width ? `${visible.slice(0, width - 1)}…` : visible;
+  if (body === "") {
     return "";
   }
-  // A table cell ends at a `|` that no backslash escapes, and `\\` is an escaped backslash: so a
-  // run of backslashes before a `|` is doubled, then the `|` escaped.
-  const body = clipped.replace(/(\\*)\|/g, (_, slashes: string) => `${slashes}${slashes}\\|`);
   const fence = "`".repeat(Math.max(0, ...(body.match(/`+/g) ?? []).map((run) => run.length)) + 1);
   // A span that starts or ends with a backtick, or with a space at both ends, needs a space inside
-  // each end, which Markdown takes off again.
-  const pad = /^`|`$|^ .* $/.test(body) ? " " : "";
+  // each end, which Markdown takes off again. It takes none off a span of only spaces.
+  const pad = /^`|`$|^ .*[^ ].* $/.test(body) ? " " : "";
   return `${fence}${pad}${body}${pad}${fence}`;
 }
 

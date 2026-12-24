@@ -7,10 +7,12 @@ import { load } from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 /**
- * The example gate workflow is a recipe other repositories copy, and each property below keeps a
- * failed or refused gate from leaving its job green, or keeps what a job's readers shouldn't see out
- * of its log. These read the workflow as YAML, as GitHub does, and run the two steps that decide
- * the baseline as the shell GitHub runs them with.
+ * The example gate workflow is a recipe other repositories copy, and one line added to it can leave
+ * a failed or refused gate's job green, or put what a job's readers shouldn't see in its log. So
+ * EXPECTED holds everything the workflow does, and anything it doesn't hold fails: a trigger, a key,
+ * a condition, an environment variable, a command. A change to the workflow is a change to EXPECTED,
+ * next to the reason the line is as it is. The two steps that decide the baseline also run here as
+ * the shell GitHub runs them with.
  */
 
 const ROOT = new URL("../", import.meta.url);
@@ -22,48 +24,270 @@ interface Step {
   uses?: string;
   run?: string;
   if?: string;
-  shell?: string;
-  "continue-on-error"?: unknown;
-  "working-directory"?: string;
-  with?: Record<string, unknown>;
   env?: Record<string, string>;
-}
-
-interface Job {
-  steps: Step[];
-  defaults?: unknown;
-  "continue-on-error"?: unknown;
-  strategy: { matrix: { include: { language: string; project: string; file: string }[] } };
+  [key: string]: unknown;
 }
 
 interface Workflow {
-  on: Record<string, { types?: string[] } | null>;
-  defaults?: { run?: { shell?: string } };
-  jobs: Record<string, Job>;
+  jobs: Record<string, { steps: Step[]; [key: string]: unknown }>;
+  [key: string]: unknown;
 }
+
+/** An exact release, such as "0.5.3". */
+const RELEASE = expect.stringMatching(/^\d+\.\d+\.\d+$/);
+const CHECKOUT = { uses: "actions/checkout" };
+const PROJECT_DIR = "candidate/${{ matrix.project }}";
+const NOT_CANCELLED = "${{ !cancelled() }}";
+
+/** The whole workflow as YAML reads it: without comments, its scripts as their commands. */
+const EXPECTED = {
+  name: "Evals gate example",
+  on: {
+    // No `paths` filter, and every event a required check waits for: a check that isn't reported
+    // blocks a merge queue, and `edited` covers a change of base branch. Never pull_request_target.
+    pull_request: { types: ["opened", "synchronize", "reopened", "edited"] },
+    merge_group: null,
+  },
+  permissions: { contents: "read" },
+  // With pipefail, which a step without a `shell` doesn't have. No step sets its own.
+  defaults: { run: { shell: "bash" } },
+  concurrency: {
+    group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}",
+    "cancel-in-progress": true,
+  },
+  // No BASH_ENV here, on the job or on a step: every `bash` would run the file it names first.
+  env: {
+    TRACEROOT_PYTHON_SDK: RELEASE,
+    TRACEROOT_TYPESCRIPT_SDK: RELEASE,
+    TSX_VERSION: RELEASE,
+  },
+  jobs: {
+    // No `if`, since GitHub reports a skipped job as Success, and no `continue-on-error`.
+    gate: {
+      name: "Evals gate (${{ matrix.language }})",
+      "runs-on": expect.stringMatching(/^ubuntu-/),
+      "timeout-minutes": expect.any(Number),
+      strategy: {
+        "fail-fast": false,
+        matrix: {
+          include: [
+            {
+              language: "python",
+              project: "tests/smoke/evals/gate/python",
+              file: "evals/routing_eval.py",
+            },
+            {
+              language: "typescript",
+              project: "tests/smoke/evals/gate/typescript",
+              file: "evals/routing.eval.ts",
+            },
+          ],
+        },
+      },
+      env: {
+        PROJECT: "${{ matrix.project }}",
+        EVAL_FILE: "${{ matrix.file }}",
+        BASELINE: "baselines/routing.json",
+      },
+      steps: [
+        {
+          name: "Check out the pull request",
+          ...CHECKOUT,
+          with: { path: "candidate", "persist-credentials": false },
+        },
+        {
+          name: "Find the base commit",
+          id: "base",
+          env: {
+            PULL_REQUEST_BASE: "${{ github.event.pull_request.base.sha }}",
+            MERGE_GROUP_BASE: "${{ github.event.merge_group.base_sha }}",
+          },
+          run: [
+            'base="${PULL_REQUEST_BASE:-$MERGE_GROUP_BASE}"',
+            'if [ -z "$base" ]; then',
+            'echo "::error::This event names no base commit, so there is no reviewed baseline to gate against."',
+            "exit 1",
+            "fi",
+            'echo "sha=$base" >> "$GITHUB_OUTPUT"',
+          ],
+        },
+        {
+          name: "Check out the base commit",
+          ...CHECKOUT,
+          with: {
+            ref: "${{ steps.base.outputs.sha }}",
+            path: "base",
+            "persist-credentials": false,
+          },
+        },
+        {
+          uses: "actions/setup-node",
+          with: {
+            "node-version": expect.any(Number),
+            cache: "npm",
+            "cache-dependency-path": "candidate/package-lock.json",
+          },
+        },
+        {
+          if: "matrix.language == 'python'",
+          uses: "actions/setup-python",
+          with: { "python-version": expect.any(String) },
+        },
+        {
+          name: "Build the CLI from the pull request",
+          "working-directory": "candidate",
+          run: ["npm ci", "npm run build"],
+        },
+        {
+          name: "Install the pinned traceroot",
+          if: "matrix.language == 'python'",
+          "working-directory": PROJECT_DIR,
+          run: [
+            "python -m venv .venv",
+            '.venv/bin/python -m pip install --quiet --disable-pip-version-check "traceroot==$TRACEROOT_PYTHON_SDK"',
+            // `actions/checkout` makes the checkout a git repository, so the CLI looks for a venv
+            // beside the evaluation file and at the repository root, neither of which is the
+            // project's .venv, and then for $VIRTUAL_ENV.
+            'echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"',
+          ],
+        },
+        {
+          name: "Install the pinned @traceroot-ai/traceroot",
+          if: "matrix.language == 'typescript'",
+          "working-directory": PROJECT_DIR,
+          run: [
+            'npm install --no-save --no-audit --no-fund --ignore-scripts "@traceroot-ai/traceroot@$TRACEROOT_TYPESCRIPT_SDK" "tsx@$TSX_VERSION"',
+          ],
+        },
+        {
+          name: "Choose the baseline pair",
+          id: "baseline",
+          run: [
+            'candidate_run="$GITHUB_WORKSPACE/candidate/$PROJECT/$BASELINE"',
+            'base_run="$GITHUB_WORKSPACE/base/$PROJECT/$BASELINE"',
+            'candidate_cases="${candidate_run%.json}.cases.jsonl"',
+            'base_cases="${base_run%.json}.cases.jsonl"',
+            'if cmp -s "$candidate_run" "$base_run" && cmp -s "$candidate_cases" "$base_cases"; then',
+            'echo "Gating against the base commit\'s baseline pair."',
+            'run="$base_run"',
+            "else",
+            'echo "::notice::This change replaces the baseline pair, so it is gated against its own pair."',
+            'run="$candidate_run"',
+            "fi",
+            'echo "run=$run" >> "$GITHUB_OUTPUT"',
+            'echo "cases=${run%.json}.cases.jsonl" >> "$GITHUB_OUTPUT"',
+          ],
+        },
+        {
+          // The gate's exit code is the step's and the job's: no `if` or `continue-on-error`, no
+          // `trap` or `set` before the command, no pipe, and nothing after its redirect.
+          name: "Run the gate",
+          "working-directory": PROJECT_DIR,
+          env: { BASELINE_RUN: "${{ steps.baseline.outputs.run }}" },
+          run: [
+            "mkdir -p .traceroot/eval",
+            // The one line that writes the summary, and the one that writes gate.json, which holds
+            // what a task or scorer raised.
+            'node "$GITHUB_WORKSPACE/candidate/bin/traceroot.mjs" evals run "$EVAL_FILE" --gate --baseline "$BASELINE_RUN" --summary-file "$GITHUB_STEP_SUMMARY" --json > .traceroot/eval/gate.json',
+          ],
+        },
+        {
+          name: "Check that both run files exist",
+          if: NOT_CANCELLED,
+          "working-directory": PROJECT_DIR,
+          env: {
+            BASELINE_RUN: "${{ steps.baseline.outputs.run }}",
+            BASELINE_CASES: "${{ steps.baseline.outputs.cases }}",
+          },
+          run: [
+            // The one line that reads gate.json, and takes a path from it: the rest of it stays out
+            // of the job log.
+            'new_run=$(node -p \'require("./.traceroot/eval/gate.json").runs?.[0]?.path ?? ""\' 2>/dev/null || true)',
+            "missing=0",
+            'files=("$BASELINE_RUN" "$BASELINE_CASES")',
+            'if [ -n "$new_run" ]; then',
+            'files+=("$new_run" "${new_run%.json}.cases.jsonl")',
+            "else",
+            'echo "::error::The gate saved no new run."',
+            "missing=1",
+            "fi",
+            'for file in "${files[@]}"; do',
+            'if [ -z "$file" ] || [ ! -f "$file" ]; then',
+            'echo "::error::A run file is missing: ${file:-the baseline pair}"',
+            "missing=1",
+            "fi",
+            "done",
+            'exit "$missing"',
+          ],
+        },
+        {
+          name: "Keep the run files",
+          if: NOT_CANCELLED,
+          uses: "actions/upload-artifact",
+          with: {
+            name: "evals-gate-${{ matrix.language }}",
+            // gate.json and the new run's pair, then the baseline pair.
+            path: [
+              "candidate/${{ matrix.project }}/.traceroot/eval/",
+              "${{ steps.baseline.outputs.run }}",
+              "${{ steps.baseline.outputs.cases }}",
+              "",
+            ].join("\n"),
+            "include-hidden-files": true,
+            "if-no-files-found": "error",
+            "retention-days": expect.any(Number),
+          },
+        },
+      ],
+    },
+  },
+};
 
 function read(path: string): Workflow {
   return load(readFileSync(path, "utf8")) as Workflow;
 }
 
 const workflow = read(WORKFLOW);
-const job = workflow.jobs.gate as Job;
+const steps = workflow.jobs.gate?.steps ?? [];
 
-function step(name: string): Step {
-  const found = job.steps.find((item) => item.name === name);
+function scriptOf(name: string): string {
+  const found = steps.find((item) => item.name === name)?.run;
   if (found === undefined) {
-    throw new Error(`the workflow has no step named ${name}`);
+    throw new Error(`the workflow has no step named ${name} with a script`);
   }
   return found;
 }
 
-/** A step's script without its comments, one command per line, continuations joined. */
-function commands(script: string): string[] {
-  return script
-    .replace(/\s*\\\n\s*/g, " ")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith("#"));
+/**
+ * A step's script as the shell reads it: one command per line, without its indent, its comments and
+ * its blank lines. A `\` at the very end of a line joins the next one to it, but not at the end of a
+ * comment: the line after such a comment is a command like any other.
+ */
+function commands(text: string): string[] {
+  const found: string[] = [];
+  let joining = false;
+  for (const line of text.split("\n").map((part) => part.trimStart())) {
+    if (!joining && (line === "" || line.startsWith("#"))) {
+      continue;
+    }
+    const part = line.replace(/\s*\\$/, "");
+    if (joining) {
+      found[found.length - 1] += ` ${part}`;
+    } else {
+      found.push(part);
+    }
+    joining = line.endsWith("\\");
+  }
+  return found;
+}
+
+/** A step as {@link EXPECTED} holds it: its script as commands, its action without the commit. */
+function readable(step: Step): Record<string, unknown> {
+  return {
+    ...step,
+    ...(step.run === undefined ? {} : { run: commands(step.run) }),
+    ...(step.uses === undefined ? {} : { uses: step.uses.split("@")[0] }),
+  };
 }
 
 /** Runs a step's script as `shell: bash` does, with `env`, and returns its status and outputs. */
@@ -85,82 +309,33 @@ function runStep(script: string, env: Record<string, string>, cwd: string) {
 }
 
 describe("the example gate workflow", () => {
-  it("runs on pull requests, a change of their base branch included, and in merge queues", () => {
-    expect(Object.keys(workflow.on).sort()).toEqual(["merge_group", "pull_request"]);
-    expect(workflow.on.pull_request?.types).toEqual([
-      "opened",
-      "synchronize",
-      "reopened",
-      "edited",
-    ]);
-  });
+  it("does what EXPECTED says, and nothing else", () => {
+    const { gate, ...others } = workflow.jobs;
 
-  it("runs every run: step with shell: bash, set once for the whole workflow", () => {
-    // Without it a step runs as `bash -e`, without pipefail.
-    expect(workflow.defaults).toEqual({ run: { shell: "bash" } });
-    expect(job.defaults).toBeUndefined();
-    expect(job.steps.filter((item) => item.shell !== undefined && item.shell !== "bash")).toEqual(
-      [],
-    );
-  });
-
-  it("runs the gate against the chosen baseline, its exit code the step's and the job's", () => {
-    const gate = step("Run the gate");
-    const [command, ...rest] = commands(gate.run ?? "").filter((line) => line.startsWith("node"));
-
-    expect(rest).toEqual([]);
-    expect(command).toMatch(/ evals run "\$EVAL_FILE" --gate --baseline "\$BASELINE_RUN" /);
-    expect(command).toContain(' --summary-file "$GITHUB_STEP_SUMMARY" ');
-    // The document goes to a file, and nothing comes after the redirect that could change the
-    // step's exit code.
-    expect(command).toMatch(/ --json > \.traceroot\/eval\/gate\.json$/);
-    expect(gate.env?.BASELINE_RUN).toBe("${{ steps.baseline.outputs.run }}");
-    expect(gate["continue-on-error"]).toBeUndefined();
-    expect(job["continue-on-error"]).toBeUndefined();
-    expect(gate.if).toBeUndefined();
-  });
-
-  it("never puts the gate's --json document in the log", () => {
-    // It carries what a task or scorer raised, which can quote a case's input.
-    const text = readFileSync(WORKFLOW, "utf8");
-    expect(text).not.toMatch(/--json *\|/);
-    expect(text).not.toMatch(/\btee\b/);
-    expect(text).not.toMatch(/\b(?:cat|echo|printf)\b[^\n]*gate\.json/);
-  });
-
-  it("checks the run files and keeps them whatever the gate decided, unless the run was cancelled", () => {
-    const check = step("Check that both run files exist");
-    const keep = step("Keep the run files");
-
-    expect(check.if).toBe("${{ !cancelled() }}");
-    expect(keep.if).toBe("${{ !cancelled() }}");
-    expect(keep.uses).toMatch(/^actions\/upload-artifact@/);
-    expect(keep.with).toMatchObject({
-      "include-hidden-files": true,
-      "if-no-files-found": "error",
-    });
-  });
-
-  it("points VIRTUAL_ENV at the venv it installs traceroot into, for the steps after it", () => {
-    // `actions/checkout` makes the checkout a git repository, so the CLI looks for a venv beside
-    // the evaluation file and at the repository root, neither of which is the project's .venv,
-    // and then for $VIRTUAL_ENV.
-    const lines = commands(step("Install the pinned traceroot").run ?? "");
-    const venv = lines.indexOf("python -m venv .venv");
-
-    expect(venv).toBeGreaterThanOrEqual(0);
-    expect(lines.indexOf('echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"')).toBeGreaterThan(venv);
+    expect({
+      ...workflow,
+      jobs: { ...others, gate: { ...gate, steps: steps.map(readable) } },
+    }).toEqual(EXPECTED);
   });
 
   it("pins every action by commit SHA, with the version it is", () => {
     const text = readFileSync(WORKFLOW, "utf8");
     const uses = [...text.matchAll(/^\s*(?:- )?uses: (\S+)(.*)$/gm)];
 
-    expect(uses.length).toBeGreaterThan(0);
+    expect(uses).toHaveLength(steps.filter((item) => item.uses !== undefined).length);
     for (const [, action, comment] of uses) {
       expect(action).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40}$/);
       expect(comment).toMatch(/^ # v\d+\.\d+\.\d+$/);
     }
+  });
+
+  it("reads a script as the shell does: a comment's last backslash joins nothing", () => {
+    expect(commands("# note \\\ntrap 'exit 0' EXIT\n  a \\\n    b\nc \\ \nd\n")).toEqual([
+      "trap 'exit 0' EXIT",
+      "a b",
+      "c \\ ",
+      "d",
+    ]);
   });
 
   describe("as the shell runs it", () => {
@@ -174,7 +349,7 @@ describe("the example gate workflow", () => {
     });
 
     it("fails closed when the event names no base commit, and reads the base of either event", () => {
-      const script = step("Find the base commit").run ?? "";
+      const script = scriptOf("Find the base commit");
 
       const none = runStep(script, { PULL_REQUEST_BASE: "", MERGE_GROUP_BASE: "" }, dir);
       const pull = runStep(script, { PULL_REQUEST_BASE: "abc", MERGE_GROUP_BASE: "" }, dir);
@@ -184,14 +359,10 @@ describe("the example gate workflow", () => {
       expect(none.outputs).toEqual({});
       expect([pull.status, pull.outputs.sha]).toEqual([0, "abc"]);
       expect([queue.status, queue.outputs.sha]).toEqual([0, "def"]);
-      expect(step("Find the base commit").env).toEqual({
-        PULL_REQUEST_BASE: "${{ github.event.pull_request.base.sha }}",
-        MERGE_GROUP_BASE: "${{ github.event.merge_group.base_sha }}",
-      });
     });
 
     it("gates against the base commit's pair, and against the pull request's own when it differs", () => {
-      const script = step("Choose the baseline pair").run ?? "";
+      const script = scriptOf("Choose the baseline pair");
       const project = "tests/smoke/evals/gate/python";
       const pair = (side: string, run: string, cases: string) => {
         mkdirSync(join(dir, side, project, "baselines"), { recursive: true });
@@ -228,14 +399,16 @@ describe("the example gate workflow", () => {
 
 describe("the publish workflow", () => {
   it("checks that the gate's SDK floor releases are published, after the build and before publishing", () => {
-    const publish = read(PUBLISH);
-    const steps = (publish.jobs.deploy as Job).steps;
-    const names = steps.map((item) => item.name ?? item.uses ?? "");
-    const check = steps.findIndex((item) => item.run === "node scripts/check-gate-sdk-floors.mjs");
+    const publish = read(PUBLISH).jobs.deploy?.steps ?? [];
+    const at = (wanted: (step: Step) => boolean) =>
+      publish.flatMap((s, i) => (wanted(s) ? [i] : []));
+    const build = at((step) => step.name === "Build");
+    const check = at((step) => step.run === "node scripts/check-gate-sdk-floors.mjs");
+    const publishes = at((step) => /\bnpm publish\b/.test(step.run ?? ""));
 
-    expect(check).toBeGreaterThan(names.indexOf("Build"));
-    expect(check).toBeLessThan(names.indexOf("Publish package"));
-    expect(steps[check]?.if).toBeUndefined();
-    expect(steps[check]?.["continue-on-error"]).toBeUndefined();
+    expect([build.length, check.length, publishes.length]).toEqual([1, 1, 1]);
+    expect(build[0]).toBeLessThan(check[0] ?? -1);
+    expect(check[0]).toBeLessThan(publishes[0] ?? -1);
+    expect(Object.keys(publish[check[0] ?? -1] ?? {}).sort()).toEqual(["name", "run"]);
   });
 });

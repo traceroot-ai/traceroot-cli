@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -18,6 +26,7 @@ import {
   PASSWORD,
   REFUND,
   type SyntheticRun,
+  addMetric,
   caseOf,
   eventOf,
   recount,
@@ -202,6 +211,22 @@ describe("markdownSummary under --gate", () => {
     expect(row.split(/(?<!\\)\|/)).toHaveLength(5);
   });
 
+  it("escapes | in a table cell, which it would end, and nowhere else, where the escape would show", () => {
+    const metric = "a|b\\|c";
+    const values = (passed: boolean): [Json] => [{ value: passed, passed }];
+    const baseline = syntheticRun("python");
+    addMetric(baseline, "tool_checks", metric, values(true));
+    const current = syntheticRun("python");
+    addMetric(current, "tool_checks", metric, values(false));
+    addMetric(current, "tool_checks", "new|metric", values(true));
+
+    const text = summary(gated(baseline, current), 2);
+
+    expect(text).toContain("| `tc_password` | `tool_checks` | `a\\|b\\\\|c` | fails: `false` |\n");
+    expect(text).toMatch(/^5 required checks on each case: .*, `a\|b\\\|c`, /m);
+    expect(text).toContain('- `"tool_checks" gives "new|metric" in the new run');
+  });
+
   it("caps the reasons and the notes, and says where the rest are", () => {
     const current = syntheticRun("python");
     for (let n = 0; n < 23; n += 1) {
@@ -258,14 +283,14 @@ describe("md", () => {
     );
   });
 
-  it("escapes | so a value can't end a table cell, with a backslash before it doubled", () => {
-    expect(md("a|b")).toBe("`a\\|b`");
-    expect(md("a\\|b")).toBe("`a\\\\\\|b`");
-    for (const value of ["a|b", "a\\|b", "a\\\\|b|"]) {
-      const row = `| ${md(value)} | x |`;
-      // A cell ends at a | with an even number of backslashes before it.
-      expect(row.split(/(?<=(?:^|[^\\])(?:\\\\)*)\|/)).toHaveLength(4);
-    }
+  it("leaves | and backslashes as they are, since code shows every character", () => {
+    expect(md("a|b")).toBe("`a|b`");
+    expect(md("a\\|b\\")).toBe("`a\\|b\\`");
+  });
+
+  it("pads a value with a space at both ends, which Markdown takes off, but not one of only spaces", () => {
+    expect(md(" a ")).toBe("`  a  `");
+    expect(md("   ")).toBe("`   `");
   });
 
   it("writes control, bidirectional and zero-width characters as escapes, on one line", () => {
@@ -274,6 +299,8 @@ describe("md", () => {
     expect(md("zero\u200bwidth\u2066isolate\u2069\ufeff")).toBe(
       "`zero\\u200bwidth\\u2066isolate\\u2069\\ufeff`",
     );
+    // Line and paragraph separators, which some readers break a line at.
+    expect(md("line\u2028paragraph\u2029")).toBe("`line\\u2028paragraph\\u2029`");
   });
 
   it("cuts a long value short, and prints nothing for an empty one", () => {
@@ -483,7 +510,7 @@ describe("preflightSummary", () => {
       [
         "### Evaluation gate: not finished",
         "",
-        `\`evals/x_eval.py\` exited 17 before there was a run to judge: ${says}; its message is left out here, and the job log has it`,
+        `\`evals/x_eval.py\` exited 17 before there was a run to judge: ${says}; the message is left out here, and the job log has it`,
         "",
       ].join("\n"),
     );
@@ -491,11 +518,16 @@ describe("preflightSummary", () => {
 });
 
 describe("preflightSummary for TraceRoot's key check", () => {
-  it("leaves out what TraceRoot answered, whatever the exit code", () => {
+  it.each([
+    { exitCode: 3, says: "TraceRoot rejected the API key" },
+    { exitCode: 4, says: "the API key couldn't be checked with TraceRoot" },
+    // As when TraceRoot can't be reached, and so gave no answer.
+    { exitCode: 5, says: "the API key couldn't be checked with TraceRoot" },
+  ])("leaves out what TraceRoot answered, exit $exitCode", ({ exitCode, says }) => {
     const text = preflightSummary({
       file: "evals/x_eval.py",
       gated: true,
-      exitCode: 4,
+      exitCode,
       message:
         "couldn't check the API key with TraceRoot at http://h, so the evaluation didn't run: no route for PAYLOAD-ECHO",
       kind: null,
@@ -503,7 +535,7 @@ describe("preflightSummary for TraceRoot's key check", () => {
     });
 
     expect(text).toContain(
-      "exited 4 before there was a run to judge: TraceRoot's check of the API key failed; its message is left out here, and the job log has it\n",
+      `exited ${exitCode} before there was a run to judge: ${says}; the message is left out here, and the job log has it\n`,
     );
     expect(text).not.toContain("PAYLOAD-ECHO");
   });
@@ -550,6 +582,14 @@ describe("appendSummaryFile", () => {
     execFileSync("mkfifo", [fifo]);
 
     expect(appendSummaryFile(fifo, "x")).toBe(`${fifo} isn't a regular file`);
-    expect(appendSummaryFile("/dev/null", "x")).toBe("/dev/null isn't a regular file");
+    expect(appendSummaryFile("/dev/zero", "x")).toBe("/dev/zero isn't a regular file");
+  });
+
+  it("takes /dev/null, and a link to it, as a file that keeps nothing", () => {
+    const link = join(dir, "nowhere");
+    symlinkSync("/dev/null", link);
+
+    expect(appendSummaryFile("/dev/null", "x")).toBeNull();
+    expect(appendSummaryFile(link, "x")).toBeNull();
   });
 });
