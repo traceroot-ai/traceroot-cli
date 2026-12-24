@@ -3,24 +3,27 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   renameSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { dirname, join, posix, relative, sep } from "node:path";
 import { CliError } from "../output.js";
 
 /** Inputs for {@link installBundledSkill}. */
-export interface InstallBundledSkillInput {
-  /** Directory inside the package holding the skill's files (markdown). */
-  sourceDir: string;
+export type InstallBundledSkillInput = (
+  | { sourceDir: string }
+  | { files: ReadonlyMap<string, Buffer> }
+) & {
   /** Destination skill directory (e.g. `<cwd>/.claude/skills/<name>`). */
   targetDir: string;
   /** Overwrite an existing skill directory. */
   force: boolean;
   /** Compute the plan without touching the filesystem. */
   dryRun: boolean;
-}
+};
 
 /** Outcome of a skill install (or a dry-run plan). */
 export interface InstallBundledSkillResult {
@@ -67,52 +70,65 @@ function toPosix(p: string): string {
  * returned plan still reflects what would happen.
  */
 export function installBundledSkill(input: InstallBundledSkillInput): InstallBundledSkillResult {
-  const { sourceDir, targetDir, force, dryRun } = input;
-  // Enumerate once (this is also where symlinks are rejected); derive both the
-  // posix-relative plan and the copy list from the same traversal.
-  const nativeFiles = listFiles(sourceDir);
-  const files = nativeFiles.map(toPosix);
+  const { targetDir, force, dryRun } = input;
+  const files =
+    "files" in input ? [...input.files.keys()].sort() : listFiles(input.sourceDir).map(toPosix);
   const overwritten = existsSync(targetDir);
-
-  if (dryRun) {
-    return { files, overwritten };
-  }
-
-  if (overwritten && !force) {
-    throw new CliError(
+  if (dryRun) return { files, overwritten };
+  const conflict = () =>
+    new CliError(
       `traceroot skill already exists at ${relative(process.cwd(), targetDir) || targetDir}\n\nUse --force to overwrite it.`,
     );
-  }
+  if (overwritten && !force) throw conflict();
 
-  const tmpDir = `${targetDir}.${process.pid}.tmp`;
+  let staging: string | undefined;
+  let preserveBackup = false;
   try {
-    rmSync(tmpDir, { recursive: true, force: true });
-    for (const rel of nativeFiles) {
-      const src = join(sourceDir, rel);
-      const dest = join(tmpDir, rel);
-      mkdirSync(dirname(dest), { recursive: true });
-      copyFileSync(src, dest);
-    }
     mkdirSync(dirname(targetDir), { recursive: true });
-    // Replace atomically where possible: remove the old tree, then rename the
-    // fully-populated temp dir into place.
-    if (overwritten) {
-      rmSync(targetDir, { recursive: true, force: true });
+    staging = mkdtempSync(`${targetDir}.tmp-`);
+    const next = join(staging, "next");
+    const previous = join(staging, "previous");
+    for (const file of files) {
+      const dest = join(next, file);
+      mkdirSync(dirname(dest), { recursive: true });
+      if ("sourceDir" in input) copyFileSync(join(input.sourceDir, file), dest);
+      else {
+        const bytes = input.files.get(file);
+        if (!bytes) throw new CliError("Incomplete skill installation source.");
+        writeFileSync(dest, bytes);
+      }
     }
-    renameSync(tmpDir, targetDir);
-  } catch (err) {
+    const replacing = existsSync(targetDir);
+    if (replacing && !force) throw conflict();
+    if (replacing) renameSync(targetDir, previous);
     try {
-      rmSync(tmpDir, { recursive: true, force: true });
-    } catch {
-      // best-effort cleanup
+      renameSync(next, targetDir);
+    } catch (error) {
+      if (replacing) {
+        try {
+          renameSync(previous, targetDir);
+        } catch {
+          preserveBackup = true;
+          throw new CliError(
+            `Could not restore the previous skill. Its files are preserved at ${previous}.`,
+          );
+        }
+      }
+      throw error;
     }
-    if (err instanceof CliError) {
-      throw err;
-    }
+    return { files, overwritten: replacing };
+  } catch (error) {
+    if (error instanceof CliError) throw error;
     throw new CliError(
       `Failed to install skill to ${relative(process.cwd(), targetDir) || targetDir}`,
     );
+  } finally {
+    if (staging && !preserveBackup) {
+      try {
+        rmSync(staging, { recursive: true, force: true });
+      } catch {
+        /* best effort */
+      }
+    }
   }
-
-  return { files, overwritten };
 }

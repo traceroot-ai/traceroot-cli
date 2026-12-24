@@ -12,7 +12,10 @@ type Ok200<Op> = Op extends {
   ? B
   : never;
 
-export type Whoami = Ok200<paths["/api/v1/public/whoami"]["get"]>;
+// Older and self-hosted servers omit integrations_url.
+export type Whoami = Omit<Ok200<paths["/api/v1/public/whoami"]["get"]>, "integrations_url"> & {
+  integrations_url?: string;
+};
 export type TraceList = Ok200<paths["/api/v1/public/traces"]["get"]>;
 export type TraceDetail = Ok200<paths["/api/v1/public/traces/{trace_id}"]["get"]>;
 export type TraceExport = Ok200<paths["/api/v1/public/traces/{trace_id}/export"]["get"]>;
