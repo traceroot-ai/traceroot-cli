@@ -2,7 +2,7 @@
  * The LLM use block of the `evals run` summary, and what TraceRoot priced an uploaded run at.
  */
 
-import { clean, formatMean, plural } from "../registry/enhancers/eval-reads.js";
+import { clean, formatMean } from "../registry/enhancers/eval-reads.js";
 import { fitTable } from "../render/table.js";
 import { wrapLine, wrapLines } from "../render/wrap.js";
 import type { EvalRunner } from "./lookup.js";
@@ -16,7 +16,7 @@ import {
   withoutTraceNote,
 } from "./priced-cost.js";
 import type { Report, SavedEvaluation } from "./report.js";
-import { SDK_NAMES, type View, formatDuration } from "./summary-view.js";
+import { SDK_NAMES, type View, formatRunDuration } from "./summary-view.js";
 import {
   type RunUsage,
   type SumField,
@@ -26,7 +26,6 @@ import {
   coverageOf,
   runUsage,
 } from "./usage.js";
-import type { SavedRun } from "./verdict.js";
 
 /**
  * What the read of one uploaded run came to:
@@ -50,9 +49,9 @@ function runPricing(usage: PricedUsage | null): RunPricing {
   }
   if (isPriced(usage)) {
     const lines = pricedCostLines(usage).map(clean);
-    if ((usage.combined?.llm_calls ?? 0) === 0) return { state: "no_calls", lines };
-    const none = (usage.combined?.priced_llm_calls ?? 0) === 0;
-    return { state: none ? "unpriced" : "priced", lines };
+    // A paid tool can give a cost with no LLM call recorded, or none priced.
+    if ((usage.combined?.cost ?? null) !== null) return { state: "priced", lines };
+    return { state: (usage.combined?.llm_calls ?? 0) === 0 ? "no_calls" : "unpriced", lines };
   }
   return { state: isProcessing(usage) ? "processing" : "no_trace" };
 }
@@ -62,9 +61,11 @@ function runPricing(usage: PricedUsage | null): RunPricing {
  * for the runs whose LLM use table doesn't show it (see {@link estimateOf}); a run whose table does
  * gets no line here. TraceRoot prices the calls from the runs' traces, which it processes after the
  * runner ends, so a run it hasn't finished pricing is said to be still pricing, never given the cost
- * of the traces processed so far. A run TraceRoot has no trace for can't be priced, and the summary
- * says so rather than print a cost of $0. A run that wasn't read, or whose read failed or found no
- * `usage`, gets only where its cost will show.
+ * of the traces processed so far. Nor is a cost it does have said to be final: more of a trace can
+ * arrive after TraceRoot first priced it. A run TraceRoot has no trace for can't be priced, and the
+ * summary says so rather than print a cost of $0. A run that wasn't read, or whose read failed or
+ * found no `usage`, as an older server's doesn't, gets no promise of a cost: only that TraceRoot
+ * adds cost and token use once it has processed the traces, which every server does.
  */
 export function pricedLines(
   uploaded: SavedEvaluation[],
@@ -85,11 +86,7 @@ export function pricedLines(
   );
   // These speak for every command above, so they're only for when no run's table has its cost.
   if (listed.length === uploaded.length && runs.every(({ state }) => state === "not_read")) {
-    return prose(
-      one
-        ? "Once TraceRoot has processed the run's traces, that command shows the cost it derives from them."
-        : "Once TraceRoot has processed the runs' traces, those commands show the cost it derives from them.",
-    );
+    return prose("TraceRoot adds cost and token use once it has processed the traces.");
   }
   if (listed.length === uploaded.length && runs.every(({ state }) => state === "processing")) {
     return prose(
@@ -104,7 +101,7 @@ export function pricedLines(
     if (only.state === "no_calls") {
       const [, ...notes] = only.lines;
       return [
-        ...prose("TraceRoot recorded no LLM calls for the run."),
+        ...prose("TraceRoot has recorded no LLM calls for the run so far."),
         ...wrapLines(notes, view.width),
       ];
     }
@@ -114,16 +111,16 @@ export function pricedLines(
       );
     }
     const [cost = "", ...notes] = only.lines;
-    const priced = only.state === "priced" ? "priced" : "couldn't price";
-    return [
-      ...prose(`TraceRoot ${priced} the run's LLM calls: ${cost}.`),
-      ...wrapLines(notes, view.width),
-    ];
+    const what =
+      only.state === "priced"
+        ? "Priced by TraceRoot so far"
+        : "TraceRoot hasn't priced any of the run's LLM calls so far";
+    return [...prose(`${what}: ${cost}.`), ...wrapLines(notes, view.width)];
   }
   // Said as priced only when at least one of the runs under it was.
   const header = runs.some(({ state }) => state === "priced")
-    ? "TraceRoot priced the runs' LLM calls:"
-    : "The runs' LLM cost:";
+    ? "Priced by TraceRoot so far:"
+    : "The runs' LLM cost so far:";
   return [
     ...prose(header),
     ...wrapLines(
@@ -142,7 +139,7 @@ export function pricedLines(
           case "no_trace":
             return [`${name} no trace, so it can't be priced`];
           case "not_read":
-            return [`${name} cost not read; its command above shows it`];
+            return [`${name} cost not read`];
         }
       }),
       view.width,
@@ -167,7 +164,7 @@ export function usageLines(
   const prose = (text: string): string[] => wrapLine(text, view.width);
   const lines: string[] = [];
   if (report.elapsedMs !== null) {
-    lines.push(...prose(`The run took ${formatDuration(report.elapsedMs)} in all.`));
+    lines.push(...prose(`The run took ${formatRunDuration(report.elapsedMs)} in all.`));
   }
   const evaluations = [...usages].map(([saved, usage]) => ({
     name: saved.event.name,
@@ -212,11 +209,17 @@ function evaluationUsage(
   // A role's SDK figures are null when the SDK counted none of its calls and the column shows for
   // the calls TraceRoot counted; each of those cells reads `—`.
   const roles: Role[] = [{ name: "TASK", counted: task, priced: estimate?.task }];
-  if (scorers.llm_calls > 0 || (estimate?.scorers?.llm_calls ?? 0) > 0) {
+  // A scorer with no LLM call can still have a cost, from a paid tool.
+  const scorersPriced = estimate?.scorers;
+  if (
+    scorers.llm_calls > 0 ||
+    (scorersPriced?.llm_calls ?? 0) > 0 ||
+    (scorersPriced?.cost ?? null) !== null
+  ) {
     roles.push({
       name: "SCORERS",
       counted: scorers.llm_calls > 0 ? scorers : null,
-      priced: estimate?.scorers,
+      priced: scorersPriced,
     });
   }
   const counted = roles.flatMap(({ counted }) => (counted === null ? [] : [counted]));
@@ -237,12 +240,13 @@ function evaluationUsage(
   if (reportedCost) {
     rows.push(row("cost", (bucket) => partial(bucket, "cost", cost(bucket))));
   }
-  // Each estimated cell's bucket. A role TraceRoot recorded none of the SDK's calls for gets null,
-  // which reads unknown, not none, and so does the total, which would leave that role out.
-  const unseen = roles.some(isUnseen);
+  // Each estimated cell's bucket, with the calls the SDK counted that TraceRoot hasn't recorded.
+  const unseen = roles.map(unseenCalls);
   const priced =
-    estimate === null ? [] : roles.map((role) => (isUnseen(role) ? null : role.priced));
-  const total = estimate !== null && roles.length > 1 ? [unseen ? null : estimate.combined] : [];
+    estimate === null ? [] : roles.map((role, i) => withUnseen(role.priced, unseen[i] ?? 0));
+  const allUnseen = unseen.reduce((sum, calls) => sum + calls, 0);
+  const total =
+    estimate !== null && roles.length > 1 ? [withUnseen(estimate.combined, allUnseen)] : [];
   const estimates = [...priced, ...total];
   const cells = priced.map(estimatedCost);
   const totalCells = total.map(estimatedCost);
@@ -255,7 +259,7 @@ function evaluationUsage(
     estimates.some(isPartlyPriced)
   ) {
     notes.push(
-      "  A figure followed by (n of m calls) counts only those calls, so it's a lower bound.",
+      "  A figure followed by (n of m calls) leaves out the other calls, so it's a lower bound.",
     );
   }
   for (const { name, counted } of roles) {
@@ -275,6 +279,11 @@ function evaluationUsage(
   }
   if (estimates.some((bucket) => bucket?.state === "processing")) {
     notes.push("  Pending costs show in evals runs get once TraceRoot has priced the run.");
+  } else if (estimate !== null && (estimate.results_processed ?? 0) > 0) {
+    // Not final: more of a run's traces can arrive after TraceRoot first priced them.
+    notes.push(
+      "  The estimated cost is what TraceRoot has priced so far; evals runs get shows the latest.",
+    );
   }
   const withoutTrace = estimate === null ? null : withoutTraceNote(estimate);
   // Cells that all read `no trace` already say it.
@@ -300,9 +309,36 @@ interface Role {
   priced: Bucket;
 }
 
-/** Whether TraceRoot recorded none of the calls the SDK counted for a role. */
-function isUnseen({ counted, priced }: Role): boolean {
-  return priced?.state === "no_calls" && (counted?.llm_calls ?? 0) > 0;
+/**
+ * How many more calls the SDK counted for a role than TraceRoot recorded, as when the rest of a
+ * trace hasn't arrived. 0 for a role whose cell shows no cost and no count of calls, as one that is
+ * still processing.
+ */
+function unseenCalls({ counted, priced }: Role): number {
+  switch (priced?.state) {
+    case "no_calls":
+    case "unpriced":
+    case "partial":
+    case "complete":
+      return Math.max(0, (counted?.llm_calls ?? 0) - (priced.llm_calls ?? 0));
+    default:
+      return 0;
+  }
+}
+
+/**
+ * A bucket with `unseen` more calls, which TraceRoot hasn't recorded, so its cost leaves them out.
+ * One with no call recorded and no cost is null, which reads unknown, not none.
+ */
+function withUnseen(bucket: Bucket, unseen: number): Bucket {
+  if (unseen === 0 || bucket === null || bucket === undefined) {
+    return bucket;
+  }
+  const llm_calls = (bucket.llm_calls ?? 0) + unseen;
+  if ((bucket.cost ?? null) === null) {
+    return bucket.state === "no_calls" ? null : { ...bucket, llm_calls };
+  }
+  return { ...bucket, state: "partial", llm_calls };
 }
 
 /** Each saved run's LLM use, summed from its cases. A run that can't be read has none. */
@@ -310,7 +346,14 @@ export function runUsages(runs: SavedEvaluation[]): ReadonlyMap<SavedEvaluation,
   const usages = new Map<SavedEvaluation, RunUsage>();
   for (const saved of runs) {
     if (saved.run !== null) {
-      usages.set(saved, runUsage(saved.run.cases.map((item) => item.usage)));
+      const { cases, file } = saved.run;
+      usages.set(
+        saved,
+        runUsage(
+          cases.map((item) => item.usage),
+          file.usage,
+        ),
+      );
     }
   }
   return usages;
@@ -343,15 +386,18 @@ function usageSentence(usage: RunUsage, runner: EvalRunner, view: View): string[
     );
   }
   if (usage.status === "not_captured" || usage.task === null || usage.scorers === null) {
-    const setup =
+    // Each sentence names its own SDK's setups: only the Python SDK reads OTEL_SDK_DISABLED.
+    const check =
       runner.language === "python"
-        ? "traceroot.initialize(integrations=[...])"
-        : "initialize({ instrumentModules })";
-    return prose(
-      `LLM use: not captured, because the evaluation instrumented no LLM client. Call ${setup} with the evaluation's LLM clients to count their calls.`,
-    );
+        ? "Check that traceroot.initialize(integrations=[...]) instruments the evaluation's LLM clients and supports their installed versions, that the eval module doesn't call it with an API key and tracing turned on in a local run, that nothing sets up another OpenTelemetry tracer provider before or after it, and that OTEL_SDK_DISABLED isn't set."
+        : "Check that initialize({ instrumentModules }) runs before the task, instruments the evaluation's LLM clients and supports their installed versions, that the eval module doesn't call it with enabled: false, or with an API key and tracing turned on in a local run, and that nothing sets up another OpenTelemetry tracer provider or context manager before or after it.";
+    return prose(`LLM use: not captured, so this run's LLM calls aren't counted. ${check}`);
   }
-  return prose("LLM use: no call through an instrumented LLM client.");
+  return prose(
+    usage.cases === 0
+      ? "LLM use: none counted, because no case finished."
+      : "LLM use: no call through an instrumented LLM client.",
+  );
 }
 
 /**
@@ -376,7 +422,8 @@ function estimateOf(
  * A bucket of TraceRoot's priced cost as its table cell. A missing price is never a number: calls
  * TraceRoot couldn't price are unknown, with how many there were, a cost it hasn't priced yet is
  * pending, and a run it has no trace for says so. A cost that covers only some of the calls is
- * followed by how many.
+ * followed by how many. It can cover none: a paid tool has a cost with no LLM call priced, or none
+ * recorded.
  */
 function estimatedCost(bucket: Bucket): string {
   if (bucket === null || bucket === undefined) {
@@ -390,16 +437,17 @@ function estimatedCost(bucket: Bucket): string {
     case "unavailable":
       return "no trace";
     case "no_calls":
-      return "—";
     case "unpriced":
-      return `unknown (${priced} of ${calls} calls)`;
     case "partial":
     case "complete": {
-      if (bucket.cost === null || bucket.cost === undefined) {
-        return "unknown";
+      if (bucket.cost !== null && bucket.cost !== undefined) {
+        const amount = money(bucket.cost);
+        return isPartlyPriced(bucket) ? `${amount} (${priced} of ${calls} calls)` : amount;
       }
-      const amount = money(bucket.cost);
-      return isPartlyPriced(bucket) ? `${amount} (${priced} of ${calls} calls)` : amount;
+      if (bucket.state === "no_calls") {
+        return "—";
+      }
+      return bucket.state === "unpriced" ? `unknown (${priced} of ${calls} calls)` : "unknown";
     }
     default:
       return "unknown";
@@ -407,37 +455,17 @@ function estimatedCost(bucket: Bucket): string {
 }
 
 /**
- * Whether a bucket's cost covers some of its calls but not all of them. A bucket that is partial
- * only because some cases have no trace priced every call it recorded, so its cost carries no count.
+ * Whether a bucket has a cost that leaves out some of its calls, or all of them. A bucket that is
+ * partial only because some cases have no trace priced every call it recorded, so its cost carries
+ * no count.
  */
 function isPartlyPriced(bucket: Bucket): boolean {
   return (
-    bucket?.state === "partial" &&
+    (bucket?.state === "partial" || bucket?.state === "unpriced") &&
     bucket.cost !== null &&
     bucket.cost !== undefined &&
     (bucket.priced_llm_calls ?? 0) < (bucket.llm_calls ?? 0)
   );
-}
-
-/**
- * What an uploaded run's saved file says about results TraceRoot may not have: ones whose upload
- * failed, and ones a cancelled run kept before TraceRoot had acknowledged them. Either way the
- * uploaded run can show fewer cases than this one.
- */
-export function missingResults(run: SavedRun | null): string[] {
-  const { failed, unconfirmed } = run?.file.upload_results ?? { failed: 0, unconfirmed: 0 };
-  const notes: string[] = [];
-  if (failed > 0) {
-    notes.push(
-      `  ${failed} ${plural(failed, "result")} didn't reach TraceRoot, so the uploaded run is missing ${failed === 1 ? "that case" : "those cases"}.`,
-    );
-  }
-  if (unconfirmed > 0) {
-    notes.push(
-      `  TraceRoot hadn't confirmed ${unconfirmed} ${plural(unconfirmed, "result")} when the run stopped, so the uploaded run may be missing ${unconfirmed === 1 ? "that case" : "those cases"}.`,
-    );
-  }
-  return notes;
 }
 
 /** The token rows that always print, as `—` when no call reported them. */

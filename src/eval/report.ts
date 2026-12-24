@@ -6,11 +6,12 @@
 
 import { isAbsolute, relative } from "node:path";
 import type { Writers } from "../output.js";
-import { clean, formatMean, plural } from "../registry/enhancers/eval-reads.js";
+import { clean, formatMean } from "../registry/enhancers/eval-reads.js";
 import { createStyler } from "../render/style.js";
 import { fitTable } from "../render/table.js";
 import { terminalColumns, wrapItems, wrapLine, wrapLines } from "../render/wrap.js";
 import { cliCommand, shellWord } from "../setup/invocation.js";
+import { plural } from "../util/index.js";
 import type { InterruptSignal } from "./events.js";
 import type { LatestRun } from "./latest.js";
 import type { EvalRunner } from "./lookup.js";
@@ -25,15 +26,21 @@ import {
   type SummaryContext,
   type View,
   erroredTable,
-  formatDuration,
+  formatRunDuration,
   labelled,
 } from "./summary-view.js";
-import { missingResults, pricedLines, runUsages, usageLines } from "./usage-lines.js";
+import { pricedLines, runUsages, usageLines } from "./usage-lines.js";
 import { type RunUsage, runUsage } from "./usage.js";
-import { type SavedRun, type Verdict, casesPathOf, partialRunReason } from "./verdict.js";
+import {
+  type SavedRun,
+  type Verdict,
+  canCatchRegression,
+  casesPathOf,
+  incomparableRunReason,
+} from "./verdict.js";
 
 export { LATEST_BASELINE, LATEST_FLAG, RUN_ID_FLAG } from "./regression-lines.js";
-export { SDK_NAMES, type SummaryContext, formatDuration } from "./summary-view.js";
+export { SDK_NAMES, type SummaryContext, formatRunDuration } from "./summary-view.js";
 export { type DurationMean, type ScoreMean, meanDuration, scoreMeans } from "./score-means.js";
 
 /** The version of the `--json` document. A change that breaks a reader of it bumps it. */
@@ -51,13 +58,17 @@ export interface Upload {
   target: UploadTarget;
   /** The project the key belongs to, which the command that opens an uploaded run names. */
   projectId: string;
-  /** The flags that gave the key or the host, which the command that opens an uploaded run repeats. */
+  /**
+   * The flags the command that opens an uploaded run repeats: the ones that gave the key or the host,
+   * and `--api-key <key>` when another API key outranks the upload key here.
+   */
   readFlags: string[];
   /**
-   * Whether the command that opens an uploaded run names the project: true unless the CLI that
-   * printed it would read the run with the upload key, which fixes the project. A browser login or
-   * `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and a read
-   * under a login needs a project.
+   * Whether the command that opens an uploaded run names the project: true when the CLI that
+   * printed it would read the run under a browser login or a session in `TRACEROOT_TOKEN`, which
+   * outranks `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and needs a project. A read
+   * under an API key needs none: the upload key fixes the project, and for another key the command
+   * asks for the upload key with `--api-key <key>`.
    */
   readNeedsProject: boolean;
 }
@@ -185,11 +196,19 @@ export function toDocument(report: Report): Record<string, unknown> {
       counts: event.counts,
       duration_ms: run === null ? null : meanDuration(run.cases),
       scores: run === null ? null : scoreMeans(run.cases),
-      usage: run === null ? null : runUsage(run.cases.map((item) => item.usage)),
-      upload_results:
-        report.upload === null || event.run_id === null || run === null
+      usage:
+        run === null
           ? null
-          : run.file.upload_results,
+          : runUsage(
+              run.cases.map((item) => item.usage),
+              run.file.usage,
+            ),
+      upload_results:
+        report.upload !== null &&
+        run !== null &&
+        (event.run_id !== null || unansweredRegistration(event, run))
+          ? run.file.upload_results
+          : null,
       priced_usage: event.run_id === null ? null : (report.priced?.get(event.run_id) ?? null),
     })),
     baseline:
@@ -274,7 +293,7 @@ function evaluationLines(saved: SavedEvaluation, report: Report, view: View): st
       [
         `${counts.cases} ${plural(counts.cases, "case")}`,
         `${counts.errored} errored${errors}`,
-        ...(duration === null ? [] : [`mean ${formatDuration(duration)} per case`]),
+        ...(duration === null ? [] : [`mean ${formatRunDuration(duration)} per case`]),
       ],
       view.width,
       { indent: "  " },
@@ -311,7 +330,7 @@ function scoreLines(cases: CaseLine[], caseCount: number, view: View): string[] 
       return [
         clean(score.name),
         formatMean(score.mean),
-        `${scoredCases(cases, score.name)} of ${caseCount}`,
+        `${score.scored_cases} of ${caseCount}`,
         judged ? String(score.passed) : "—",
         judged ? String(score.failed) : "—",
       ];
@@ -325,20 +344,6 @@ function scoreLines(cases: CaseLine[], caseCount: number, view: View): string[] 
       view.width,
     ),
   ];
-}
-
-/**
- * How many cases gave a score a value its mean is over, a finite number or a boolean. Each case
- * counts once: a case can give one score name twice, and `mean_count` counts values.
- */
-function scoredCases(cases: CaseLine[], name: string): number {
-  return cases.filter((item) =>
-    item.scores.some(
-      ({ scorer_name, value }) =>
-        scorer_name === name &&
-        (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))),
-    ),
-  ).length;
 }
 
 function scoreNotes(score: ScoreMean, cases: CaseLine[]): string[] {
@@ -462,7 +467,19 @@ function savedLines(report: Report, view: View): string[] {
           view.width,
         ),
         ...wrapLines(
-          missingResults(run).map((note) => `${indent}${note}`),
+          uploadNotes(run).map((note) => `${indent}  ${note}`),
+          view.width,
+        ),
+      );
+    }
+  }
+  // A run whose registration TraceRoot never answered has no TraceRoot run id, yet TraceRoot may
+  // have made the run, and nothing closed it.
+  for (const { event, run } of upload === null ? [] : runs) {
+    if (unansweredRegistration(event, run)) {
+      lines.push(
+        ...wrapLine(
+          `TraceRoot didn't confirm registering the run of ${clean(JSON.stringify(event.name))}, so a run may exist there that was never closed.`,
           view.width,
         ),
       );
@@ -488,47 +505,20 @@ function savedLines(report: Report, view: View): string[] {
 
 /**
  * What to run next, each command on a line of its own and spelled the way the CLI was started:
- * - without a baseline, the command that compares the next run with this one. A run that can't be
- *   a baseline, such as a sampled one, gets none. A file of several evaluations gets the command
- *   with a placeholder, because a baseline is one evaluation's run: the next run's evaluation of
- *   the same name is compared with it;
+ * - without a baseline, the command that compares the next run with this one
+ *   ({@link baselineHint});
  * - for an uploaded run, the command that reads it. It names the project, which the key check said
- *   the run went to, unless the CLI here would read the run with the upload key (see
- *   {@link Upload.readNeedsProject}): a browser login or `TRACEROOT_TOKEN` outranks
- *   `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and a read under a login needs a
- *   project. It repeats the flags that gave the key or the host, so it reads from the same host
- *   with the credential the CLI here would use.
+ *   the run went to, when the CLI here would read the run under a login (see
+ *   {@link Upload.readNeedsProject}), which needs a project. It repeats the flags that gave the key
+ *   or the host, so it reads from the same host with the credential the CLI here would use.
  */
 function nextLines(
   report: Report,
   usages: ReadonlyMap<SavedEvaluation, RunUsage>,
   view: View,
 ): string[] {
-  const { env, cwd } = view;
   const prose = (text: string): string[] => wrapLine(text, view.width);
-  const lines: string[] = [];
-  const usable =
-    report.baseline === null && report.outcome !== "interrupted"
-      ? report.runs.filter(
-          ({ run }) => run !== null && partialRunReason(run.file, "baseline") === null,
-        )
-      : [];
-  const [only] = usable;
-  if (only !== undefined) {
-    const file = clean(shellWord(displayPath(report.file, cwd)));
-    if (report.runs.length === 1) {
-      const id = clean(shellWord(only.event.local_run_id));
-      lines.push(
-        ...prose("To compare the next run with this one:"),
-        `  ${cliCommand(`evals run ${file} --baseline ${id}`, env)}`,
-      );
-    } else {
-      lines.push(
-        ...prose("To compare the next run with one of these, give its run id:"),
-        `  ${cliCommand(`evals run ${file} --baseline <run id>`, env)}`,
-      );
-    }
-  }
+  const lines = baselineHint(report, view);
   const { upload } = report;
   const uploaded = upload === null ? [] : report.runs.filter(({ event }) => event.run_id !== null);
   if (upload !== null && uploaded.length > 0) {
@@ -544,12 +534,113 @@ function nextLines(
           ...(upload.readNeedsProject ? [`--project ${clean(upload.projectId)}`] : []),
           ...upload.readFlags.map(clean),
         ];
-        return `  ${cliCommand(read.join(" "), env)}`;
+        return `  ${cliCommand(read.join(" "), view.env)}`;
       }),
       ...pricedLines(uploaded, report, usages, view),
     );
   }
   return lines;
+}
+
+/**
+ * The command that compares the next run with this one, for a run that was given no baseline. A run
+ * that can't be a baseline gets no command: one the verdict would refuse on its own
+ * ({@link incomparableRunReason}), such as a sampled one, or one that gives two scores of one name on
+ * a case. Nor does a run that couldn't catch a regression: one in which every case errored and no
+ * case and scorer pair passed, as when every task raised. A regression needs a pair that passed in
+ * the baseline, or a case that didn't error there. Nor does a run of an evaluation whose name another
+ * evaluation in the file shares: the next run would have two evaluations of that name, and the
+ * command refuses to pick one. A file of several evaluations gets the command with a placeholder,
+ * because a baseline is one evaluation's run: the next run's evaluation of the same name is compared
+ * with it. When only some of them can be a baseline, the summary names those.
+ *
+ * A runner that failed partway gets no command at all. Only the evaluations that finished are known,
+ * and the file's next run runs the rest too, so a name one of them repeats can't be ruled out.
+ */
+function baselineHint(report: Report, { env, cwd, width }: View): string[] {
+  if (report.baseline !== null || report.outcome === "interrupted" || report.failure !== null) {
+    return [];
+  }
+  const usable = report.runs.filter(
+    ({ event, run }) =>
+      run !== null &&
+      incomparableRunReason(run, "baseline") === null &&
+      canCatchRegression(run.cases) &&
+      report.runs.filter((other) => other.event.name === event.name).length === 1,
+  );
+  const [only] = usable;
+  if (only === undefined) {
+    return [];
+  }
+  const file = clean(shellWord(displayPath(report.file, cwd)));
+  const ids = usable.map(({ event }) => clean(shellWord(event.local_run_id)));
+  const id = usable.length === 1 ? clean(shellWord(only.event.local_run_id)) : "<run id>";
+  const command = `  ${cliCommand(`evals run ${file} --baseline ${id}`, env)}`;
+  if (report.runs.length === 1) {
+    return [...wrapLine("To compare the next run with this one:", width), command];
+  }
+  if (usable.length === report.runs.length) {
+    return [
+      ...wrapLine("To compare the next run with one of these, give its run id:", width),
+      command,
+    ];
+  }
+  const named = ids.length === 1 ? ids[0] : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;
+  const which = usable.length === 1 ? "it" : "one of them, give its run id";
+  return [
+    ...wrapLine(
+      `Only ${named} of these can be a baseline. To compare the next run with ${which}:`,
+      width,
+    ),
+    command,
+  ];
+}
+
+/**
+ * What an uploaded run's saved file says about the copy on TraceRoot: results TraceRoot may not have
+ * ({@link missingResults}), and a close it didn't confirm, which can leave the run showing as running
+ * there.
+ */
+function uploadNotes(run: SavedRun | null): string[] {
+  return [
+    ...missingResults(run),
+    ...(run?.file.upload_results.close_confirmed === false
+      ? [
+          "TraceRoot didn't confirm closing the uploaded run, so it may still show as running there.",
+        ]
+      : []),
+  ];
+}
+
+/**
+ * What an uploaded run's saved file says about results TraceRoot may not have: ones whose upload
+ * the SDK recorded as failed, which TraceRoot can still have stored if only its response was lost,
+ * and ones a cancelled run kept before TraceRoot had acknowledged them. Either way the uploaded run
+ * can show fewer cases than this one.
+ */
+function missingResults(run: SavedRun | null): string[] {
+  const { failed, unconfirmed } = run?.file.upload_results ?? { failed: 0, unconfirmed: 0 };
+  const notes: string[] = [];
+  if (failed > 0) {
+    notes.push(
+      `The SDK couldn't confirm delivery of ${failed} ${plural(failed, "result")}. The uploaded run may be missing ${failed === 1 ? "that case" : "those cases"}.`,
+    );
+  }
+  if (unconfirmed > 0) {
+    notes.push(
+      `TraceRoot hadn't confirmed ${unconfirmed} ${plural(unconfirmed, "result")} when the run stopped, so the uploaded run may be missing ${unconfirmed === 1 ? "that case" : "those cases"}.`,
+    );
+  }
+  return notes;
+}
+
+/**
+ * Whether an evaluation without a TraceRoot run id may still have a run on TraceRoot: the runner
+ * sent its registration and had no answer, which the SDK records as no run id and an unconfirmed
+ * close (`close_confirmed` false).
+ */
+function unansweredRegistration(event: EvaluationCompletedEvent, run: SavedRun | null): boolean {
+  return event.run_id === null && run !== null && !run.file.upload_results.close_confirmed;
 }
 
 /** The link TraceRoot gave an uploaded run, or null for a run it never registered. */

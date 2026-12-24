@@ -1,7 +1,8 @@
 import type { Command } from "commander";
 import type { Dataset } from "../../api/client.js";
 import { type Writers, logProgress, writeJson } from "../../output.js";
-import { type Wire, orDash, orNone, renderFields, when } from "./eval-reads.js";
+import { renderFields } from "../../render/fields.js";
+import { type Wire, orDash, orNone, when } from "./eval-reads.js";
 import type { Enhancer, RenderContext } from "./types.js";
 
 type DatasetDetail = Wire<Dataset>;
@@ -10,12 +11,12 @@ type DatasetDetail = Wire<Dataset>;
 export function renderDataset(ds: DatasetDetail, writers: Writers, timeZone?: string): void {
   renderFields(
     [
-      ["dataset id", orDash(ds.dataset_id)],
-      ["name", orDash(ds.name)],
-      ["key", orDash(ds.key)],
-      ["description", orDash(ds.description)],
-      ["current version", orNone(ds.current_dataset_version_id)],
-      ["updated", when(ds.updated_at, timeZone)],
+      ["Dataset ID", orDash(ds.dataset_id)],
+      ["Name", orDash(ds.name)],
+      ["Key", orDash(ds.key)],
+      ["Description", orDash(ds.description)],
+      ["Current version", orNone(ds.current_dataset_version_id)],
+      ["Updated", when(ds.updated_at, timeZone)],
     ],
     writers,
   );
@@ -31,6 +32,7 @@ export function renderDataset(ds: DatasetDetail, writers: Writers, timeZone?: st
 }
 
 export const datasetsGet: Enhancer = {
+  description: "Show a dataset and its current published version.",
   // No flags of its own. Without this the factory derives `--project-id` from the
   // tool's schema, and the project comes from the global --project on every other
   // read, as it does on the four sibling evaluation reads.

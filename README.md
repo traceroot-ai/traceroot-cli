@@ -15,6 +15,9 @@ Setup signs you in, picks or creates a project, writes a project API key into yo
 application's env file, has Claude Code or Codex add the traceroot SDK, and waits for
 the first trace. It needs Node.js 20.12 or later; every other command runs on 20.3.
 
+- Signing in with a project API key? You can omit `--project`. If you pass it,
+  the ID or name must match the key's project. To select a different project,
+  use its key or sign in with your user account.
 - Using another coding agent? Pass `--no-instrument` and setup writes the change out
   as a task for it to run.
 - Self-hosting? Point setup at your deployment with `--host` (the API origin) and
@@ -102,7 +105,7 @@ traceroot traces list
 ### Project scoping
 
 A browser login identifies *you*, not a project, so project-scoped reads
-(traces, detectors, findings, signals, datasets, evals) need a project id: `--project <id>` >
+(traces, detectors, findings, signals, loops, datasets, evals) need a project id: `--project <id>` >
 `TRACEROOT_PROJECT_ID` > `project_id` in the config file. Run
 `traceroot projects list` to find one. On a browser login, `traceroot setup`
 saves the project it sets up as `project_id` there. API keys are already
@@ -128,23 +131,33 @@ project-scoped and need none of this.
 | `findings get [id]` | Show one finding: per-detector results and its free-text RCA. Look it up by finding id or with `--trace <id>` (exactly one). |
 | `signals list` | List the project's signals, the recurring problems findings are grouped into, newest created first: status, hits, when each was last seen, detector and title. Merged signals are left out. `--status <open\|resolved\|dismissed>`, `--detector-id <id>` (an id from `detectors list`, not a name), `--limit <n>`, `--page <n>` |
 | `signals get <id>` | Show one signal: its status (with when it was resolved and how often it reopened), detector, hit count, first and last seen, the state of its analysis, and up to 20 recent traces with their finding ids. Ends by naming `traces get` and `findings get` for the newest; a merged signal names the one it moved to. |
+| `loops list` | List the project's Loops with their status, schedule, last and next run. `--limit <n>`, `--page <n>`, `--search <q>` |
+| `loops get <id>` | Show one Loop: instructions, schedule, status, model settings and run roll-ups. Its `detector_id` is what `signals list --detector-id` takes to read the Loop's signals. Ends by naming the commands for its runs and signals. |
+| `loops create` | Create a Loop. `--name <text>`, `--instructions <text>`, `--schedule <json>` (e.g. `'{"kind":"daily","hour":9,"timezone":"UTC"}'`), `--summary-only` (a dry run: its runs record no findings), `--lookback-hours <n>`, `--model`/`--provider`/`--source`, or `--from-file <path>` |
+| `loops update <id>` | Edit a Loop. Fields left out are untouched; a sent schedule replaces the whole schedule. `--from-file <path>`, plus a flag per field |
+| `loops status <id>` | Pause or resume a Loop without touching its settings. `--status <active\|paused>` |
+| `loops delete <id>` | Permanently delete a Loop and its runs; its signals stay. `--reason <text>` (3–500 characters, recorded on the audit row) |
+| `loops run <id>` | Queue a run now, outside the schedule. Spends model budget. |
+| `loops runs list <loop-id>` | List a Loop's runs, newest first. Ends by naming `loops runs get` for the newest one with a summary. `--status <status>`, `--signal-id <id>`, `--limit <n>`, `--page <n>` |
+| `loops runs get <loop-id> <run-id>` | Show one run: status, summary, finding keys, trace reads, model and cost, or its error. |
+| `loops memory` | List the memory notes the project's Loops share, newest first. `--include-expired`, `--limit <n>` |
 | `alerts list` | List the project's threshold alerts with their status, severity and rule. `--limit <n>`, `--page <n>`, `--search <q>` |
 | `alerts get <id>` | Show one alert's full rule, filters, renotify and evaluation state. |
 | `alerts create` | Create a threshold alert. Takes the rule as JSON: `--from-file <path>` (or `-` for stdin), with flags overriding single fields. |
 | `alerts update <id>` | Edit an alert's rule. Fields left out are untouched; editing an evaluated field resets the alert's evaluation state. `--from-file <path>`, plus a flag per rule field |
 | `alerts status <id>` | Pause or resume an alert without touching its rule. `--status <ACTIVE\|PAUSED>` |
 | `alerts delete <id>` | Permanently delete an alert. `--reason <text>` (3–500 characters, recorded on the audit row) |
-| `dashboards list` | List the project's dashboards. |
-| `dashboards get <id>` | Show one dashboard. |
-| `dashboards create` | Create a dashboard. `--from-file <path>`, `--name`, `--description` |
+| `dashboards list` | List the project's dashboards, default first: each one's dashboard id, name, whether it is the default, widget count and last update. The `DASHBOARD ID` column is what `dashboards get` takes. |
+| `dashboards get <id>` | Show one dashboard and its widgets: each one's widget id, title, display and query. |
+| `dashboards create` | Create a dashboard after signing in with `traceroot login`. `--from-file <path>`, `--name`, `--description` |
 | `dashboards update <id>` | Rename a dashboard or change its description. `--from-file <path>`, `--name`, `--description` |
 | `dashboards delete <id>` | Permanently delete a dashboard and its widgets. `--reason <text>` |
 | `widgets get <id>` | Show one saved widget: its title, type and the query spec exactly as stored. |
-| `widgets data <id>` | Answer a saved widget for a window, without re-sending its spec. `--range <preset>`, `--start-time`/`--end-time` |
-| `widgets create` | Add a widget to a dashboard. `--from-file <path>`, `--dashboard-id`, `--title`, `--type`, `--spec` |
+| `widgets data <id>` | Run a saved query widget for a window. Trace feeds return `skipped`. To query traces with a feed's field filters, use `sql` and express the filters in a `WHERE` clause. `--range <preset>`, `--start-time`/`--end-time` |
+| `widgets create` | Add a widget to a dashboard after signing in with `traceroot login`. `--from-file <path>`, `--dashboard-id`, `--title`, `--type`, `--spec` |
 | `widgets update <id>` | Edit a widget's title, spec or display config. A sent spec replaces the whole spec. `--from-file <path>`, `--title`, `--spec`, `--display-config` |
 | `widgets delete <id>` | Permanently delete one widget from its dashboard. `--reason <text>` |
-| `detectors create` | Create a detector. `--from-file <path>`, `--name`, `--template`, `--prompt` |
+| `detectors create` | Create a detector after signing in with `traceroot login`. `--from-file <path>`, `--name`, `--template`, `--prompt` |
 | `detectors update <id>` | Edit a detector: prompt, enabled, sampling, RCA, output schema or trigger conditions. `--from-file <path>`, `--name`, `--prompt`, `--enabled`, `--sample-rate`, … |
 | `detectors delete <id>` | Permanently delete a detector; its findings stay readable. `--reason <text>` |
 | `projects create` | Create a project in a workspace. `--from-file <path>`, `--name`, `--workspace-id` |
@@ -164,7 +177,7 @@ project-scoped and need none of this.
 | `evals runs get <run-id>` | Show one run: the dataset version it pinned, how its cases came out, its per-scorer means and per-case cost and duration, the run's task, scorer and total cost, and a link to open it. |
 | `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's local run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--upload`, also send the run and its traces to TraceRoot. `--baseline <run id, path or latest>`, `--upload`, `--verbose` |
 | `skills list` | List first-party traceroot skills and install status across supported agents. |
-| `skills install [skill]` | Copy a bundled skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
+| `skills install [skill]` | Install an official skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
 | `instrument` | Generate an agent-ready prompt to add traceroot tracing to this repo. Prompts for missing agent/output path in an interactive terminal. `--agent <agent>`, `--print`, `--output <path>`, `--force` |
 | `doctor` | Diagnose credentials, repo shape, runtime env, installed skills, and any setup run (`pass`/`warn`/`fail`). `--service <path>` |
 
@@ -331,16 +344,22 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   is refused before the runner starts, so a wrong `--baseline` doesn't cost a run.
 - **`--baseline`** takes a run id, read from `.traceroot/eval/runs` under the
   current directory, the path of a run file, or `latest`: the evaluation's
-  latest earlier complete run saved there, picked once the run has finished.
-  `latest` leaves out newer runs that didn't run every case and runs with no
-  readable time, and the summary names them and any saved run file whose
-  evaluation it couldn't read. It compares one evaluation, so when several
-  finish it exits `2` and names each one's latest earlier run id, or says it has
-  none, to give instead. With no earlier complete run it exits `4`, after the
-  run is printed and saved, so the next run compares with this one if it ran
-  every case. A latest run that can't be read or compared is never swapped for
-  an older one. A run id gives a comparison that can be repeated, as in CI.
-  A run file named `latest.json` is given by its path, as in
+  latest earlier complete run saved there, picked once the run has finished. It
+  goes by the evaluation's name: a saved run doesn't record which file made it,
+  so when two files have an evaluation of one name, a run of either can be
+  picked, and the check can fail, or pass, on the other file's results. The
+  summary says what was picked and when it started; give the evaluations
+  different names, or give a run id, to keep them apart. `latest` leaves out
+  newer runs that didn't run every case and runs with no readable time, and the
+  summary names them and any saved run file whose evaluation it couldn't read.
+  It compares one evaluation, so when several finish it exits `2` and names each
+  one's latest earlier run id, or says it has none, to give instead. With no
+  earlier complete run it exits `4`, after the run is printed and saved, so the
+  next run compares with this one if it ran every case. A latest run that can't
+  be read or compared is never swapped for an older one. Nor is one in which
+  every case errored and nothing passed: any run would pass against it, so the
+  command exits `2` and says so. A run id gives a comparison that can be
+  repeated, as in CI. A run file named `latest.json` is given by its path, as in
   `.traceroot/eval/runs/latest.json`.
 - **The summary** puts the results first: each evaluation's local run id, its
   case and error counts, the mean time a case took (its task and its scorers),
@@ -351,8 +370,15 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   returned one), then the commands to run next. Without `--baseline` the
   regression check says it was skipped, so an exit `0` there isn't a claim that
   every case passed, and the commands to run next start with the one that
-  compares the next run with this one, unless the run can't be a baseline, as a
-  sampled or interrupted run can't.
+  compares the next run with this one, unless the run can't be a baseline: one
+  that is sampled or interrupted, records no dataset revision, or repeats a case
+  id, or a score name on a case. Nor does it offer a run that couldn't catch a
+  regression: one in which every case raised and no case and scorer pair passed.
+  Nor a run of an evaluation whose name another evaluation in the file shares,
+  since the next run would have two of that name. When only some of a file's runs
+  can be a baseline, it names those. After a runner that failed partway it prints
+  no such command: the evaluations it didn't reach are unknown, and one of them
+  could share a name.
 - **The regression check** says whether it passed and names the two runs. Then
   `Compared` counts the cases and the case/scorer pairs compared directly, out
   of all of them, with how many were under a new scorer version or not scored in
@@ -373,16 +399,18 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   reported a cost, and a role none of whose calls did reads `unknown`; a
   figure only some calls reported is followed by how many, as in
   `8 (1 of 2 calls)`, since it's a lower bound; and a note says when the figures
-  cover only some of the cases, as when some cases' usage can't be read. An SDK
-  release that doesn't record usage, an evaluation that instrumented no LLM
-  client, or a case file in which no case's usage can be read says so instead.
-  Nothing is uploaded to count it.
+  cover only some of the cases, as when some cases' usage can't be read. A run
+  in which no case finished, an SDK release that doesn't record usage, a run
+  whose LLM calls the SDK couldn't see, or a case file in which no case's usage
+  can be read says so instead. Nothing is uploaded to count it.
 - **On a terminal, the summary fits its width.** Prose wraps at word boundaries
   with a hanging indent. A table too wide for the terminal wraps its last column
   within the cell when that column is prose, such as an error, and there's room
-  for it; otherwise it's stacked, each row's values under its first cell. A
-  command, a link, a path or an id is never broken or shortened, so each copies
-  whole. Piped or redirected output keeps every line whole.
+  for it; otherwise it's stacked, each row's values under its first cell. A word
+  of that prose too long for its line is broken, and the case file has it whole.
+  Anywhere else, a command, a link, a path or an id is never broken or
+  shortened, so each copies whole. Piped or redirected output keeps every line
+  whole.
 - **Each score's mean says what it is a mean of.** `SCORED` counts the cases that
   gave the score a number or true/false, out of the run's cases: a case whose task
   or scorer raised has none, and any other value is left out of the mean rather
@@ -396,14 +424,19 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   listed twice.
 - **While the runner runs, a terminal gets a progress line** at the bottom of
   stderr: the evaluation's name, the cases done, how many are running and how
-  many errored, and the time so far. The runner's own output still prints above
-  it, line by line, and the line is gone once the run ends. The cases done show
-  out of a total only where the SDK's count is the number of cases it runs,
-  which traceroot's is; @traceroot-ai/traceroot counts cases an evaluation's
-  `select` leaves out, so for TypeScript and JavaScript files the line shows the
-  cases done alone. There's no progress line under `--json`, a non-empty
-  `NO_COLOR`, `TERM=dumb` or `CI`, or when stderr isn't a terminal: stderr then
-  carries the runner's output as it's written.
+  many errored, and the time so far. Once the run is interrupted, it says the
+  run is stopping in place of the cases running. Where the terminal is too
+  narrow, the name is shortened, then left out, so it never hides the counts.
+  The runner's own output still prints above it, line by line, and the line is
+  gone once the run ends. Narrowing the terminal mid-run can leave the first
+  part of it on screen in a terminal that rewraps the line under the cursor,
+  such as tmux. The cases done show out of a total only where the SDK's count is
+  the number of cases it runs, which traceroot's is; @traceroot-ai/traceroot
+  counts cases an evaluation's `select` leaves out, so for TypeScript and
+  JavaScript files the line shows the cases done alone. There's no progress line
+  under `--json`, a non-empty `NO_COLOR`, `TERM=dumb` or a `CI` that isn't empty
+  or `false`, or when stderr isn't a terminal: stderr then carries the runner's
+  output as it's written.
 - **The runner's output prints as the evaluation writes it**, logs and
   tracebacks included, with two exceptions. An uploaded run's API key prints as
   `<redacted>` wherever it appears. And the SDK's own notice that it found no
@@ -451,40 +484,53 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
   with `local=True` (`local: true` in TypeScript), is named and exits `17`, unless
   a case regressed, which exits `18`.
 - **The summary says when TraceRoot may be missing some of a run's results**,
-  under its id: results whose upload failed, and, for an interrupted run,
-  results it kept although TraceRoot hadn't confirmed them when it stopped.
-  Either way the uploaded run can show fewer cases than the one saved here.
+  under its id: results whose delivery the SDK couldn't confirm, as when their
+  upload failed or timed out, and, for an interrupted run, results it kept
+  although TraceRoot hadn't confirmed them when it stopped. Either way the
+  uploaded run can show fewer cases than the one saved here. It also says when
+  TraceRoot didn't confirm closing the run, as can happen when the run is
+  interrupted, so the run may still show as running there. When TraceRoot never
+  answered the run's registration, the run has no TraceRoot run id, and the
+  summary says a run may exist there that was never closed.
 - **The summary gives each uploaded run's TraceRoot id and link** beside the
   files it saved, and ends with the command that reads it. The link is the one
-  TraceRoot gave the run; a host that gives none gets the id alone. The command is
-  `traceroot evals runs get <id>`. It adds `--project <project id>` unless the
-  read, run in the same shell, would use the key the run was uploaded with, as a
-  read under a browser login or `TRACEROOT_TOKEN` needs a project. A login or
-  `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config file's key and
+  TraceRoot gave the run; a host that gives none gets the id alone. The command
+  is `traceroot evals runs get <id>`. It adds `--project <project id>` when the
+  read, run in the same shell, would use a browser login or a session in
+  `TRACEROOT_TOKEN`, since a read under a login needs a project. A login
+  or `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config file's key and
   `./.env`'s; only `--api-key`, or a key in an `--env-file` with no
   `TRACEROOT_TOKEN` in that file, outranks them. It repeats `--host` and
   `--env-file` when the host or the key came from them, and when the key came
-  from `--api-key` it adds `--api-key <key>`, never the key itself. Like the
-  hint for a missing key, it's spelled the way the CLI was started: under npx,
-  as `npx -y traceroot-cli@<version> …`.
+  from `--api-key` it adds `--api-key <key>`, never the key itself. It adds that
+  too when `TRACEROOT_TOKEN` holds an API key other than the one the run was
+  uploaded with, which the read would use instead. Like the hint for a missing
+  key, it's spelled the way the CLI was started: under npx, as
+  `npx -y traceroot-cli@<version> …`.
 - **The summary shows the cost TraceRoot priced the run's LLM calls at** in the
   LLM use table, as an `estimated cost` row with the task's and the scorers'
   cost, and an `estimated total` under the table when both show. The CLI reads
   each uploaded run once, after the runner has exited, and waits at most 3
-  seconds for all of them. TraceRoot prices the calls from the run's traces,
-  which it processes after the upload, so a cost it's still pricing reads
-  `pending`, and a run it has no trace for reads `no trace`. Calls it couldn't
-  price read `unknown (0 of N calls)`, never `$0`, and a cost that covers only
-  some calls is followed by how many, as in `$0.00351 (18 of 20 calls)`. A bare
-  `unknown` appears only where no cost is available at all, as when the server
-  reports a priced run without a cost. A run with no LLM
-  use table, as when the SDK doesn't record usage, gets the cost after the
-  command that reads it, as `evals runs get` prints it. A run whose read failed,
-  timed out or found no `usage` (the server doesn't report the cost), and a run
-  that wasn't read, such as an interrupted one, say only where the cost will
-  show. Ctrl+C, SIGTERM or SIGHUP during the wait skips it, since the run has
-  already finished, and the exit code stays the run's own, not 130, 143 or 129.
-  The read never changes the regression check or the exit code.
+  seconds for all of them, then exits. TraceRoot prices the calls from the run's
+  traces, which it processes after the upload, so a cost it's still pricing
+  reads `pending`, and a run it has no trace for reads `no trace`. A cost it
+  does print is what TraceRoot has priced so far, as the summary says: more of a
+  trace can arrive later, and `evals runs get` shows the latest. Calls it
+  couldn't price read `unknown (0 of N calls)`, never `$0`, and a cost that
+  covers only some calls is followed by how many, as in
+  `$0.00351 (18 of 20 calls)`. Calls the SDK counted that TraceRoot hasn't
+  recorded are among the ones left out. The cost includes paid tools, so it
+  shows even when no LLM call was priced, as in `$0.05 (0 of 2 calls)`. A bare
+  `unknown` appears only where no cost is available at all, as when TraceRoot
+  recorded none of the calls the SDK counted. A run with no LLM use table, as
+  when the SDK doesn't record usage, gets the cost after the command that reads
+  it, as `evals runs get` prints it. A run whose read failed, timed out or found
+  no `usage` (the server doesn't report the cost), and a run that wasn't read,
+  such as an interrupted one, say only that TraceRoot adds cost and token use
+  once it has processed the traces. Ctrl+C, SIGTERM or SIGHUP during the wait
+  skips it, since the run has already finished, and the exit code stays the
+  run's own, not 130, 143 or 129. The read never changes the regression check or
+  the exit code.
 
 The summary goes to stdout and the runner's own output to stderr. Under `--json`,
 stdout holds one document whenever the evaluation ran: `schema_version`,
@@ -493,29 +539,40 @@ stdout holds one document whenever the evaluation ran: `schema_version`,
 the interpreter's full path as `executable`), `project_id` (the key's project under `--upload`,
 otherwise null), each run with its `path` and `cases_path` (its run file and
 case file), its counts, `duration_ms` (the mean time a case took, and how many
-cases were timed), its `scores` (each with its `mean`, how many cases produced
-it as `count`, how many values the mean is over as `mean_count`, and how many
-`passed`, `failed` and neither as `unjudged`), its `usage` (`status`:
+cases were timed), its `scores` (each with its `mean`, how many values it got as
+`count`, how many of them the mean is over as `mean_count`, how many cases gave
+it one of those, each case once, as `scored_cases` (the summary's `SCORED`), and
+how many `passed`, `failed` and neither as `unjudged`), its `usage` (`status`:
 `reported`, `not_captured`, `not_recorded` or `unreadable`; the `task` and `scorers` sums, each
 with `llm_calls`, then each token count and `cost` followed by how many calls
 it covers, as `llm_calls_with_input_tokens` and so on through
 `llm_calls_with_cost`, and `currency`; and how many of the run's `cases` it
 covers as `cases_with_usage`), `uploaded_run_id` and
 `uploaded_run_url` (null unless it was uploaded, and the link null too when
-TraceRoot gave none), `upload_results` (null unless it was uploaded: how many
-results `failed` to upload and how many were `unconfirmed`, 0 when the SDK
-doesn't record it), `priced_usage` (the `usage` TraceRoot priced an uploaded run
+TraceRoot gave none), `upload_results` (null unless it was uploaded, or its
+registration went unanswered: how many
+results the SDK couldn't confirm it delivered as `failed` and how many were
+`unconfirmed`, 0 when the SDK doesn't record it, and `close_confirmed`, false
+when TraceRoot didn't confirm closing the run and true when the SDK doesn't
+record it), `priced_usage` (the `usage` TraceRoot priced an uploaded run
 at, as its run read returns it, or null when the run wasn't read or the read
-found none), the baseline, a `verdict` with `newly_failing`
-(each with its `reason`), `newly_errored`, `changed`, `not_comparable_reason` and
-`payloads`, and `failure`. `failure` is null unless the runner failed after some
-evaluations finished; then it holds the failure's `kind` (the runner's own, or
-`crashed`) and `message`, the text of the `error:` line human mode prints, and
-`outcome` is `failed`, or `regressed` when one of the evaluations that finished
-regressed. When `outcome` is `interrupted`, the document also has `signal`:
-`SIGINT`, `SIGTERM` or `SIGHUP`, or null when only the runner saw the interrupt.
-`elapsed_ms` is how long the runner ran, start to finish. Case ids, scorer names and the runner's messages print with control
-characters escaped, as the evaluation reads' text does.
+found none), the baseline, a `verdict`
+with `newly_failing` (each with its `reason`), `newly_errored`, `changed`,
+`not_comparable_reason` and `payloads`, and `failure`. `failure` is null unless
+the runner failed after some evaluations finished; then it holds the failure's
+`kind` (the runner's own, or `crashed`) and `message`, the text of the `error:`
+line human mode prints, and `outcome` is `failed`, or `regressed` when one of
+the evaluations that finished regressed. When `outcome` is `interrupted`, the
+document also has `signal`: `SIGINT`, `SIGTERM` or `SIGHUP`, or null when only
+the runner saw the interrupt. `elapsed_ms` is how long the runner ran, start to
+finish. Case ids, scorer names and the runner's messages
+print with control characters escaped, as the evaluation reads' text does.
+
+Where the `verdict` gives a score's `value` (a newly failing pair, or a changed
+pair's `baseline` and `current`), a value that is an integer past 2^53, which a
+JavaScript number can't hold exactly, comes with `exact_value` beside it: its
+digits as a string. `value` is then the nearest number. The summary prints the
+exact digits.
 
 ### Exit codes
 
@@ -575,7 +632,7 @@ envelope:
 | Code | Meaning |
 | ---- | ------- |
 | `0` | Nothing newly fails or newly errors, or no baseline was given. |
-| `2` | Invalid arguments, or a baseline the new run can't be compared with: sampled, interrupted, of another evaluation or dataset, or with a case that repeats a score name. Also `--baseline latest` when several evaluations finished. The reason is printed. |
+| `2` | Invalid arguments, or a baseline the new run can't be compared with: sampled, interrupted, of another evaluation or dataset, or with a case that repeats a score name. Also `--baseline latest` when several evaluations finished, or when every case errored in the run it picked. The reason is printed. |
 | `3` | `--upload` found no project API key, or TraceRoot rejected it. Nothing ran. |
 | `4` | The baseline run doesn't exist, or `--baseline latest` found no earlier complete run of the evaluation. |
 | `5` | `--upload` couldn't reach TraceRoot. Nothing ran. |
@@ -585,10 +642,22 @@ envelope:
 
 ## Skills & agents
 
-Make your coding agent traceroot-aware without touching your application source. The
-CLI ships two first-party skills. Installing a skill copies bundled files from this
-package; the install step does not fetch from the network or run install scripts.
-Install targets depend on the agent:
+The CLI reads the public catalog from the main branch of
+[traceroot-ai/traceroot-skills](https://github.com/traceroot-ai/traceroot-skills).
+Each list or install checks the current commit without requiring login. Install copies the
+selected skill and all its references from that commit. New skills are available as soon
+as they land in the catalog. To update an installed copy, reinstall it explicitly.
+
+After resolving a valid online catalog, the CLI saves a complete copy in the user's cache.
+If a catalog request fails or the snapshot fails validation, the CLI warns and uses the last
+verified cached revision. If no usable cache exists, it uses the skills packaged with the CLI.
+A dry-run reads the available catalog without writing cache or agent files. Refreshing the
+catalog leaves installed skills untouched.
+
+This build ships
+`traceroot-instrument-repo`, `traceroot-quickstart` and `traceroot-cli`.
+JSON output includes the source and its revision or CLI version in `catalog`. On fallback, `catalog.fallbackReason` explains why the live catalog could not be used. The existing
+`data` field contains the result. Setup always uses its packaged instrumentation skill.
 
 - `--agent claude` → project-local `.claude/skills/<skill>/`
 - `--agent codex` → global `$CODEX_HOME/skills/<skill>/` (defaults to `~/.codex/skills/`)
@@ -596,13 +665,14 @@ Install targets depend on the agent:
 
 `skills install` and `instrument` are interactive: run them without the required
 flags in a terminal and they prompt (skill, then agent; or agent, then output
-path), accepting a default on Enter. Pass the flags to skip the prompts.
+path). Press Enter to accept a displayed default. Pass the flags to skip the prompts.
 
 ```sh
 traceroot skills list                                              # available skills + per-agent install status
 
 traceroot skills install                                           # interactive: prompts for skill, then agent
 traceroot skills install traceroot-instrument-repo --agent claude  # add tracing to an app
+traceroot skills install traceroot-cli --agent generic             # read project data from the terminal
 traceroot skills install traceroot-quickstart --agent codex        # install for Codex (~/.codex/skills)
 
 traceroot instrument                                               # interactive: prompts for agent, then output path
@@ -615,3 +685,11 @@ traceroot doctor                                                   # check crede
 `skills install` and `instrument` refuse to overwrite an existing target without
 `--force` (in a terminal they ask first); `--dry-run` reports what `skills install`
 would write without touching disk.
+
+## Documentation
+
+- [CLI guide](https://traceroot.ai/docs/cli/get-started)
+- [MCP server](https://traceroot.ai/docs/mcp/get-started)
+- [Tracing setup](https://traceroot.ai/docs/tracing/get-started)
+- [Python SDK reference](https://traceroot.ai/docs/tracing/python-sdk)
+- [TypeScript SDK reference](https://traceroot.ai/docs/tracing/typescript-sdk)

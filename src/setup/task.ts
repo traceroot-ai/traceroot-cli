@@ -8,6 +8,8 @@ import type { DetectedService } from "./types.js";
 /** The fence tag the agent must use for its machine-readable completion block. */
 export const COMPLETION_FENCE = "json traceroot-setup-result";
 
+const tsFlush = 'await TraceRoot.flush().catch(() => console.warn("Trace export failed"))';
+
 export interface BuildSetupTaskInput {
   service: DetectedService;
   /** Repository root, so an absolute interpreter can be named from the service. */
@@ -362,8 +364,8 @@ piAgentCore
 
 LangChain's key takes \`@langchain/core/callbacks/manager\`, not the LangChain class, and the Vercel
 AI SDK needs no key at all; the skill's TypeScript reference covers both. For step 4, spans come
-from \`observe\`, user and session from \`usingAttributes\`, and a short-lived script awaits
-\`TraceRoot.flush()\` before it exits, all from \`@traceroot-ai/traceroot\`. If an import fails when
+from \`observe\`, user and session from \`usingAttributes\`, all from \`@traceroot-ai/traceroot\`.
+Before a short-lived script exits, use \`${tsFlush}\` so an export failure preserves the script's result. If an import fails when
 you run the app, read the error and fix it then.`;
 }
 
@@ -1019,7 +1021,10 @@ ${bullet([
     "move on: **do not run the application with the key unset to check.** Not with `env -u`, not " +
     "with an empty assignment, not by popping it in a wrapper script. That pass is not part of " +
     "this task, and each attempt is another full run of somebody's application.",
-  "Do not add flush/shutdown handling to a long-running server. Add a single flush before exit only for a short-lived script, CLI or serverless handler that would otherwise drop its trace.",
+  "Flush once before a short-lived script or CLI exits, or before a serverless handler returns. " +
+    "For a long-running server, flush after requests drain in its existing graceful shutdown hook. " +
+    "Preserve its exit behavior and avoid adding signal handlers or flushing on every request. " +
+    "An export failure must preserve the application's result.",
   "Do not read other services in this repository to copy their instrumentation. They may be " +
     "instrumented against a different SDK version, or wrongly. The skill and the installed " +
     "package are the reference.",
@@ -1505,7 +1510,7 @@ export function manualInstructions(input: {
             "     application calls and name it in instrumentModules. Leave",
             "     instrumentModules out and initialize() instruments only modules",
             "     loaded with require() (CommonJS), so an ES module gets no model spans.",
-            "     A short-lived script also awaits TraceRoot.flush() before it exits.",
+            `     Before a short-lived script exits, use ${tsFlush}.`,
           ];
 
   return [

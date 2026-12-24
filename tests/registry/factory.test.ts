@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Command } from "commander";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../../src/cli.js";
 import { CliError, ExitCode } from "../../src/output.js";
 import { GROUPS, PLACEMENTS, type Placement } from "../../src/registry/naming.js";
@@ -241,7 +241,7 @@ describe("generated commands (zero-code path, sessions re-placed as test fixture
     const h = harness(jsonResponse(payload));
     await h.run("sessions", "list");
     expect(h.out.data).toContain("SESSION ID");
-    expect(h.err.data).toBe("1 item(s) | limit 50\n");
+    expect(h.err.data).toBe("1 item | limit 50\n");
   });
 });
 
@@ -351,16 +351,131 @@ describe("traces export (enhancer path)", () => {
   });
 });
 
+// A detector as the API returns it: its times are UTC, sent without a zone.
+const DETECTOR = {
+  detector_id: "cmi3k2x9w0001qz8f4h7d2m1a",
+  name: "Refund promises",
+  template: "custom",
+  enabled: true,
+  created_at: "2026-11-20T15:05:00.412873",
+  prompt: "Flag a trace where the agent promises a refund without calling lookup_order first.",
+  output_schema: [{ name: "category", type: "string" }],
+  sample_rate: 100,
+  enable_rca: true,
+  detection_model: null,
+  detection_provider: null,
+  detection_source: null,
+  updated_at: "2026-11-21T09:30:00.118000",
+  trigger_conditions: null,
+};
+
+// A widget of the default dashboard, as the API returns it.
+const WIDGET = {
+  id: "seed-3-af4512c1-3c44-4743-91e4-d6117754c0e0",
+  title: "p95 latency",
+  type: "query",
+  spec: {
+    view: "traces",
+    filters: [],
+    metric: { measure: "duration_ms", agg: "p95" },
+    breakdown: null,
+    display: { type: "number" },
+  },
+  create_time: "2026-11-17T02:44:22.118000Z",
+  dashboard_id: "default_af4512c1-3c44-4743-91e4-d6117754c0e0",
+  dashboard_name: "Default",
+  display_config: {},
+  update_time: "2026-11-17T02:44:22.118000Z",
+};
+
+// withoutForcedColor() restores every stubbed variable after each test, TZ included.
 describe("detectors get (zero-code path)", () => {
-  it("fills the path param and renders the detail as key/value by default", async () => {
+  it("keeps names on one line, preserves prompt paragraphs, and returns the original JSON", async () => {
+    const detector = {
+      ...DETECTOR,
+      name: "Checkout\nretry",
+      prompt: "Check\r\n\r\n\x1b[1mOrder\x1b[0m",
+    };
+    const human = harness(jsonResponse(detector));
+    await human.run("detectors", "get", detector.detector_id);
+    expect(human.out.data).toMatch(/^Name: +Checkout retry$/m);
+    expect(human.out.data).toMatch(/^Prompt: +Check\n\nOrder$/m);
+    expect(human.out.data).not.toContain("\x1b");
+    const json = harness(jsonResponse(detector));
+    await json.run("detectors", "get", detector.detector_id, "--json");
+    expect(JSON.parse(json.out.data)).toEqual(detector);
+  });
+
+  it("fills the path param and renders the detail as key/value, with times in local time", async () => {
     // get_detector ships purely from the factory: one placement line in
     // naming.ts, no enhancer, no handler code.
-    const payload = { detector_id: "det-1", name: "latency", template: "logic" };
-    const h = harness(jsonResponse(payload));
-    await h.run("detectors", "get", "det-1");
-    expect(h.fake.calls[0]?.url).toBe("https://api.test/api/v1/public/detectors/det-1");
-    expect(h.out.data).toContain("Detector id:  det-1");
-    expect(h.out.data).toContain("Name:         latency");
+    vi.stubEnv("TZ", "America/New_York");
+    const h = harness(jsonResponse(DETECTOR));
+    await h.run("detectors", "get", "cmi3k2x9w0001qz8f4h7d2m1a");
+    expect(h.fake.calls[0]?.url).toBe(
+      "https://api.test/api/v1/public/detectors/cmi3k2x9w0001qz8f4h7d2m1a",
+    );
+    expect(h.out.data).toBe(
+      [
+        "Detector ID:         cmi3k2x9w0001qz8f4h7d2m1a",
+        "Name:                Refund promises",
+        "Template:            custom",
+        "Enabled:             true",
+        "Created:             2026-11-20 10:05:00 EST",
+        "Prompt:              Flag a trace where the agent promises a refund without calling lookup_order first.",
+        'Output schema:       [{"name":"category","type":"string"}]',
+        "Sample rate:         100",
+        "Enable RCA:          true",
+        "Detection model:     —",
+        "Detection provider:  —",
+        "Detection source:    —",
+        "Updated:             2026-11-21 04:30:00 EST",
+        "Trigger conditions:  —",
+        "",
+      ].join("\n"),
+    );
+    expect(h.err.data).toBe("");
+  });
+
+  it("--json writes the response byte for byte, its times as the server sent them", async () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const h = harness(jsonResponse(DETECTOR));
+    await h.run("detectors", "get", "cmi3k2x9w0001qz8f4h7d2m1a", "--json");
+    expect(h.out.data).toBe(`${JSON.stringify(DETECTOR)}\n`);
+    expect(h.out.data).toContain('"created_at":"2026-11-20T15:05:00.412873"');
+    expect(h.err.data).toBe("");
+  });
+});
+
+describe("widgets get (zero-code path)", () => {
+  it("tells the widget's own id apart from its dashboard's, with times in local time", async () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const h = harness(jsonResponse(WIDGET));
+    await h.run("widgets", "get", "seed-3-af4512c1-3c44-4743-91e4-d6117754c0e0");
+    expect(h.out.data).toBe(
+      [
+        "Widget ID:       seed-3-af4512c1-3c44-4743-91e4-d6117754c0e0",
+        "Title:           p95 latency",
+        "Type:            query",
+        'Spec:            {"view":"traces","filters":[],"metric":{"measure":"duration_ms","agg":"p95"},"breakdown":null,"display":{"type":"number"}}',
+        "Created:         2026-11-16 21:44:22 EST",
+        "Dashboard ID:    default_af4512c1-3c44-4743-91e4-d6117754c0e0",
+        "Dashboard name:  Default",
+        "Display config:  (none)",
+        "Updated:         2026-11-16 21:44:22 EST",
+        "",
+      ].join("\n"),
+    );
+    expect(h.err.data).toBe("");
+  });
+
+  it("--json writes the response byte for byte, its times as the server sent them", async () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const h = harness(jsonResponse(WIDGET));
+    await h.run("widgets", "get", "seed-3-af4512c1-3c44-4743-91e4-d6117754c0e0", "--json");
+    expect(h.out.data).toBe(`${JSON.stringify(WIDGET)}\n`);
+    expect(h.out.data).toContain('"update_time":"2026-11-17T02:44:22.118000Z"}');
+    expect(h.err.data).toBe("");
   });
 });
 

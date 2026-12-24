@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { CliError, type Writers } from "../../src/output.js";
-import { resolveSkillOrPrompt } from "../../src/skills/select.js";
+import { bundledCatalog } from "../../src/skills/catalog.js";
+import { resolveSkillOrPrompt as command } from "../../src/skills/select.js";
+import { withoutForcedColor } from "../helpers/plainColor.js";
 import { StringSink } from "../helpers/stringSink.js";
+
+const resolveSkillOrPrompt = (args: Omit<Parameters<typeof command>[0], "catalog">) =>
+  command({ ...args, catalog: bundledCatalog() });
+
+withoutForcedColor();
 
 function makeWriters(): { writers: Writers; out: StringSink; err: StringSink } {
   const out = new StringSink();

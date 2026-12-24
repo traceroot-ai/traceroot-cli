@@ -1,6 +1,7 @@
 /**
  * Finds an evaluation's latest earlier run among the runs saved on this machine, for
- * `--baseline latest`.
+ * `--baseline latest`. An evaluation is its name: a run file doesn't record which evaluation file
+ * made it, so the runs of every file with an evaluation of that name count as its runs.
  *
  * The run files are listed before the runner starts ({@link snapshotRuns}) and read only once it
  * has finished ({@link latestRuns}): the CLI learns which evaluations a file runs only from the
@@ -11,7 +12,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ProtocolError, type RunFile, parseRunFile } from "./protocol.js";
-import { RUN_FILE_SUFFIX, isFileSystemError, partialRunReason } from "./verdict.js";
+import { RUN_FILE_SUFFIX, byCodeUnit, isFileSystemError, partialRunReason } from "./verdict.js";
 
 /** The run files saved in a folder at one moment. */
 export interface RunSnapshot {
@@ -230,12 +231,4 @@ function subMillisecondDigits(createdAt: string | null): string {
 function bySubMillisecondDigits(a: string, b: string): number {
   const width = Math.max(a.length, b.length);
   return byCodeUnit(a.padEnd(width, "0"), b.padEnd(width, "0"));
-}
-
-/**
- * Compares by code unit. Not `localeCompare`: collation follows the runtime's locale data, and the
- * order has to be the same on every machine.
- */
-function byCodeUnit(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
 }

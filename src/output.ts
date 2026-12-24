@@ -26,6 +26,18 @@ export interface Writers {
 /** Production writers backed by the real process streams. */
 export const defaultWriters: Writers = { out: process.stdout, err: process.stderr };
 
+/**
+ * Ends the process with `code` once everything written to stdout and stderr is out, without waiting
+ * for anything else that holds it open, such as a connection an aborted request left behind. Each
+ * empty write's callback runs once the writes before it are out, so a pipe's reader gets them all.
+ */
+export function exitOnceWritten(code: number): void {
+  process.exitCode = code;
+  process.stdout.write("", () => {
+    process.stderr.write("", () => process.exit(code));
+  });
+}
+
 const ANSI_RESET = "\x1b[0m";
 const ANSI_DIM = "\x1b[2m";
 // Bright (not dark) red — the single error color, matching error spans/rows.

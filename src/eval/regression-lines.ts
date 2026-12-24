@@ -2,9 +2,10 @@
  * The regression check block of the `evals run` summary.
  */
 
-import { clean, compact, formatMean, plural } from "../registry/enhancers/eval-reads.js";
+import { clean, compact, formatMean, when } from "../registry/enhancers/eval-reads.js";
 import { fitTable } from "../render/table.js";
 import { wrapLine, wrapLines } from "../render/wrap.js";
+import { plural } from "../util/index.js";
 import type { LatestRun } from "./latest.js";
 import type { CaseLine } from "./protocol.js";
 import type { Baseline, Report } from "./report.js";
@@ -46,10 +47,13 @@ const LATEST_FLAGS = [LATEST_FLAG, RUN_ID_FLAG];
 const LISTED_IDS = 3;
 
 /**
- * How far apart two means can be and still read as the same: closer than this is floating-point
- * noise, as between equal means summed in another order.
+ * How far apart two means can be and still read as the same, as a share of their scores' average
+ * size, or of 1 when that's smaller: within this is floating-point noise, as between equal means
+ * summed in another order. The share is of the scores, not of the mean, since scores that cancel out
+ * leave their noise in a mean near 0. A mean can be tiny, as a cost in dollars is, so a change far
+ * below 0.001 is real.
  */
-const SAME_MEAN = 1e-9;
+const SAME_MEAN = 1e-12;
 
 /** How wide a score value may print in the summary. */
 const VALUE_WIDTH = 60;
@@ -71,7 +75,7 @@ export function verdictLines(report: Report, view: View): string[] {
     const compared = report.baselineAsked ? ", so nothing was compared" : "";
     return prose(`${what}${saved}${compared}.`);
   }
-  const notes = latestNotes(latest, report.unreadable, view);
+  const notes = latestNotes(report, view);
   if (baseline === null) {
     // A verdict without a baseline is `--baseline latest` that picked no run, or picked one it
     // can't read, and says why. That reason names the run's files, which never split.
@@ -242,6 +246,8 @@ interface MeanRow {
   name: string;
   before: number | null | undefined;
   after: number | null | undefined;
+  /** The average size of the score's values, each without its sign, in the run where it's larger. */
+  size: number;
   /**
    * Whether the score is in both runs under different scorer versions, compared as sets, so its
    * two means may measure different things.
@@ -289,6 +295,16 @@ function meanTable(baseline: SavedRun, current: SavedRun, verdict: Verdict, view
 function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
   const means = (cases: CaseLine[]) =>
     new Map(scoreMeans(cases).map(({ name, mean }) => [name, mean]));
+  const sizes = (cases: CaseLine[]) =>
+    means(
+      cases.map((item) => ({
+        ...item,
+        scores: item.scores.map((score) => ({
+          ...score,
+          value: typeof score.value === "number" ? Math.abs(score.value) : score.value,
+        })),
+      })),
+    );
   // The scorer versions a score's values carry in a run, an unversioned scorer's null among them.
   const versions = (cases: CaseLine[], name: string) =>
     new Set(
@@ -298,6 +314,8 @@ function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
     );
   const was = means(baseline);
   const now = means(current);
+  const wasSize = sizes(baseline);
+  const nowSize = sizes(current);
   return [...new Set([...now.keys(), ...was.keys()])].map((name) => {
     const old = versions(baseline, name);
     const fresh = versions(current, name);
@@ -306,6 +324,7 @@ function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
       name,
       before: was.get(name),
       after: now.get(name),
+      size: Math.max(wasSize.get(name) ?? 0, nowSize.get(name) ?? 0),
       rescored: was.has(name) && now.has(name) && differ,
     };
   });
@@ -313,28 +332,39 @@ function meanRows(baseline: CaseLine[], current: CaseLine[]): MeanRow[] {
 
 /**
  * Whether a score's row shows a change: the score is in only one run, only one run has a mean for
- * it, its scorer versions differ, or its two means are {@link SAME_MEAN} or more apart. A score in
+ * it, its scorer versions differ, or its two means aren't the same ({@link sameMean}). A score in
  * both runs with no mean in either, under the same versions, is unchanged.
  */
-function isChanged({ before, after, rescored }: MeanRow): boolean {
+function isChanged({ before, after, size, rescored }: MeanRow): boolean {
   if (rescored || before === undefined || after === undefined) {
     return true;
   }
   if (before === null || after === null) {
     return before !== after;
   }
-  return Math.abs(after - before) >= SAME_MEAN;
+  return !sameMean(before, after, size);
+}
+
+/** Whether two means differ by no more than {@link SAME_MEAN} allows for scores of this size. */
+function sameMean(a: number, b: number, size: number): boolean {
+  return Math.abs(a - b) <= SAME_MEAN * Math.max(1, size);
 }
 
 /**
- * What `--baseline latest` left out on its way to the run it picked, one note for each kind: the
- * newer runs of the evaluation that didn't run every case, all of them when it picked none; the
- * evaluation's runs with no readable time, which can't be ordered; and the saved run files it
- * couldn't read, whose evaluation is unknown. The files it couldn't read are named even when no
- * one evaluation's run was looked for.
+ * What `--baseline latest` went by, then what it left out on its way to the run it picked. It went by
+ * the evaluation's name, so the run can be another file's, which the note says with when the run
+ * started. One note for each kind left out: the newer runs of the evaluation that didn't run every
+ * case, all of them when it picked none; the evaluation's runs with no readable time, which can't be
+ * ordered; and the saved run files it couldn't read, whose evaluation is unknown. The files it
+ * couldn't read are named even when no one evaluation's run was looked for.
  */
-function latestNotes(latest: LatestRun | null, unreadable: string[], view: View): string[] {
+function latestNotes({ baseline, latest, unreadable }: Report, view: View): string[] {
   const notes: string[] = [];
+  if (latest !== null && baseline !== null) {
+    notes.push(
+      `It's the latest complete run named ${clean(JSON.stringify(latest.evaluation))} from any file, started ${when(baseline.run.file.created_at)}.`,
+    );
+  }
   const partial = latest?.partial ?? [];
   if (latest !== null && partial.length > 0) {
     const newer = latest.run === null ? "" : "newer ";
@@ -366,19 +396,19 @@ function someIds(ids: readonly string[]): string {
  * How a score's mean changed from the baseline: `new version` when the score is in both runs under
  * different scorer versions, whose means then measure different things, even when neither run has
  * a mean for it; `—` when either run has no mean for it, as when the score is missing from one;
- * and otherwise the difference, signed, or `0` for means closer than {@link SAME_MEAN}.
+ * and otherwise the difference, signed, or `0` when they are the same ({@link sameMean}).
  */
-function meanChange({ before, after, rescored }: MeanRow): string {
+function meanChange({ before, after, size, rescored }: MeanRow): string {
   if (rescored) {
     return "new version";
   }
   if (before === null || before === undefined || after === null || after === undefined) {
     return "—";
   }
-  const change = after - before;
-  if (Math.abs(change) < SAME_MEAN) {
+  if (sameMean(before, after, size)) {
     return "0";
   }
+  const change = after - before;
   return `${change > 0 ? "+" : "-"}${formatMean(Math.abs(change))}`;
 }
 
@@ -414,6 +444,7 @@ function failingUnderNewVersion(changed: ChangedPair[]): NewlyFailingPair[] {
         scorer_name: pair.scorer_name,
         reason: pair.current.passed === false ? "failed" : "unjudged",
         value: pair.current.value,
+        exact_value: pair.current.exact_value,
         error: null,
       });
     }
@@ -421,13 +452,17 @@ function failingUnderNewVersion(changed: ChangedPair[]): NewlyFailingPair[] {
   return pairs;
 }
 
-/** What became of a pair that passed in the baseline run. */
+/**
+ * What became of a pair that passed in the baseline run. A score holding an integer past 2^53
+ * prints its exact digits, as `--json` gives them, not the nearest number.
+ */
 function failingResult(pair: NewlyFailingPair): string {
+  const value = compact(pair.exact_value ?? pair.value, VALUE_WIDTH);
   switch (pair.reason) {
     case "failed":
-      return `failed: ${compact(pair.value, VALUE_WIDTH)}`;
+      return `failed: ${value}`;
     case "unjudged":
-      return `neither passes nor fails: ${compact(pair.value, VALUE_WIDTH)}`;
+      return `neither passes nor fails: ${value}`;
     case "scorer_error":
       return `scorer raised: ${compact(pair.error, ERROR_WIDTH)}`;
     case "task_error":
