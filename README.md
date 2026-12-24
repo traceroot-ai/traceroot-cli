@@ -491,8 +491,9 @@ traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triag
   so it is accepted.
 - **The revision is of the cases as they are when the run starts**, and run
   files hold no case metadata. If your application can change an object it shares
-  with a case's metadata, pass `dataset.snapshot()`, which copies the cases: a
-  change made during the run could otherwise alter a check unseen.
+  with a case's metadata, give each case its own copy, such as with
+  `copy.deepcopy` or `structuredClone`: a change made during the run could
+  otherwise alter a check unseen.
 - **The baseline must be one every check passes.** It ran every case
   (`run_mode` `full`), stores its payloads in full, no case raised, every scorer
   declares a version, every check is on every case, and each passes. Anything
