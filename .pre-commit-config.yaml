@@ -3,10 +3,6 @@ ci:
   autoupdate_commit_msg: '[pre-commit.ci] pre-commit suggestions'
   autoupdate_schedule: monthly
 
-# The vendored OpenAPI schema is kept byte-identical to the backend artifact
-# (see .gitattributes), so file-hygiene hooks must never rewrite it.
-exclude: '^(openapi\.json|src/api/generated/)'
-
 repos:
   # General file hygiene
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -15,9 +11,13 @@ repos:
       - id: no-commit-to-branch
         args: [--branch, main]
       - id: end-of-file-fixer
+        # Keep the vendored schema and generated types byte-for-byte intact.
+        exclude: &schema_files '^(openapi\.json$|src/api/generated/)'
       - id: mixed-line-ending
         args: [--fix, lf]
+        exclude: *schema_files
       - id: trailing-whitespace
+        exclude: *schema_files
       - id: check-json
       - id: check-yaml
 
@@ -29,6 +29,7 @@ repos:
         entry: npx --no-install biome check --write
         language: system
         files: '\.(js|jsx|ts|tsx|mjs|cjs|json|jsonc)$'
+        exclude: *schema_files
         pass_filenames: true
 
       - id: typecheck

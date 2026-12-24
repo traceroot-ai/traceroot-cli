@@ -144,8 +144,8 @@ export const REFUSED_FLAGS: ReadonlySet<string> = new Set(["dry_run"]);
  * must be listed after its parent so `--help` ordering follows declaration.
  */
 export const GROUPS: Record<string, string> = {
-  workspaces: "Discover your workspaces (user credentials)",
-  projects: "Discover your projects (user credentials)",
+  workspaces: "List and manage workspaces with a browser login",
+  projects: "List and manage projects with a browser login",
   traces: "Work with traces",
   detectors: "Work with detectors",
   findings: "Work with detector findings",

@@ -15,6 +15,9 @@ Setup signs you in, picks or creates a project, writes a project API key into yo
 application's env file, has Claude Code or Codex add the traceroot SDK, and waits for
 the first trace. It needs Node.js 20.12 or later; every other command runs on 20.3.
 
+- Signing in with a project API key? You can omit `--project`. If you pass it,
+  the ID or name must match the key's project. To select a different project,
+  use its key or sign in with your user account.
 - Using another coding agent? Pass `--no-instrument` and setup writes the change out
   as a task for it to run.
 - Self-hosting? Point setup at your deployment with `--host` (the API origin) and
@@ -146,15 +149,15 @@ project-scoped and need none of this.
 | `alerts delete <id>` | Permanently delete an alert. `--reason <text>` (3–500 characters, recorded on the audit row) |
 | `dashboards list` | List the project's dashboards, default first: each one's dashboard id, name, whether it is the default, widget count and last update. The `DASHBOARD ID` column is what `dashboards get` takes. |
 | `dashboards get <id>` | Show one dashboard and its widgets: each one's widget id, title, display and query. |
-| `dashboards create` | Create a dashboard. `--from-file <path>`, `--name`, `--description` |
+| `dashboards create` | Create a dashboard after signing in with `traceroot login`. `--from-file <path>`, `--name`, `--description` |
 | `dashboards update <id>` | Rename a dashboard or change its description. `--from-file <path>`, `--name`, `--description` |
 | `dashboards delete <id>` | Permanently delete a dashboard and its widgets. `--reason <text>` |
 | `widgets get <id>` | Show one saved widget: its title, type and the query spec exactly as stored. |
-| `widgets data <id>` | Answer a saved widget for a window, without re-sending its spec. `--range <preset>`, `--start-time`/`--end-time` |
-| `widgets create` | Add a widget to a dashboard. `--from-file <path>`, `--dashboard-id`, `--title`, `--type`, `--spec` |
+| `widgets data <id>` | Run a saved query widget for a window. Trace feeds return `skipped`. To query traces with a feed's field filters, use `sql` and express the filters in a `WHERE` clause. `--range <preset>`, `--start-time`/`--end-time` |
+| `widgets create` | Add a widget to a dashboard after signing in with `traceroot login`. `--from-file <path>`, `--dashboard-id`, `--title`, `--type`, `--spec` |
 | `widgets update <id>` | Edit a widget's title, spec or display config. A sent spec replaces the whole spec. `--from-file <path>`, `--title`, `--spec`, `--display-config` |
 | `widgets delete <id>` | Permanently delete one widget from its dashboard. `--reason <text>` |
-| `detectors create` | Create a detector. `--from-file <path>`, `--name`, `--template`, `--prompt` |
+| `detectors create` | Create a detector after signing in with `traceroot login`. `--from-file <path>`, `--name`, `--template`, `--prompt` |
 | `detectors update <id>` | Edit a detector: prompt, enabled, sampling, RCA, output schema or trigger conditions. `--from-file <path>`, `--name`, `--prompt`, `--enabled`, `--sample-rate`, … |
 | `detectors delete <id>` | Permanently delete a detector; its findings stay readable. `--reason <text>` |
 | `projects create` | Create a project in a workspace. `--from-file <path>`, `--name`, `--workspace-id` |
@@ -174,7 +177,7 @@ project-scoped and need none of this.
 | `evals runs get <run-id>` | Show one run: the dataset version it pinned, how its cases came out, its per-scorer means and per-case cost and duration, and a link to open it. |
 | `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--upload`, also send the run and its traces to TraceRoot. `--baseline <run id or path>`, `--upload` |
 | `skills list` | List first-party traceroot skills and install status across supported agents. |
-| `skills install [skill]` | Copy a bundled skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
+| `skills install [skill]` | Install an official skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
 | `instrument` | Generate an agent-ready prompt to add traceroot tracing to this repo. Prompts for missing agent/output path in an interactive terminal. `--agent <agent>`, `--print`, `--output <path>`, `--force` |
 | `doctor` | Diagnose credentials, repo shape, runtime env, installed skills, and any setup run (`pass`/`warn`/`fail`). `--service <path>` |
 
@@ -364,16 +367,18 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   call reported prints `—`, never 0; a cost no call reported is `unknown`; a
   figure only some calls reported is followed by how many, as in
   `8 (1 of 2 calls)`, since it's a lower bound; and a note says when the figures
-  cover only some of the cases, as when some cases' usage can't be read. An SDK
-  release that doesn't record usage, an evaluation that instrumented no LLM
-  client, or a case file in which no case's usage can be read says so instead.
-  Nothing is uploaded to count it.
+  cover only some of the cases, as when some cases' usage can't be read. A run
+  in which no case finished, an SDK release that doesn't record usage, a run
+  whose LLM calls the SDK couldn't see, or a case file in which no case's usage
+  can be read says so instead. Nothing is uploaded to count it.
 - **On a terminal, the summary fits its width.** Prose wraps at word boundaries
   with a hanging indent. A table too wide for the terminal wraps its last column
   within the cell when that column is prose, such as an error, and there's room
-  for it; otherwise it's stacked, each row's values under its first cell. A
-  command, a link, a path or an id is never broken or shortened, so each copies
-  whole. Piped or redirected output keeps every line whole.
+  for it; otherwise it's stacked, each row's values under its first cell. A word
+  of that prose too long for its line is broken, and the case file has it whole.
+  Anywhere else, a command, a link, a path or an id is never broken or
+  shortened, so each copies whole. Piped or redirected output keeps every line
+  whole.
 - **Each score's mean says what it is a mean of.** `SCORED` counts the cases that
   gave the score a number or true/false, out of the run's cases: a case whose task
   or scorer raised has none, and any other value is left out of the mean rather
@@ -387,14 +392,19 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   listed twice.
 - **While the runner runs, a terminal gets a progress line** at the bottom of
   stderr: the evaluation's name, the cases done, how many are running and how
-  many errored, and the time so far. The runner's own output still prints above
-  it, line by line, and the line is gone once the run ends. The cases done show
-  out of a total only where the SDK's count is the number of cases it runs,
-  which traceroot's is; @traceroot-ai/traceroot counts cases an evaluation's
-  `select` leaves out, so for TypeScript and JavaScript files the line shows the
-  cases done alone. There's no progress line under `--json`, a non-empty
-  `NO_COLOR`, `TERM=dumb` or `CI`, or when stderr isn't a terminal: stderr then
-  carries the runner's output as it's written.
+  many errored, and the time so far. Once the run is interrupted, it says the
+  run is stopping in place of the cases running. Where the terminal is too
+  narrow, the name is shortened, then left out, so it never hides the counts.
+  The runner's own output still prints above it, line by line, and the line is
+  gone once the run ends. Narrowing the terminal mid-run can leave the first
+  part of it on screen in a terminal that rewraps the line under the cursor,
+  such as tmux. The cases done show out of a total only where the SDK's count is
+  the number of cases it runs, which traceroot's is; @traceroot-ai/traceroot
+  counts cases an evaluation's `select` leaves out, so for TypeScript and
+  JavaScript files the line shows the cases done alone. There's no progress line
+  under `--json`, a non-empty `NO_COLOR`, `TERM=dumb` or a `CI` that isn't empty
+  or `false`, or when stderr isn't a terminal: stderr then carries the runner's
+  output as it's written.
 - **The runner's output prints as the evaluation writes it**, logs and
   tracebacks included, with two exceptions. An uploaded run's API key prints as
   `<redacted>` wherever it appears. And the SDK's own notice that it found no
@@ -569,10 +579,22 @@ envelope:
 
 ## Skills & agents
 
-Make your coding agent traceroot-aware without touching your application source. The
-CLI ships two first-party skills. Installing a skill copies bundled files from this
-package; the install step does not fetch from the network or run install scripts.
-Install targets depend on the agent:
+The CLI reads the public catalog from the main branch of
+[traceroot-ai/traceroot-skills](https://github.com/traceroot-ai/traceroot-skills).
+Each list or install checks the current commit without requiring login. Install copies the
+selected skill and all its references from that commit. New skills are available as soon
+as they land in the catalog. To update an installed copy, reinstall it explicitly.
+
+After resolving a valid online catalog, the CLI saves a complete copy in the user's cache.
+If a catalog request fails or the snapshot fails validation, the CLI warns and uses the last
+verified cached revision. If no usable cache exists, it uses the skills packaged with the CLI.
+A dry-run reads the available catalog without writing cache or agent files. Refreshing the
+catalog leaves installed skills untouched.
+
+This build ships
+`traceroot-instrument-repo`, `traceroot-quickstart` and `traceroot-cli`.
+JSON output includes the source and its revision or CLI version in `catalog`. On fallback, `catalog.fallbackReason` explains why the live catalog could not be used. The existing
+`data` field contains the result. Setup always uses its packaged instrumentation skill.
 
 - `--agent claude` → project-local `.claude/skills/<skill>/`
 - `--agent codex` → global `$CODEX_HOME/skills/<skill>/` (defaults to `~/.codex/skills/`)
@@ -580,13 +602,14 @@ Install targets depend on the agent:
 
 `skills install` and `instrument` are interactive: run them without the required
 flags in a terminal and they prompt (skill, then agent; or agent, then output
-path), accepting a default on Enter. Pass the flags to skip the prompts.
+path). Press Enter to accept a displayed default. Pass the flags to skip the prompts.
 
 ```sh
 traceroot skills list                                              # available skills + per-agent install status
 
 traceroot skills install                                           # interactive: prompts for skill, then agent
 traceroot skills install traceroot-instrument-repo --agent claude  # add tracing to an app
+traceroot skills install traceroot-cli --agent generic             # read project data from the terminal
 traceroot skills install traceroot-quickstart --agent codex        # install for Codex (~/.codex/skills)
 
 traceroot instrument                                               # interactive: prompts for agent, then output path
@@ -599,3 +622,11 @@ traceroot doctor                                                   # check crede
 `skills install` and `instrument` refuse to overwrite an existing target without
 `--force` (in a terminal they ask first); `--dry-run` reports what `skills install`
 would write without touching disk.
+
+## Documentation
+
+- [CLI guide](https://traceroot.ai/docs/cli/get-started)
+- [MCP server](https://traceroot.ai/docs/mcp/get-started)
+- [Tracing setup](https://traceroot.ai/docs/tracing/get-started)
+- [Python SDK reference](https://traceroot.ai/docs/tracing/python-sdk)
+- [TypeScript SDK reference](https://traceroot.ai/docs/tracing/typescript-sdk)

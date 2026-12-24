@@ -1,4 +1,5 @@
-import { displayWidth, padDisplay, wrapItems, wrapWords } from "./wrap.js";
+import { sanitizeTerminalText } from "./sanitize.js";
+import { HANG, breakLongWords, displayWidth, padDisplay, wrapItems, wrapWords } from "./wrap.js";
 
 /** Optional behavior for {@link renderTable}. */
 export interface RenderTableOptions {
@@ -29,9 +30,13 @@ export function renderTable(
 ): string {
   const headerStyle = options.headerStyle ?? ((line: string): string => line);
   const rowStyle = options.rowStyle ?? ((line: string): string => line);
-  const widths = headers.map((header, col) => {
+  // Sanitize before measuring or padding so untrusted newlines and terminal
+  // controls cannot affect layout. Styling is deliberately applied afterwards.
+  const safeHeaders = headers.map((header) => sanitizeTerminalText(header));
+  const safeRows = rows.map((row) => row.map((cell) => sanitizeTerminalText(cell ?? "")));
+  const widths = safeHeaders.map((header, col) => {
     let max = header.length;
-    for (const row of rows) {
+    for (const row of safeRows) {
       const cell = row[col] ?? "";
       if (cell.length > max) {
         max = cell.length;
@@ -41,19 +46,19 @@ export function renderTable(
   });
 
   const renderRow = (cells: string[]): string =>
-    headers
+    safeHeaders
       .map((_, col) => {
         const cell = cells[col] ?? "";
         const width = widths[col] ?? cell.length;
         // Do not pad the final column: trailing whitespace serves no purpose.
-        return col === headers.length - 1 ? cell : cell.padEnd(width);
+        return col === safeHeaders.length - 1 ? cell : cell.padEnd(width);
       })
       .join("  ")
       .trimEnd();
 
   const lines = [
-    headerStyle(renderRow(headers)),
-    ...rows.map((row, i) => rowStyle(renderRow(row), i)),
+    headerStyle(renderRow(safeHeaders)),
+    ...safeRows.map((row, i) => rowStyle(renderRow(row), i)),
   ];
   return lines.join("\n");
 }
@@ -66,7 +71,8 @@ export interface FitTableOptions extends RenderTableOptions {
   indent?: string;
   /**
    * Whether the last column is prose, which may wrap at word boundaries within its cell when the
-   * other columns fit and it keeps at least {@link MIN_WRAPPED_COLUMN} columns.
+   * other columns fit and it keeps at least {@link MIN_WRAPPED_COLUMN} columns. A word of it wider
+   * than its line is broken, wrapped or stacked, so the table never runs past `width` for it.
    */
   wrapLast?: boolean;
   /**
@@ -86,10 +92,18 @@ const COLUMN_GAP = "  ";
  * prints it, aligned on display width so wide characters line up. One that doesn't fit wraps its
  * last column within the cell when {@link FitTableOptions.wrapLast} allows, and otherwise is
  * stacked: each row's first cell on a line of its own, then its other cells joined with ` · `,
- * wrapped between cells. A cell is never cut, so an id or a name always prints whole.
+ * wrapped between cells. A cell is never cut, so an id or a name always prints whole; only a last
+ * column that is prose has its long words broken.
  */
-export function fitTable(headers: string[], rows: string[][], options: FitTableOptions): string[] {
+export function fitTable(
+  rawHeaders: string[],
+  rawRows: string[][],
+  options: FitTableOptions,
+): string[] {
   const { width, indent = "", wrapLast = false } = options;
+  // As in renderTable: sanitized before measuring, styled afterwards.
+  const headers = rawHeaders.map((header) => sanitizeTerminalText(header));
+  const rows = rawRows.map((row) => row.map((cell) => sanitizeTerminalText(cell ?? "")));
   const headerStyle = options.headerStyle ?? ((line: string): string => line);
   const rowStyle = options.rowStyle ?? ((line: string): string => line);
   const last = headers.length - 1;
@@ -121,7 +135,7 @@ export function fitTable(headers: string[], rows: string[][], options: FitTableO
     return [
       `${indent}${headerStyle(aligned(headers))}`,
       ...rows.flatMap((row, i) => {
-        const [first = "", ...rest] = wrapWords(row[last] ?? "", room);
+        const [first = "", ...rest] = wrapWords(breakLongWords(row[last] ?? "", room), room);
         return [
           `${indent}${rowStyle(aligned([...row.slice(0, last), first]), i)}`,
           ...rest.map((piece) => `${under}${piece}`),
@@ -130,19 +144,22 @@ export function fitTable(headers: string[], rows: string[][], options: FitTableO
     ];
   }
   const labels = options.labels ?? headers.map(() => true);
+  const cellIndent = `${indent}  `;
   return rows.flatMap((row, i) => {
     // An empty value is left out, label and all.
     const items = row.slice(1).flatMap((cell, col) => {
       if (cell.trim() === "") {
         return [];
       }
-      return [
-        labels[col + 1] === false ? cell : `${(headers[col + 1] ?? "").toLowerCase()} ${cell}`,
-      ];
+      const item =
+        labels[col + 1] === false ? cell : `${(headers[col + 1] ?? "").toLowerCase()} ${cell}`;
+      // As wide as the lines a long item wraps to.
+      const room = Math.max(1, width - displayWidth(cellIndent) - HANG);
+      return [wrapLast && col + 1 === last ? breakLongWords(item, room) : item];
     });
     return [
       `${indent}${rowStyle(row[0] ?? "", i)}`,
-      ...wrapItems(items, width, { indent: `${indent}  ` }),
+      ...wrapItems(items, width, { indent: cellIndent }),
     ];
   });
 }
