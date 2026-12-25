@@ -31,7 +31,6 @@ export interface paths {
          *         auth (AccountStampedAuth): Account-scope user auth (session token or
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         payload (CreateAlertRequest): The alert rule to create.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         CreateAlertResponse: The created alert with its full rule.
@@ -73,7 +72,6 @@ export interface paths {
          *         alert_id (str): The alert to delete.
          *         project_id (str): The project the alert belongs to.
          *         reason (str): Why it is being deleted; recorded on the audit row.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         DeleteAlertResponse: The removed alert and whether a page was cleared.
@@ -101,7 +99,6 @@ export interface paths {
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         alert_id (str): The alert to edit.
          *         payload (UpdateAlertRequest): The project and the rule fields to change.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         UpdateAlertResponse: The updated alert, the changed fields, and the
@@ -143,7 +140,6 @@ export interface paths {
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         alert_id (str): The alert to pause or resume.
          *         payload (AlertStatusRequest): The project and the target status.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         UpdateAlertResponse: The alert with its new status and the state flags.
@@ -181,7 +177,6 @@ export interface paths {
          *         auth (AccountStampedAuth): Account-scope user auth (session token or
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         payload (CreateDashboardRequest): The dashboard to create.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         CreateDashboardResponse: The created (or matched) dashboard.
@@ -222,7 +217,6 @@ export interface paths {
          *         dashboard_id (str): The dashboard to delete.
          *         project_id (str): The project the dashboard belongs to.
          *         reason (str): Why it is being deleted; recorded on the audit row.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         DeleteDashboardResponse: The removed dashboard and its widget count.
@@ -248,7 +242,6 @@ export interface paths {
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         dashboard_id (str): The dashboard to edit.
          *         payload (UpdateDashboardRequest): The project and the fields to change.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         UpdateDashboardResponse: The updated dashboard and the changed fields.
@@ -345,6 +338,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/datasets/{dataset_id}/test-cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save a trace as a test case
+         * @description Save a span's input as a new test case and publish a new dataset version.
+         *
+         *     Requires MEMBER role or higher in the project's workspace (the write
+         *     service decides). The service copies the input of ``span_id``, or of the
+         *     trace's root span when it is omitted. The case starts as ``needs_review``
+         *     and keeps ``expected`` empty unless the caller sends one. Saving the same
+         *     trace and span again answers the existing case with ``created: false``; a
+         *     different ``expected`` for it is a 409.
+         *
+         *     Args:
+         *         request (Request): Incoming request (rate-limit plumbing).
+         *         response (Response): Outgoing response (rate-limit plumbing).
+         *         auth (AccountStampedAuth): Account-scope user auth (session token or
+         *             CLI access JWT); its resolved ``user_id`` becomes the actor.
+         *         dataset_id (str): The dataset's client id, or its row id for a
+         *             dataset made in the web app.
+         *         payload (CreateTestCaseFromTraceRequest): The project, the trace, and
+         *             the optional span, expected answer and metadata.
+         *
+         *     Returns:
+         *         CreateTestCaseFromTraceResponse: The case, the version that holds it,
+         *             and the dataset's page.
+         *
+         *     Raises:
+         *         HTTPException: The write service's 400/403/404/409 verbatim, or a
+         *             503 when its response is ambiguous.
+         */
+        post: operations["create_test_case_from_trace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/datasets/{dataset_id}/versions": {
         parameters: {
             query?: never;
@@ -391,7 +429,6 @@ export interface paths {
          *         auth (AccountStampedAuth): Account-scope user auth (session token or
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         payload (CreateDetectorRequest): The detector to create.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         CreateDetectorResponse: The created (or matched) detector.
@@ -492,7 +529,6 @@ export interface paths {
          *         detector_id (str): The detector to delete.
          *         project_id (str): The project the detector belongs to.
          *         reason (str): Why it is being deleted; recorded on the audit row.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         DeleteDetectorResponse: The removed detector.
@@ -518,7 +554,6 @@ export interface paths {
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         detector_id (str): The detector to edit.
          *         payload (UpdateDetectorRequest): The project and the fields to change.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         UpdateDetectorResponse: The updated detector and the changed fields.
@@ -656,7 +691,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List label assignments
+         * @description List the project's label assignments, oldest applied first.
+         *
+         *     Keep reading until `next_cursor` is null. Pages may contain fewer than `limit`
+         *     items while `next_cursor` is set when traces are skipped (evaluations, out of
+         *     retention, or deleted). Labels from the last 30 seconds are held back; poll with
+         *     an overlapping `created_after` and dedupe on `id`.
+         *     Removed labels do not appear in the feed.
+         */
+        get: operations["list_labels"];
         put?: never;
         /**
          * Apply a production label
@@ -852,7 +897,6 @@ export interface paths {
          *         auth (AccountStampedAuth): Account-scope user auth (session token or
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         payload (CreateProjectRequest): The project to create.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         CreateProjectResponse: The created (or matched) project.
@@ -889,7 +933,6 @@ export interface paths {
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         project_id (str): The project to delete.
          *         reason (str): Why it is being deleted; recorded on the audit row.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         DeleteProjectResponse: The removed project.
@@ -915,7 +958,6 @@ export interface paths {
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         project_id (str): The project to edit.
          *         payload (UpdateProjectRequest): The fields to change.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         UpdateProjectResponse: The updated project and the changed fields.
@@ -1079,7 +1121,6 @@ export interface paths {
          *         signal_id (str): The signal to change.
          *         payload (SignalStatusRequest): The project, the target status, and
          *             the reason, note and expected status.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         SignalStatusResponse: The signal with its new status.
@@ -1107,8 +1148,9 @@ export interface paths {
          *     Args:
          *         auth (DualStampedAuth): Resolved credential context. Its ``project_id``
          *             is the only project this query can ever see.
-         *         body (SqlRequest): The query, optional parameter values, and an optional
-         *             row cap that the service clamps down to the server ceiling.
+         *         body (SqlRequest): The query, optional parameter values, an optional
+         *             row cap that the service clamps down to the server ceiling, and an
+         *             optional start bound.
          *
          *     Returns:
          *         SqlResponse: Columns, rows, and whether more rows matched than were
@@ -1182,6 +1224,9 @@ export interface paths {
          *       `events/otel/` are kept.
          *     - Attachments.
          *     - `spans_old`.
+         *     - `usage_log`, which keeps each span's project, source, trace id and span id for about
+         *       62 days (it expires a whole UTC day at a time), with no user id or content, so that usage
+         *       already counted stays counted.
          *     - Signal titles, criteria and anchor text taken from the user's hits.
          *     - Dataset test cases copied from the user's traces.
          *     - Chat sessions, Loop runs and memories, and their agent traces.
@@ -1441,7 +1486,6 @@ export interface paths {
          *         auth (AccountStampedAuth): Account-scope user auth (session token or
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         payload (CreateWidgetRequest): The widget to create.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         CreateWidgetResponse: The created widget.
@@ -1502,7 +1546,6 @@ export interface paths {
          *         widget_id (str): The widget to delete.
          *         project_id (str): The project the widget's dashboard belongs to.
          *         reason (str): Why it is being deleted; recorded on the audit row.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         DeleteWidgetResponse: The removed widget.
@@ -1529,7 +1572,6 @@ export interface paths {
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         widget_id (str): The widget to edit.
          *         payload (UpdateWidgetRequest): The project and the fields to change.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         UpdateWidgetResponse: The updated widget and the changed fields.
@@ -1601,7 +1643,6 @@ export interface paths {
          *         auth (AccountStampedAuth): Account-scope user auth (session token or
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         payload (CreateWorkspaceRequest): The workspace to create.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         CreateWorkspaceResponse: The created (or matched) workspace.
@@ -1641,7 +1682,6 @@ export interface paths {
          *         workspace_id (str): The workspace to delete.
          *         name (str): The workspace's current name, as a typed confirmation.
          *         reason (str): Why it is being deleted; recorded on the audit row.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         DeleteWorkspaceResponse: The removed workspace and the cascade counts.
@@ -1670,7 +1710,6 @@ export interface paths {
          *             CLI access JWT); its resolved ``user_id`` becomes the actor.
          *         workspace_id (str): The workspace to edit.
          *         payload (UpdateWorkspaceRequest): The fields to change.
-         *         _live (None): Write-path liveness gate (blocks a revoked JWT session).
          *
          *     Returns:
          *         UpdateWorkspaceResponse: The updated workspace and the changed fields.
@@ -2186,6 +2225,61 @@ export interface components {
             name: string;
             /** Workspace Id */
             workspace_id: string;
+        };
+        /**
+         * CreateTestCaseFromTraceRequest
+         * @description Body for saving a trace's span as a new test case in a dataset.
+         *
+         *     The write service copies the span's input into the case, so the caller
+         *     never sends it. It also sets the capture reason and leaves the case to be
+         *     reviewed, so neither is a field here: unknown keys are refused.
+         */
+        CreateTestCaseFromTraceRequest: {
+            /**
+             * Expected
+             * @description The correct answer, only when the user gives it; omit it otherwise. The trace's observed output is never the expected answer.
+             */
+            expected?: string | null;
+            /**
+             * Metadata
+             * @description Free-form key/value pairs stored on the case
+             */
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** Project Id */
+            project_id: string;
+            /**
+             * Span Id
+             * @description The span whose input becomes the case's input; omit it for the trace's root span
+             */
+            span_id?: string;
+            /**
+             * Trace Id
+             * @description The trace to save as a test case
+             */
+            trace_id: string;
+        };
+        /**
+         * CreateTestCaseFromTraceResponse
+         * @description The saved case and the dataset version that holds it.
+         *
+         *     ``created`` is false when the same trace and span were already saved: the
+         *     answer then names the existing case and the dataset's current version.
+         */
+        CreateTestCaseFromTraceResponse: {
+            /** Created */
+            created: boolean;
+            /** Dataset Version Id */
+            dataset_version_id: string;
+            test_case: components["schemas"]["SavedTestCase"];
+            /**
+             * Url
+             * @description The dataset's page in the web app
+             */
+            url: string;
+            /** Version Number */
+            version_number: number;
         };
         /**
          * CreateWidgetRequest
@@ -3495,6 +3589,41 @@ export interface components {
             meta: components["schemas"]["PaginationMeta"];
         };
         /**
+         * PublicLabel
+         * @description One label assignment. ``span_id`` is null for a trace label.
+         */
+        PublicLabel: {
+            /**
+             * Create Time
+             * Format: date-time
+             */
+            create_time: string;
+            /** Id */
+            id: string;
+            /**
+             * Source
+             * @description `human` for a label a project member applied in TraceRoot, `sdk` for one sent with a project API key.
+             * @enum {string}
+             */
+            source: "human" | "sdk";
+            /** Span Id */
+            span_id: string | null;
+            /** Trace Id */
+            trace_id: string;
+            /** Value */
+            value: string;
+        };
+        /**
+         * PublicLabelListResponse
+         * @description A keyset page of label assignments ordered by ``(create_time, id)``.
+         */
+        PublicLabelListResponse: {
+            /** Data */
+            data: components["schemas"]["PublicLabel"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
          * PublicLoopListResponse
          * @description Paginated list of the project's Loops (oldest first).
          */
@@ -3950,6 +4079,47 @@ export interface components {
              * @enum {string}
              */
             state: "processing" | "unavailable" | "no_calls" | "unpriced" | "partial" | "complete";
+        };
+        /**
+         * SavedTestCase
+         * @description The test case a save created, or the existing case for the same trace and span.
+         */
+        SavedTestCase: {
+            /**
+             * Capture Reason
+             * @enum {string}
+             */
+            capture_reason: "manual" | "error" | "failed_tool" | "negative_feedback";
+            /**
+             * Dataset Id
+             * @description The dataset's id, as list_datasets reports it
+             */
+            dataset_id: string;
+            /**
+             * Expected Set
+             * @description Whether the case has an expected answer
+             */
+            expected_set: boolean;
+            /**
+             * Input Preview
+             * @description The first 200 characters of the case's input
+             */
+            input_preview: string;
+            /**
+             * Review
+             * @enum {string}
+             */
+            review: "needs_review" | "ready";
+            /** Source Span Id */
+            source_span_id: string;
+            /** Source Span Kind */
+            source_span_kind: string | null;
+            /** Source Span Name */
+            source_span_name: string | null;
+            /** Source Trace Id */
+            source_trace_id: string;
+            /** Test Case Id */
+            test_case_id: string;
         };
         /**
          * ScoreInput
@@ -4484,6 +4654,11 @@ export interface components {
              * @description A single read-only SELECT over the public schema
              */
             query: string;
+            /**
+             * Start After
+             * @description Earliest start time the query may read, applied to every table it references. A start bound only; the plan's retention cutoff still applies
+             */
+            start_after?: string | null;
         };
         /**
          * SqlResponse
@@ -5149,7 +5324,7 @@ export interface components {
              * Key Scope
              * @enum {string}
              */
-            key_scope: "ingest" | "admin";
+            key_scope: "read" | "ingest" | "admin";
             /** Project Id */
             project_id: string;
             /** Project Name */
@@ -6597,6 +6772,96 @@ export interface operations {
             };
         };
     };
+    create_test_case_from_trace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The dataset to add the case to, as list_datasets reports its id */
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTestCaseFromTraceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateTestCaseFromTraceResponse"];
+                };
+            };
+            /** @description The span has no input, or its input is over 1,000,000 characters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication failed or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Role below MEMBER, a credential other than a user login, or a trace outside the plan's retention window */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Dataset, trace or span not found, the span is not in the trace, or the trace has no root span and needs a span_id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The span is already saved with a different expected answer, or the dataset kept changing during the save */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Write service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_dataset_versions: {
         parameters: {
             query?: {
@@ -7780,6 +8045,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Authentication service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_labels: {
+        parameters: {
+            query?: {
+                /** @description Only labels on these traces (repeatable, at most 100). */
+                trace_id?: string[] | null;
+                /** @description Only labels applied at or after this time (ISO 8601, inclusive; UTC when no offset is given). */
+                created_after?: string | null;
+                /** @description Only labels applied before this time (ISO 8601, exclusive; UTC when no offset is given). */
+                created_before?: string | null;
+                /** @description Only labels with exactly this name. */
+                value?: string | null;
+                /** @description Most labels to return in one page. */
+                limit?: number;
+                /** @description The next_cursor of the previous page. Send the same filters with it. */
+                cursor?: string | null;
+                /** @description Target project for the request. Required when authenticating with a user session token (a user credential is only meaningful scoped to a project); for an API key it is optional and, if given, must match the key's project. */
+                project_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicLabelListResponse"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
             /** @description Authentication service unavailable */
@@ -9763,19 +10090,10 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Storage error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Authentication service unavailable, or the batch could not be queued */
+            /** @description Authentication service unavailable, or the batch could not be stored or queued */
             503: {
                 headers: {
-                    /** @description Seconds to wait before sending the batch again. Sent only when the batch could not be queued. */
+                    /** @description Seconds to wait before sending the batch again. Sent only when the batch could not be stored or queued. */
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };

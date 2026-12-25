@@ -5,17 +5,15 @@ OpenAPI schema. `openapi.json` is the ONLY cross-repo artifact; nothing in the
 build graph imports the backend.
 
 - Backend source: `backend/rest/openapi/public.json`
-- Backend commit: [`68dd3f4d27143d15c3ce1faddd144f58db262b40`](https://github.com/traceroot-ai/traceroot/commit/68dd3f4d27143d15c3ce1faddd144f58db262b40) (branch `main`, merge of #3797)
-- sha256(openapi.json): `8ff3b6e0774df7ef134c6c095e27bf09f5196265182cec60af07dabd32f6d2a2`
-- Vendored on: 2026-12-11
+- Backend commit: [`34643ae514dfff3522ae1bb16bcb1332444d47cc`](https://github.com/traceroot-ai/traceroot/commit/34643ae514dfff3522ae1bb16bcb1332444d47cc) (branch `feat/test-case-from-trace-api`)
+- sha256(openapi.json): `fbd784a642ccda3ae687f37e262561edf47461ec07b4a51a22692b8e251b048d`
+- Vendored on: 2026-12-25
 
-This snapshot includes the server-owned `integrations_url` for `GET /api/v1/public/whoami` from [backend PR #3797](https://github.com/traceroot-ai/traceroot/pull/3797).
-
-The evaluation run read's `usage` schemas are added to it from traceroot#3410 (branch
-`feat/eval-run-cost-totals`), which is not on backend `main` yet.
-
-Once traceroot#3410 merges, re-vendor from backend `main` (see Refresh) and update the backend
-commit and the description above.
+A copy of backend `feat/test-case-from-trace-api`, which adds
+`POST /api/v1/public/datasets/{dataset_id}/test-cases` (`create_test_case_from_trace`) on top of
+backend `main` at `b1b128599`. The registry this matches is the unpublished `@traceroot-ai/tools`
+0.9.0 with its 65 tools. Once 0.9.0 is on npm, re-vendor from the commit it is published from (see
+Refresh) and update the backend commit and this description.
 
 ## Refresh
 

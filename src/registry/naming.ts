@@ -36,6 +36,7 @@ export const PLACEMENTS: Record<string, Placement> = {
     kind: "internal",
     note: "deliberately no CLI surface: per-field trace filtering belongs to the SQL query surface",
   },
+  list_labels: { kind: "internal", note: "Not surfaced in the CLI yet." },
   list_detectors: { kind: "command", path: ["detectors", "list"] },
   get_detector: { kind: "command", path: ["detectors", "get"] },
   list_findings: { kind: "command", path: ["findings", "list"] },
@@ -98,6 +99,7 @@ export const PLACEMENTS: Record<string, Placement> = {
   get_dataset: { kind: "command", path: ["datasets", "get"] },
   list_dataset_versions: { kind: "command", path: ["datasets", "versions", "list"] },
   get_dataset_version: { kind: "command", path: ["datasets", "versions", "get"] },
+  create_test_case_from_trace: { kind: "command", path: ["datasets", "cases", "add"] },
   list_evaluations: { kind: "command", path: ["evals", "list"] },
   list_evaluation_runs: { kind: "command", path: ["evals", "runs", "list"] },
   get_evaluation_run: { kind: "command", path: ["evals", "runs", "get"] },
@@ -158,6 +160,7 @@ export const GROUPS: Record<string, string> = {
   sql: "Query your spans and traces with SQL",
   datasets: "Work with evaluation datasets",
   "datasets versions": "Work with a dataset's published versions",
+  "datasets cases": "Work with a dataset's test cases",
   evals: "Work with evaluations",
   "evals runs": "Read evaluation runs recorded on traceroot",
 };

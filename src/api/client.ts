@@ -25,6 +25,7 @@ export type DatasetVersionList = Ok200<
   paths["/api/v1/public/datasets/{dataset_id}/versions"]["get"]
 >;
 export type DatasetVersion = Ok200<paths["/api/v1/public/dataset-versions/{version_id}"]["get"]>;
+export type TestCaseSaved = Ok200<paths["/api/v1/public/datasets/{dataset_id}/test-cases"]["post"]>;
 export type EvaluationRun = Ok200<paths["/api/v1/public/evaluation-runs/{run_id}"]["get"]>;
 export type EvaluationList = Ok200<paths["/api/v1/public/evaluations"]["get"]>;
 export type EvaluationRunList = Ok200<paths["/api/v1/public/evaluation-runs"]["get"]>;
