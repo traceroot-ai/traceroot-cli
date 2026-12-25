@@ -218,6 +218,7 @@ describe("parseRunFile", () => {
 
     expect(closeConfirmed({ close_confirmed: false })).toBe(false);
     expect(closeConfirmed({ close_confirmed: true })).toBe(true);
+    expect(closeConfirmed({ close_confirmed: "false" })).toBe(true);
     expect(closeConfirmed({})).toBe(true);
     expect(closeConfirmed(null)).toBe(true);
   });

@@ -385,9 +385,10 @@ traceroot evals run evals/triage_eval.py --baseline <run-id> --json | jq '.verdi
   case took, and each evaluation's LLM use as the SDK's runner counted it from
   the LLM calls its instrumentation saw: the calls, the input, output and total
   tokens, cached input and reasoning tokens when a call reported them, and the
-  cost when the calls reported one. The task's calls are counted apart from the
+  cost when a call reported one. The task's calls are counted apart from the
   scorers', so an LLM judge's tokens are never read as the agent's. A figure no
-  call reported prints `—`, never 0; a cost no call reported is `unknown`; a
+  call reported prints `—`, never 0; the cost row prints only when a call
+  reported a cost, and a role none of whose calls did reads `unknown`; a
   figure only some calls reported is followed by how many, as in
   `8 (1 of 2 calls)`, since it's a lower bound; and a note says when the figures
   cover only some of the cases, as when some cases' usage can't be read. A run
@@ -491,8 +492,31 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
   `--env-file` when the host or the key came from them, and when the key came
   from `--api-key` it adds `--api-key <key>`, never the key itself. Like the hint
   for a missing key, it's spelled the way the CLI was started: under npx, as
-  `npx -y traceroot-cli@<version> …`. The cost TraceRoot derives from the run's
-  traces shows there once it has processed them, after the upload.
+  `npx -y traceroot-cli@<version> …`.
+- **The summary shows the cost TraceRoot priced the run's LLM calls at** in the
+  LLM use table, as an `estimated cost` row with the task's and the scorers'
+  cost, and an `estimated total` under the table when both show. The CLI reads
+  each uploaded run once, after the runner has exited, and waits at most 3
+  seconds for all of them, then exits. TraceRoot prices the calls from the run's
+  traces, which it processes after the upload, so a cost it's still pricing
+  reads `pending`, and a run it has no trace for reads `no trace`. A cost it
+  does print is what TraceRoot has priced so far, as the summary says: more of a
+  trace can arrive later, and `evals runs get` shows the latest. Calls it
+  couldn't price read `unknown (0 of N calls)`, never `$0`, and a cost that
+  covers only some calls is followed by how many, as in
+  `$0.00351 (18 of 20 calls)`. Calls the SDK counted that TraceRoot hasn't
+  recorded are among the ones left out. The cost includes paid tools, so it
+  shows even when no LLM call was priced, as in `$0.05 (0 of 2 calls)`. A bare
+  `unknown` appears only where no cost is available at all, as when TraceRoot
+  recorded none of the calls the SDK counted. A run with no LLM use table, as
+  when the SDK doesn't record usage, gets the cost after the command that reads
+  it, as `evals runs get` prints it. A run whose read failed, timed out or found
+  no `usage` (the server doesn't report the cost), and a run that wasn't read,
+  such as an interrupted one, say only that TraceRoot adds cost and token use
+  once it has processed the traces. Ctrl+C, SIGTERM or SIGHUP during the wait
+  skips it, since the run has already finished, and the exit code stays the
+  run's own, not 130, 143 or 129. The read never changes the regression check or
+  the exit code.
 
 The summary goes to stdout and the runner's own output to stderr. Under `--json`,
 stdout holds one document whenever the evaluation ran: `schema_version`,
@@ -516,7 +540,9 @@ registration went unanswered: how many
 results the SDK couldn't confirm it delivered as `failed` and how many were
 `unconfirmed`, 0 when the SDK doesn't record it, and `close_confirmed`, false
 when TraceRoot didn't confirm closing the run and true when the SDK doesn't
-record it), the baseline, a `verdict`
+record it), `priced_usage` (the `usage` TraceRoot priced an uploaded run
+at, as its run read returns it, or null when the run wasn't read or the read
+found none), the baseline, a `verdict`
 with `newly_failing` (each with its `reason`), `newly_errored`, `changed`,
 `not_comparable_reason` and `payloads`, and `failure`. `failure` is null unless
 the runner failed after some evaluations finished; then it holds the failure's
