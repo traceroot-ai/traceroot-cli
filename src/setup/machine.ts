@@ -951,7 +951,11 @@ function adoptKeySession(
   ctx.checkpoint.uiBaseUrl = who.ui_base_url;
   ctx.checkpoint.integrationsUrl = who.integrations_url;
   ctx.checkpoint.workspaceId = who.workspace_id;
-  recordProject(ctx, now);
+  // SELECT_CONTEXT records it once an explicit `--project` agrees, so a run it
+  // refuses keeps the earlier run's project and trace.
+  if (ctx.flags.project === undefined) {
+    recordProject(ctx, now);
+  }
 }
 
 /** Hosts checked when the default deployment turns out not to support setup. */
@@ -1742,6 +1746,7 @@ const selectContext: StageDefinition = {
         ].join("\n"),
       });
     }
+    recordProject(ctx, () => deps.now());
     wizardProgress(ctx, `Project: ${withoutControlChars(project.projectName)} (from the API key)`);
     return "ok";
   },
