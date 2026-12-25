@@ -27,7 +27,7 @@ Add traceroot tracing to an existing project. Tracing is **additive** — it nev
 - **Don't duplicate.** If traceroot is already initialized, extend it — never add a second init.
 - **Fail open.** The app must still run if `TRACEROOT_API_KEY` is missing — warn, never crash.
 - **Never hardcode secrets.** Read `TRACEROOT_API_KEY` from the environment; never write the literal key into code or echo it back to the user.
-- **Flush at the end of the work.** Flush before a script exits or a serverless handler returns. In a long-running server, use the existing graceful shutdown hook after requests drain. Preserve the service's exit behavior and avoid adding signal handlers or flushing on each request. In TypeScript, catch a rejected flush and warn so a tracing outage cannot fail the application.
+- **Flush at the end of the work.** In a script or serverless handler, flush in a `finally` block around the application work so the SDK also attempts to export when the work throws. In TypeScript, await the flush. Catch and warn on flush failures inside that block so the caller gets the application's original result or exception. In a long-running server, flush in the existing graceful shutdown hook after requests drain. Preserve the service's exit behavior and avoid adding signal handlers or flushing on each request.
 
 ## Before writing code
 

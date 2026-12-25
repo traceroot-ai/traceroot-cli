@@ -137,12 +137,19 @@ update_current_trace(
 
 ## Flush before exit
 
-Scripts and CLIs call flush at the end. A short-lived or serverless handler returns without the process exiting, so it flushes before return. In a long-running server, call `traceroot.flush()` in the application's existing graceful shutdown hook after in-flight work drains. Preserve the framework's signal and exit handling.
+Use `finally` around a script's work or a serverless handler's invocation. This attempts the flush even when the work raises. Handle a flush error inside the cleanup so it cannot replace the application's result or exception. In a long-running server, call `traceroot.flush()` in the application's existing graceful shutdown hook after in-flight work drains. Preserve the framework's signal and exit handling.
 
 ```python
+import logging
+
 if __name__ == "__main__":
-    run_my_script()
-    traceroot.flush()  # export all buffered spans before exit
+    try:
+        run_my_script()
+    finally:
+        try:
+            traceroot.flush()
+        except Exception:
+            logging.getLogger(__name__).warning("TraceRoot flush failed. Check the exporter logs.")
 ```
 
 ## What to instrument
