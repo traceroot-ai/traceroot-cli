@@ -80,13 +80,15 @@ export function loadEnvFileFromDisk(path: string): Record<string, string> {
  * Loads and parses an env file from disk, returning an empty map when the file
  * does not exist instead of throwing. Used for the auto-discovered working
  * directory `.env` (lowest-precedence, optional source) where "no file" is the
- * normal case, not an error. Any non-ENOENT fs error still propagates.
+ * normal case, not an error. A directory with that name, which is usually a
+ * Python virtual environment, is also "no file". Any other fs error still
+ * propagates.
  */
 export function loadOptionalEnvFileFromDisk(path: string): Record<string, string> {
   try {
     return loadEnvFileFromDisk(path);
   } catch (err) {
-    if (err instanceof EnvFileNotFoundError) {
+    if (err instanceof EnvFileNotFoundError || (err as NodeJS.ErrnoException).code === "EISDIR") {
       return {};
     }
     throw err;

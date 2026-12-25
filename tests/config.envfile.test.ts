@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { parseEnvFile } from "../src/config/envFile.js";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  loadEnvFileFromDisk,
+  loadOptionalEnvFileFromDisk,
+  parseEnvFile,
+} from "../src/config/envFile.js";
 
 describe("parseEnvFile", () => {
   it("parses a simple KEY=VALUE line", () => {
@@ -57,5 +64,36 @@ describe("parseEnvFile", () => {
 
   it("returns an empty map for empty input", () => {
     expect(parseEnvFile("")).toEqual({});
+  });
+});
+
+describe("loadOptionalEnvFileFromDisk", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "tr-envfile-"));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("reads the file when there is one", () => {
+    writeFileSync(join(dir, ".env"), "FOO=bar\n");
+    expect(loadOptionalEnvFileFromDisk(join(dir, ".env"))).toEqual({ FOO: "bar" });
+  });
+
+  it("returns an empty map when nothing is there", () => {
+    expect(loadOptionalEnvFileFromDisk(join(dir, ".env"))).toEqual({});
+  });
+
+  it("returns an empty map when .env is a directory, such as a virtual environment", () => {
+    mkdirSync(join(dir, ".env"));
+    expect(loadOptionalEnvFileFromDisk(join(dir, ".env"))).toEqual({});
+  });
+
+  it("leaves a directory an error for a file the user named", () => {
+    mkdirSync(join(dir, ".env"));
+    expect(() => loadEnvFileFromDisk(join(dir, ".env"))).toThrow(/EISDIR/);
   });
 });

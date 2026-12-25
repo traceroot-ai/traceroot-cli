@@ -1,5 +1,13 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -372,6 +380,55 @@ describe("the line that closes the wizard", () => {
 });
 
 describe("runSetup", () => {
+  it.each([
+    { service: undefined, at: ".env" },
+    { service: "api", at: "api/.env" },
+  ])("stops before any stage when $at is a directory", async ({ service, at }) => {
+    mkdirSync(join(dir, at), { recursive: true });
+    const { writers, err } = makeWriters();
+    const process = fakeRunProcess({});
+
+    await expect(
+      runSetup({
+        ctx: ctxWith(),
+        cwd: dir,
+        flags: defaultFlags({ agent: "claude", service }),
+        writers,
+        canPrompt: false,
+        setupDeps: makeDeps({ auth: authWithKey(), runProcess: process.run }),
+      }),
+    ).rejects.toThrow(/\.env is a directory.*\.env\.local/);
+
+    expect(process.runs).toEqual([]);
+    expect(err.data).toBe("");
+  });
+
+  it("writes to .env.local when .env is a directory", async () => {
+    mkdirSync(join(dir, ".env"));
+    writeFileSync(join(dir, ".env.local"), "");
+    writeFileSync(join(dir, "pyproject.toml"), '[project]\ndependencies = ["pytest"]\n');
+    writeFileSync(join(dir, "main.py"), "x = 1\n");
+    const { writers } = makeWriters();
+
+    const result = await runSetup({
+      ctx: ctxWith(),
+      cwd: dir,
+      flags: defaultFlags({ agent: "claude" }),
+      writers,
+      canPrompt: false,
+      setupDeps: makeDeps({
+        auth: authWithKey(),
+        traces: [traceRow()],
+        runProcess: fakeRunProcess({ gitStatus: ["", " M main.py"] }).run,
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(dir, ".env.local"), "utf8")).toContain(
+      "TRACEROOT_API_KEY=tr-existing-key-value",
+    );
+  });
+
   it("persists a checkpoint and reports the trace", async () => {
     writeFileSync(join(dir, "pyproject.toml"), '[project]\ndependencies = ["pytest"]\n');
     writeFileSync(join(dir, "main.py"), "x = 1\n");
