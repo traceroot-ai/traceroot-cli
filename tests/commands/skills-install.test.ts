@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -268,6 +268,7 @@ describe("runSkillsInstall (--json)", () => {
       path: ".claude/skills/traceroot-instrument-repo",
       installed: true,
       overwritten: false,
+      files: expect.arrayContaining(["SKILL.md"]),
     });
     expect(out.data.trimEnd().split("\n")).toHaveLength(1);
     expect(err.data).toBe("");
@@ -287,6 +288,33 @@ describe("runSkillsInstall (--json)", () => {
     expect(parsed.data.installed).toBe(false);
     expect(parsed.data.dryRun).toBe(true);
     expect(existsSync(join(cwd, ".claude", "skills", "traceroot-quickstart"))).toBe(false);
+  });
+
+  it("lists the files it wrote, the same list a dry-run plans", async () => {
+    const args = { ...base, skillName: "traceroot-quickstart", cwd, json: true };
+    const filesOf = (sink: StringSink): string[] =>
+      (JSON.parse(sink.data) as { data: { files: string[] } }).data.files;
+
+    const plan = makeWriters();
+    await runSkillsInstall({ ...args, dryRun: true, writers: plan.writers });
+    const real = makeWriters();
+    await runSkillsInstall({ ...args, writers: real.writers });
+
+    // The whole bundled skill, so a list that leaves a file out fails here.
+    const files = filesOf(real.out);
+    expect(files).toEqual([
+      "SKILL.md",
+      "references/python-quickstart.md",
+      "references/ts-quickstart.md",
+    ]);
+    expect(files).toEqual(filesOf(plan.out));
+    // And what is on disk, read without going through the list it reported.
+    const target = join(cwd, ".claude", "skills", "traceroot-quickstart");
+    const onDisk = (readdirSync(target, { recursive: true }) as string[])
+      .filter((entry) => statSync(join(target, entry)).isFile())
+      .map((entry) => entry.replaceAll("\\", "/"))
+      .sort();
+    expect(onDisk).toEqual(files);
   });
 });
 

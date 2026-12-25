@@ -119,6 +119,7 @@ export async function runSkillsInstall(deps: RunSkillsInstallDeps): Promise<void
             path: displayPath,
             installed: true,
             overwritten: result.overwritten,
+            files: result.files,
           },
         },
         writers,
