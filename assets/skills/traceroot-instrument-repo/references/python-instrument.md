@@ -16,20 +16,31 @@ from traceroot import Integration
 
 if __name__ == "__main__":
     load_dotenv(Path(__file__).resolve().parent / ".env.local")
-    traceroot.initialize(
-        integrations=[
-            Integration.OPENAI,
-            Integration.LANGCHAIN,
-            Integration.ANTHROPIC,
-        ]
-    )
+    traceroot.initialize(integrations=[Integration.LANGCHAIN])
 ```
+
+This example traces calls through LangChain or LangGraph. For a direct OpenAI client, use `integrations=[Integration.OPENAI]` instead. Enabling both for the same call can double its LLM spans and usage. In a mixed app, keep framework tracing and add manual LLM spans only around uncovered direct calls. Confirm the actual counts after export.
 
 A console script calls its configured function directly. Put initialization inside that function. Under `uvicorn app:app`, use the application's lifespan startup if it runs before the first instrumented call. For Django, use `AppConfig.ready()` if it runs early enough, or the serving `asgi.py` or `wsgi.py` entry point if app imports already make instrumented calls. For prefork Celery workers, use `worker_process_init` in each child.
 
 Keep the app's existing environment load order if it reads credentials during import. Run its tests with `TRACEROOT_ENABLED=false`, including tests that import the entry point or call observed functions.
 
 `TRACEROOT_API_KEY` is read from the environment automatically. No need to pass it explicitly.
+
+### Keep readiness traffic out of traces
+
+Observe business handlers. Check for native FastAPI telemetry and existing HTTP instrumentation too, since either can trace an undecorated route. Identify actual probe handlers before excluding anything.
+
+For FastAPI versions supporting native `telemetry`, compose this predicate with any existing `exclude` callback using `or`. Set it on the existing app at construction only if skipping other native telemetry for those polls is acceptable.
+
+```python
+def is_probe(scope):
+    return scope.get("method") in {"GET", "HEAD"} and scope.get("path") in {
+        "/health", "/healthz", "/ready", "/status"
+    }
+```
+
+Use `FastAPI(telemetry={"exclude": is_probe})` when no other telemetry settings exist. For an existing OpenTelemetry FastAPI instrumentor, use its `excluded_urls` with anchored full URLs allowing query strings only on dedicated probe paths. URL rules cannot distinguish methods. Preserve normal requests, nested paths and existing exclusions. Verify a poll and a business request separately.
 
 ### Environment
 
@@ -95,9 +106,9 @@ def stream_answer(query: str):
 | `type` | `str` | `"span"` | `"span"`, `"tool"`, `"agent"`, or `"llm"` |
 | `metadata` | `dict` | `None` | Static metadata to attach |
 | `tags` | `list[str]` | `None` | Tags for filtering |
-| `capture_input`, `capture_output` | `bool` | `True` | Set either to `False` to disable automatic capture of arguments or the return value, respectively. Omit or sanitize sensitive fields passed explicitly to `update_current_span`. |
+| `capture_input`, `capture_output` | `bool` | `True` | Keep both enabled for ordinary arguments and return values. |
 
-For content captured by provider integrations, pass a redaction function to `traceroot.initialize(redact=...)` that removes sensitive content attributes before export.
+For a diagnostic first trace, keep `capture_input=True` and `capture_output=True` so the request, prompt, model response, tool inputs and outputs remain visible. Exclude credentials and secrets (API keys, tokens, passwords and authorization headers) and fields the application explicitly marks as restricted PII. Filter these fields from explicit `update_current_span` calls and use `traceroot.initialize(redact=...)` for provider spans. If selective redaction is impossible, disable only the affected input or output on that function.
 
 ## Set user and session context
 
@@ -134,6 +145,65 @@ update_current_trace(
     metadata={"environment": "prod"},
 )
 ```
+
+### Manual LLM responses
+
+For raw HTTP calls, wrap the model operation with `@observe(type="llm")`. Record the model, messages and actual usage once. For chat completions, pass the decoded response envelope to `update_current_span(output=response)`. Preserve the full `choices` array, including the message and `choices[0].finish_reason` when supplied. Passing just `choices[0]` loses the envelope. Remove only secrets and restricted fields as described above.
+
+Keep automatic return capture enabled only when the wrapper returns that same filtered envelope. Use `@observe(type="llm", capture_output=False)` whenever the return value differs from the explicit `output` — such as extracted text or an unfiltered response — so return capture cannot overwrite the recorded envelope. Inside that wrapper, after decoding and filtering the response, record it before returning.
+
+```python
+from traceroot import update_current_span
+
+update_current_span(output=response)
+```
+
+Verify the exported output and `llm.finish_reason` together. If the installed SDK does not infer the attribute, set it from the same response inside the active LLM span.
+
+```python
+from opentelemetry import trace
+
+choices = response.get("choices")
+if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+    reason = choices[0].get("finish_reason")
+    if isinstance(reason, str) and reason.strip():
+        trace.get_current_span().set_attribute("llm.finish_reason", reason)
+```
+
+### Child processes
+
+Inject W3C Trace Context inside the active spawning span. Pass a fresh carrier to a trusted child through the existing transport, separate from captured arguments. For example, give just that launch an environment extended with `TRACE_CONTEXT` set to `json.dumps(carrier)`. Never mutate the parent's global environment.
+
+```python
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+carrier = {}
+TraceContextTextMapPropagator().inject(carrier)
+```
+
+In the child, initialize tracing once and decode the carrier into a string dictionary (use an empty dictionary if missing or invalid). Activate it before starting the observed work. Keep the child's normal output and exit behavior.
+
+```python
+import logging
+import traceroot
+from opentelemetry import context
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+
+def run_child(carrier, observed_work):
+    parent = TraceContextTextMapPropagator().extract(carrier, context=context.Context())
+    token = context.attach(parent)
+    try:
+        return observed_work()
+    finally:
+        context.detach(token)
+        try:
+            traceroot.flush()
+        except Exception:
+            logging.getLogger(__name__).warning("TraceRoot flush failed.")
+```
+
+For async work use `async def` and `return await observed_work()` inside the same scope. Check that the first child span points to the spawning span after exit.
 
 ## Flush before exit
 

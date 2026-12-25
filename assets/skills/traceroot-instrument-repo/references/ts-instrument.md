@@ -28,7 +28,6 @@ import { config } from 'dotenv';
 import { TraceRoot } from '@traceroot-ai/traceroot';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
-import * as lcCallbackManager from '@langchain/core/callbacks/manager';
 ```
 
 Insert initialization in the startup path the application already runs, before its first instrumented call. For a framework-managed service, use its startup hook. Reuse the app's environment loader if it already supplies the key. Otherwise, when setup selected a file, resolve its path from the running entry module. This ES module example assumes setup selected `.env.local` beside that module.
@@ -39,7 +38,6 @@ TraceRoot.initialize({
   instrumentModules: {
     openAI: OpenAI,
     anthropic: Anthropic,
-    langchain: lcCallbackManager,
   },
 });
 ```
@@ -80,7 +78,7 @@ The TS runtime supports fewer frameworks than Python (many agent frameworks are 
 
 ### LangChain note
 
-Pass the callbacks manager module as the `langchain` entry of the same `instrumentModules` object, as shown above. The SDK skips a second `initialize()` call.
+For LangChain, add `import * as lcCallbackManager from '@langchain/core/callbacks/manager'` and use `instrumentModules: { langchain: lcCallbackManager }` in the same initialization. Avoid enabling the provider module for calls already traced by the framework. In mixed services, observe uncovered direct calls separately and verify one LLM span per call.
 
 ## Add manual spans with `observe()`
 
@@ -130,9 +128,9 @@ for await (const chunk of answer) {
 | `type` | `string` | `'span'` | `'span'`, `'tool'`, `'agent'`, or `'llm'` |
 | `metadata` | `object` | — | Static metadata to attach |
 | `tags` | `string[]` | — | Tags for filtering |
-| `captureInput`, `captureOutput` | `boolean` | `true` | Set either to `false` to disable automatic capture of arguments or the return value, respectively. Omit or sanitize sensitive fields passed explicitly to `updateCurrentSpan`. |
+| `captureInput`, `captureOutput` | `boolean` | `true` | Keep both enabled for ordinary arguments and return values. |
 
-For content captured by provider integrations, pass a `redact` function to `TraceRoot.initialize()` that removes sensitive content attributes before export.
+For a diagnostic first trace, keep `captureInput: true` and `captureOutput: true`. In AI SDK telemetry keep `recordInputs: true` and `recordOutputs: true` so the request, prompt, model response, tool inputs and outputs remain visible. Exclude credentials and secrets (API keys, tokens, passwords and authorization headers) and fields the application explicitly marks as restricted PII. Filter these fields from explicit `updateCurrentSpan` calls and use `TraceRoot.initialize({ redact })` for provider spans. If selective redaction is impossible, disable only the affected input or output on that operation.
 
 ## Set user and session context
 
@@ -173,6 +171,37 @@ updateCurrentTrace({
   tags: ['production'],
 });
 ```
+
+## Child processes
+
+Use W3C Trace Context for trusted workers. Install compatible `@opentelemetry/api` and `@opentelemetry/core` dependencies. In the active spawning span, inject a fresh carrier. Pass it separately from captured data, for example as `TRACE_CONTEXT: JSON.stringify(carrier)` in the child environment for that launch only.
+
+```typescript
+import { context, defaultTextMapSetter } from '@opentelemetry/api';
+import { W3CTraceContextPropagator } from '@opentelemetry/core';
+
+const carrier: Record<string, string> = {};
+new W3CTraceContextPropagator().inject(context.active(), carrier, defaultTextMapSetter);
+```
+
+In the child, initialize TraceRoot once. Decode the carrier into a string map, falling back to an empty map for missing or invalid input. Await the observed work before flushing. Keep stdout available for application data.
+
+```typescript
+import { context, defaultTextMapGetter, ROOT_CONTEXT } from '@opentelemetry/api';
+import { W3CTraceContextPropagator } from '@opentelemetry/core';
+import { TraceRoot } from '@traceroot-ai/traceroot';
+
+async function runChild<T>(carrier: Record<string, string>, observedWork: () => Promise<T>) {
+  const parent = new W3CTraceContextPropagator().extract(ROOT_CONTEXT, carrier, defaultTextMapGetter);
+  try {
+    return await context.with(parent, observedWork);
+  } finally {
+    await TraceRoot.flush().catch(() => console.warn('TraceRoot flush failed.'));
+  }
+}
+```
+
+Verify the exported child's parent ID equals the spawning span ID after the child exits.
 
 ## Flush before exit
 
