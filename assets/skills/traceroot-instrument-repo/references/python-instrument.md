@@ -106,9 +106,9 @@ def stream_answer(query: str):
 | `type` | `str` | `"span"` | `"span"`, `"tool"`, `"agent"`, or `"llm"` |
 | `metadata` | `dict` | `None` | Static metadata to attach |
 | `tags` | `list[str]` | `None` | Tags for filtering |
-| `capture_input`, `capture_output` | `bool` | `True` | Set either to `False` to disable automatic capture of arguments or the return value, respectively. Omit or sanitize sensitive fields passed explicitly to `update_current_span`. |
+| `capture_input`, `capture_output` | `bool` | `True` | Keep both enabled for ordinary arguments and return values. |
 
-For content captured by provider integrations, pass a redaction function to `traceroot.initialize(redact=...)` that removes sensitive content attributes before export.
+For a diagnostic first trace, keep `capture_input=True` and `capture_output=True` so the request, prompt, model response, tool inputs and outputs remain visible. Exclude credentials and secrets (API keys, tokens, passwords and authorization headers) and fields the application explicitly marks as restricted PII. Filter these fields from explicit `update_current_span` calls and use `traceroot.initialize(redact=...)` for provider spans. If selective redaction is impossible, disable only the affected input or output on that function.
 
 ## Set user and session context
 
@@ -148,9 +148,17 @@ update_current_trace(
 
 ### Manual LLM responses
 
-For raw HTTP calls, use `@observe(type="llm")` on the model operation. Record the model, sanitized messages, output and actual usage once. For a chat completion, keep the structured first choice in `update_current_span(output=...)` when safe. If you only return text, disable automatic return capture with `capture_output=False` to preserve that explicit output.
+For raw HTTP calls, wrap the model operation with `@observe(type="llm")`. Record the model, messages and actual usage once. For chat completions, pass the decoded response envelope to `update_current_span(output=response)`. Preserve the full `choices` array, including the message and `choices[0].finish_reason` when supplied. Passing just `choices[0]` loses the envelope. Remove only secrets and restricted fields as described above.
 
-Check the exported `llm.finish_reason` attribute. If the installed SDK does not infer it or you only record text, set it inside the active LLM span from the actual response. For example, given a decoded JSON object named `response`:
+Keep automatic return capture enabled when the wrapper returns the envelope. Use `@observe(type="llm", capture_output=False)` only if the wrapper returns a different value, such as extracted text, that would overwrite the explicit output. Inside that wrapper, after decoding and filtering the response, record it before returning the text.
+
+```python
+from traceroot import update_current_span
+
+update_current_span(output=response)
+```
+
+Verify the exported output and `llm.finish_reason` together. If the installed SDK does not infer the attribute, set it from the same response inside the active LLM span.
 
 ```python
 from opentelemetry import trace

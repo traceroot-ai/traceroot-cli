@@ -128,9 +128,9 @@ for await (const chunk of answer) {
 | `type` | `string` | `'span'` | `'span'`, `'tool'`, `'agent'`, or `'llm'` |
 | `metadata` | `object` | — | Static metadata to attach |
 | `tags` | `string[]` | — | Tags for filtering |
-| `captureInput`, `captureOutput` | `boolean` | `true` | Set either to `false` to disable automatic capture of arguments or the return value, respectively. Omit or sanitize sensitive fields passed explicitly to `updateCurrentSpan`. |
+| `captureInput`, `captureOutput` | `boolean` | `true` | Keep both enabled for ordinary arguments and return values. |
 
-For content captured by provider integrations, pass a `redact` function to `TraceRoot.initialize()` that removes sensitive content attributes before export.
+For a diagnostic first trace, keep `captureInput: true` and `captureOutput: true`. In AI SDK telemetry keep `recordInputs: true` and `recordOutputs: true` so the request, prompt, model response, tool inputs and outputs remain visible. Exclude credentials and secrets (API keys, tokens, passwords and authorization headers) and fields the application explicitly marks as restricted PII. Filter these fields from explicit `updateCurrentSpan` calls and use `TraceRoot.initialize({ redact })` for provider spans. If selective redaction is impossible, disable only the affected input or output on that operation.
 
 ## Set user and session context
 
