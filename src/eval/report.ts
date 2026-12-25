@@ -6,7 +6,7 @@
 
 import { isAbsolute, relative } from "node:path";
 import type { Writers } from "../output.js";
-import { clean, compact, formatMean } from "../registry/enhancers/eval-reads.js";
+import { clean, compact, formatMean, when } from "../registry/enhancers/eval-reads.js";
 import { createStyler } from "../render/style.js";
 import { fitTable } from "../render/table.js";
 import { displayWidth, terminalColumns, wrapItems, wrapLine, wrapLines } from "../render/wrap.js";
@@ -14,6 +14,7 @@ import { cliCommand, shellWord } from "../setup/invocation.js";
 import type { StackLanguage } from "../setup/types.js";
 import { plural } from "../util/index.js";
 import type { InterruptSignal } from "./events.js";
+import type { LatestRun } from "./latest.js";
 import type { EvalRunner } from "./lookup.js";
 import {
   type Bucket,
@@ -40,6 +41,7 @@ import {
   type NewlyFailingPair,
   type SavedRun,
   type Verdict,
+  canCatchRegression,
   casesPathOf,
   incomparableRunReason,
 } from "./verdict.js";
@@ -64,6 +66,25 @@ const ERROR_WIDTH = 100;
  * them all.
  */
 const LISTED_ERRORS = 10;
+
+/** How many run ids a note on `--baseline latest` lists before it counts the rest. */
+const LISTED_IDS = 3;
+
+/**
+ * The `--baseline` that compares with the evaluation's latest earlier run saved here. Only this
+ * lower-case word: a run file named `latest.json` is given by its path.
+ */
+export const LATEST_BASELINE = "latest";
+
+/** The flag that asks for the latest earlier run, and the one that gives a run by id. */
+export const LATEST_FLAG = `--baseline ${LATEST_BASELINE}`;
+export const RUN_ID_FLAG = "--baseline <run id>";
+
+/**
+ * The flags a reason `--baseline latest` picked no run for can name, which a narrow terminal keeps
+ * whole, as it does a command.
+ */
+const LATEST_FLAGS = [LATEST_FLAG, RUN_ID_FLAG];
 
 /** An upload whose key TraceRoot accepted. */
 export interface Upload {
@@ -155,6 +176,11 @@ export interface Report {
   runner: EvalRunner;
   runs: SavedEvaluation[];
   baseline: Baseline | null;
+  /**
+   * Whether `--baseline` was given, `latest` included, which `baseline` is null for until a run is
+   * picked.
+   */
+  baselineAsked: boolean;
   upload: Upload | null;
   /** null without a baseline, and for an interrupted run, which is never compared. */
   verdict: Verdict | null;
@@ -179,6 +205,21 @@ export interface Report {
    * the read answered without one is missing from it. null when no run was read.
    */
   runNumbers: Map<string, number> | null;
+  /**
+   * With `--baseline latest`, what looking for the evaluation's latest earlier run found. The
+   * summary prints its notes, and the exit code reads it: 4 when it found no run, 2 when it found
+   * one that can't be read or compared. The run it picked is also `baseline` once its case lines
+   * are read. null without `--baseline latest`, and when it looked for no one evaluation's run:
+   * the runner was interrupted, or several evaluations finished. The `--json` document leaves it
+   * out.
+   */
+  latest: LatestRun | null;
+  /**
+   * The ids of the saved run files `--baseline latest` couldn't read, which several evaluations
+   * share. Empty without `--baseline latest`, and for an interrupted run. The `--json` document
+   * leaves it out.
+   */
+  unreadable: string[];
 }
 
 /** The evaluations that finished without a TraceRoot run id. */
@@ -528,35 +569,58 @@ export function displayPath(path: string, cwd: string): string {
 /**
  * The regression check, under its own label so it reads apart from the results: what comparing the
  * run with its baseline found, with each score's mean in both runs (see {@link meanLines}), or why
- * nothing was compared.
+ * nothing was compared. With `--baseline latest`, notes on the runs it left out follow the check's
+ * first lines (see {@link latestNotes}).
  */
 function verdictLines(report: Report, view: View): string[] {
-  const { baseline, verdict } = report;
+  const { baseline, verdict, latest } = report;
   const prose = (text: string): string[] => wrapLine(text, view.width);
   const check = view.bold("Regression check:");
   if (report.outcome === "interrupted") {
     const what =
       report.signal === null ? "The runner was interrupted" : `Interrupted by ${report.signal}`;
     const saved = report.runs.length === 0 ? "; the runner saved no run" : "";
-    const compared = baseline === null ? "" : ", so nothing was compared";
+    const compared = report.baselineAsked ? ", so nothing was compared" : "";
     return prose(`${what}${saved}${compared}.`);
   }
+  const notes = latestNotes(report, view);
   if (baseline === null) {
-    return prose(`${check} skipped, because no baseline was given.`);
+    // A verdict without a baseline is `--baseline latest` that picked no run, or picked one it
+    // can't read, and says why. That reason names the run's files, which never split.
+    if (verdict === null) {
+      return prose(`${check} skipped, because no baseline was given.`);
+    }
+    const reason = clean(verdict.not_comparable_reason ?? "");
+    const files =
+      latest === null || latest.run === null ? [] : [latest.run.path, casesPathOf(latest.run.path)];
+    return [
+      ...wrapLine(`${check} not run, because ${reason}.`, view.width, [
+        ...LATEST_FLAGS,
+        ...files.map(clean),
+      ]),
+      ...notes,
+    ];
   }
   if (verdict === null) {
     return [];
   }
   if (verdict.outcome === "not_comparable") {
-    return prose(
-      `${check} not run, because the run can't be compared with baseline ${clean(baseline.id)}: ${clean(verdict.not_comparable_reason ?? "")}.`,
-    );
+    const picked =
+      latest === null
+        ? ""
+        : `, the latest earlier run of ${clean(JSON.stringify(latest.evaluation))}`;
+    return [
+      ...prose(
+        `${check} not run, because the run can't be compared with baseline ${clean(baseline.id)}${picked}: ${clean(verdict.not_comparable_reason ?? "")}.`,
+      ),
+      ...notes,
+    ];
   }
   const lines: string[] = [];
   if (verdict.outcome === "ok") {
     lines.push(
       ...prose(`${check} passed. Nothing newly fails or newly errors.`),
-      ...meanLines(baseline, report.runs, view),
+      ...meanLines(baseline, report, notes, view),
     );
   } else {
     const failing = verdict.newly_failing.length;
@@ -578,7 +642,7 @@ function verdictLines(report: Report, view: View): string[] {
     const found = what.join(", and ");
     lines.push(
       ...prose(`${check} failed. ${found.charAt(0).toUpperCase()}${found.slice(1)}.`),
-      ...meanLines(baseline, report.runs, view),
+      ...meanLines(baseline, report, notes, view),
       ...tables,
     );
   }
@@ -614,17 +678,25 @@ function verdictLines(report: Report, view: View): string[] {
 }
 
 /**
- * The two runs the verdict compared, and each score's mean in both: the current run's scores in
- * their order, then the ones only the baseline has. The verdict is case-level, and a mean can hide
- * a case that fails, so the means explain the verdict without changing it. A score missing from a
- * run, or with no number or true/false, has no mean there and prints `—`. Nothing when the run
- * compared with the baseline can't be read.
+ * The two runs the verdict compared, then `notes`, then each score's mean in both runs: the current
+ * run's scores in their order, then the ones only the baseline has. The verdict is case-level, and
+ * a mean can hide a case that fails, so the means explain the verdict without changing it. A score
+ * missing from a run, or with no number or true/false, has no mean there and prints `—`. Only the
+ * notes when the run compared with the baseline can't be read.
+ *
+ * A baseline `--baseline latest` picked is named as the latest earlier run, in two parts, so a
+ * narrow terminal puts the label under the id rather than splitting it.
  */
-function meanLines(baseline: Baseline, runs: SavedEvaluation[], view: View): string[] {
-  const current = runs.find(({ event }) => event.name === baseline.run.file.evaluation_name);
+function meanLines(
+  baseline: Baseline,
+  report: Report,
+  notes: readonly string[],
+  view: View,
+): string[] {
+  const current = report.runs.find(({ event }) => event.name === baseline.run.file.evaluation_name);
   const run = current?.run ?? null;
   if (current === undefined || run === null) {
-    return [];
+    return [...notes];
   }
   const means = (cases: CaseLine[]) =>
     new Map(scoreMeans(cases).map(({ name, mean }) => [name, mean]));
@@ -650,9 +722,14 @@ function meanLines(baseline: Baseline, runs: SavedEvaluation[], view: View): str
       meanChange(before, after, rescored),
     ];
   });
+  const picked: LabelledValue =
+    report.latest === null
+      ? clean(baseline.id)
+      : { items: [clean(baseline.id), "latest earlier run"], separator: " · " };
   const ids = [
-    ...labelled("Baseline", [clean(baseline.id)], "", view.width),
+    ...labelled("Baseline", [picked], "", view.width),
     ...labelled("Current", [clean(current.event.local_run_id)], "", view.width),
+    ...notes,
   ];
   if (rows.length === 0) {
     return ids;
@@ -665,6 +742,48 @@ function meanLines(baseline: Baseline, runs: SavedEvaluation[], view: View): str
       headerStyle: view.bold,
     }),
   ];
+}
+
+/**
+ * What `--baseline latest` went by, then what it left out on its way to the run it picked. It went by
+ * the evaluation's name, so the run can be another file's, which the note says with when the run
+ * started. One note for each kind left out: the newer runs of the evaluation that didn't run every
+ * case, all of them when it picked none; the evaluation's runs with no readable time, which can't be
+ * ordered; and the saved run files it couldn't read, whose evaluation is unknown. The files it
+ * couldn't read are named even when no one evaluation's run was looked for.
+ */
+function latestNotes({ baseline, latest, unreadable }: Report, view: View): string[] {
+  const notes: string[] = [];
+  if (latest !== null && baseline !== null) {
+    notes.push(
+      `It's the latest complete run named ${clean(JSON.stringify(latest.evaluation))} from any file, started ${when(baseline.run.file.created_at)}.`,
+    );
+  }
+  const partial = latest?.partial ?? [];
+  if (latest !== null && partial.length > 0) {
+    const newer = latest.run === null ? "" : "newer ";
+    const runs = partial.length === 1 ? `a ${newer}run that` : `${newer}runs that`;
+    notes.push(`Left out ${runs} didn't run every case: ${someIds(partial)}.`);
+  }
+  const untimed = latest?.untimed ?? [];
+  if (latest !== null && untimed.length > 0) {
+    const runs = untimed.length === 1 ? "a run" : "runs";
+    notes.push(
+      `Left out ${runs} of ${clean(JSON.stringify(latest.evaluation))} with no readable time: ${someIds(untimed)}.`,
+    );
+  }
+  if (unreadable.length > 0) {
+    const files = unreadable.length === 1 ? "a saved run file" : "saved run files";
+    notes.push(`Couldn't read ${files}: ${someIds(unreadable)}.`);
+  }
+  return wrapLines(notes, view.width);
+}
+
+/** The first {@link LISTED_IDS} ids, then how many more there are. */
+function someIds(ids: readonly string[]): string {
+  const shown = ids.slice(0, LISTED_IDS).map(clean).join(", ");
+  const more = ids.length - LISTED_IDS;
+  return more > 0 ? `${shown} and ${more} more` : shown;
 }
 
 /**
@@ -864,9 +983,7 @@ function baselineHint(report: Report, { env, cwd, width }: View): string[] {
     ({ event, run }) =>
       run !== null &&
       incomparableRunReason(run, "baseline") === null &&
-      run.cases.some(
-        (item) => item.status !== "errored" || item.scores.some((score) => score.passed === true),
-      ) &&
+      canCatchRegression(run.cases) &&
       report.runs.filter((other) => other.event.name === event.name).length === 1,
   );
   const [only] = usable;
