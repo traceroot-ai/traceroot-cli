@@ -31,4 +31,11 @@ describe("buildProgram global options", () => {
     expect(opts.host).toBe("https://api.example");
     expect(opts.json).toBe(true);
   });
+
+  it("names the environment variable behind --timeout in its help text", () => {
+    // `TRACEROOT_TIMEOUT_MS` is the only other way to set the timeout, so
+    // `--help` has to be enough to find it.
+    const timeout = buildProgram().options.find((o) => o.long === "--timeout");
+    expect(timeout?.description).toContain("TRACEROOT_TIMEOUT_MS");
+  });
 });
