@@ -59,6 +59,15 @@ describe("capturing a child's output", () => {
     expect(chunks.join("")).toContain("<redacted>");
     expect(result.output).not.toContain(KEY);
   });
+
+  it("keeps stderr in the output unless told to leave it out", async () => {
+    const script = 'process.stdout.write("out"); process.stderr.write("err")';
+    expect((await runProcess(opts(script))).output).toContain("err");
+
+    const result = await runProcess(opts(script, { discardStderr: true }));
+    expect(result.exitCode).toBe(0);
+    expect(result.output).toBe("out");
+  });
 });
 
 describe("cancelling a run", () => {
