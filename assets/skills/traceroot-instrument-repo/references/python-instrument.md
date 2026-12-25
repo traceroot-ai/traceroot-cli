@@ -150,7 +150,7 @@ update_current_trace(
 
 For raw HTTP calls, wrap the model operation with `@observe(type="llm")`. Record the model, messages and actual usage once. For chat completions, pass the decoded response envelope to `update_current_span(output=response)`. Preserve the full `choices` array, including the message and `choices[0].finish_reason` when supplied. Passing just `choices[0]` loses the envelope. Remove only secrets and restricted fields as described above.
 
-Keep automatic return capture enabled when the wrapper returns the envelope. Use `@observe(type="llm", capture_output=False)` only if the wrapper returns a different value, such as extracted text, that would overwrite the explicit output. Inside that wrapper, after decoding and filtering the response, record it before returning the text.
+Keep automatic return capture enabled only when the wrapper returns that same filtered envelope. Use `@observe(type="llm", capture_output=False)` whenever the return value differs from the explicit `output` — such as extracted text or an unfiltered response — so return capture cannot overwrite the recorded envelope. Inside that wrapper, after decoding and filtering the response, record it before returning.
 
 ```python
 from traceroot import update_current_span

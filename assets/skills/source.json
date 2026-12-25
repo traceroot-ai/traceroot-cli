@@ -1,12 +1,12 @@
 {
   "repository": "traceroot-ai/traceroot-skills",
-  "commit": "f60eb22efc395c1e7255c8a95c2a0eadba470674",
+  "commit": "b3dd23eb535771adf1f5fbbf6f65f9225f8f0595",
   "generator": "npm run skills:refresh -- <path-to-traceroot-skills-clone>",
   "files": {
     "manifest.json": "d5717ade725782f12dfe259d85a340ae61a55ad51561b86d28b7cf09a63b8759",
     "traceroot-cli/SKILL.md": "b46907d7cf2427164a4b35479a74eff082c7cd28fc8a8619883004af2fea8084",
     "traceroot-instrument-repo/SKILL.md": "a109232b0158774a6130a5a036888790abbdc445ace35c23844849f8d663e394",
-    "traceroot-instrument-repo/references/python-instrument.md": "ffcd7e251f03e469ab0a7bfc7123618dae8832f1f82b74c88f2236c492e1d01a",
+    "traceroot-instrument-repo/references/python-instrument.md": "64884ed413dfdb845c853abb57f1e97f977d03af58680a7d90b9d472bf5a8381",
     "traceroot-instrument-repo/references/troubleshooting.md": "e8c5f4841a8d2f4b7dc7271509b02fd1251200b88928177b3ef995ef41c2ef45",
     "traceroot-instrument-repo/references/ts-instrument.md": "ff12b5d119bf8f3eed58c83942748365b7bea72044e410ffcaa478890afc1fef",
     "traceroot-quickstart/SKILL.md": "8472b729a00743a5aab30d789a5739c980390d30f5c95d032902e4ee4a85daf2",
