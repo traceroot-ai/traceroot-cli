@@ -1,6 +1,6 @@
 {
   "name": "traceroot-cli",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "type": "module",
   "description": "Set up traceroot in your repository, then work with your traces, findings, detectors and evaluations from the terminal.",
   "license": "Apache-2.0",
@@ -29,7 +29,12 @@
     "traceroot": "bin/traceroot.mjs"
   },
   "main": "dist/cli.js",
-  "files": ["bin", "dist", "assets", "README.md"],
+  "files": [
+    "bin",
+    "dist",
+    "assets",
+    "README.md"
+  ],
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
     "codegen": "openapi-typescript openapi.json -o src/api/generated/schema.ts",
