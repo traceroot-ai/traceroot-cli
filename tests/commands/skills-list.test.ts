@@ -98,6 +98,22 @@ describe("runSkillsList (human)", () => {
     runSkillsList({ cwd, json: false, writers: { out, err } });
     expect(out.data).toContain("\x1b[2m.claude/skills/traceroot-instrument-repo\x1b[0m");
   });
+
+  it("keeps catalog prose on its own lines and drops its control sequences", () => {
+    const { writers, out } = makeWriters();
+    command({
+      catalog: {
+        metadata: { source: "upstream", revision: "a".repeat(40) },
+        skills: [{ name: "one", description: "Reads\nnotes\x1b[2J", bestFor: ["a\nb"] }],
+      },
+      cwd,
+      json: false,
+      writers,
+    });
+    expect(out.data).toBe(
+      "- one\n  Reads notes\n  Best for: a b\n  Install: traceroot skills install one\n",
+    );
+  });
 });
 
 describe("runSkillsList (--json)", () => {
