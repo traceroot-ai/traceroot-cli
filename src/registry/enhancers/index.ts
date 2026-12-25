@@ -4,6 +4,7 @@ import { dashboardsGet } from "./dashboards-get.js";
 import { dashboardsList } from "./dashboards-list.js";
 import { datasetVersionsGet } from "./dataset-versions-get.js";
 import { datasetVersionsList } from "./dataset-versions-list.js";
+import { datasetsCasesAdd } from "./datasets-cases-add.js";
 import { datasetsGet } from "./datasets-get.js";
 import { datasetsList } from "./datasets-list.js";
 import { detectorsList } from "./detectors-list.js";
@@ -136,6 +137,7 @@ export const ENHANCERS: Partial<Record<string, Enhancer>> = {
   get_dataset: datasetsGet,
   list_dataset_versions: datasetVersionsList,
   get_dataset_version: datasetVersionsGet,
+  create_test_case_from_trace: datasetsCasesAdd,
   list_evaluations: evalsList,
   list_evaluation_runs: evalRunsList,
   get_evaluation_run: evalRunsGet,
