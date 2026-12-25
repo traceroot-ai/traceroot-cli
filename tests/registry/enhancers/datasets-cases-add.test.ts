@@ -297,6 +297,9 @@ describe("datasets cases add command", () => {
   });
 
   it.each([
+    // The write service's two 400s: a span with no input, and an input too long to save.
+    [400, "The span has no input to save as a test case", 2],
+    [400, "The span input is over 1,000,000 characters, the most a test case holds", 2],
     [403, "this operation requires a user login; API keys are project-scoped", 3],
     [403, "Data outside retention window", 3],
     [404, "Trace has no root span; pass span_id to choose the span to save", 4],
