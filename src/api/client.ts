@@ -201,7 +201,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
       : opts.auth.getAccessToken();
   }
 
-  async function rawGet(path: string): Promise<Response> {
+  async function rawGet(path: string): Promise<{ res: Response; bearer: string }> {
     const url = `${base}${path}`;
     let refreshed = false;
     while (true) {
@@ -242,7 +242,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
         await res.body?.cancel().catch(() => {});
         continue;
       }
-      return res;
+      return { res, bearer };
     }
   }
 
@@ -269,22 +269,34 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     throw new CliError(detail ?? statusFallbackMessage(res.status), exitCodeForStatus(res.status));
   }
 
-  /** Reads a JSON body, translating a body-phase timeout into the same message. */
-  async function readJson<T>(res: Response): Promise<T> {
+  /**
+   * Reads a JSON body, translating a body-phase timeout into the same message.
+   * The rest is split the way the registry executor splits it: a 2xx that is
+   * not JSON is the server breaking its contract (internal), while a stream
+   * that fails part-way is a transport fault a retry can fix (network).
+   */
+  async function readJson<T>(res: Response, bearer: string): Promise<T> {
     try {
       return (await res.json()) as T;
     } catch (err) {
       throwIfTimeout(err);
-      throw err;
+      if (err instanceof SyntaxError) {
+        throw new CliError(`request to ${base} returned invalid JSON`, ExitCode.internal);
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      throw new CliError(
+        transportFailureMessage(base, redactSecret(message, bearer)),
+        ExitCode.network,
+      );
     }
   }
 
   async function request<T>(path: string): Promise<T> {
-    const res = await rawGet(path);
+    const { res, bearer } = await rawGet(path);
     if (!res.ok) {
       await failFor(res);
     }
-    return readJson<T>(res);
+    return readJson<T>(res, bearer);
   }
 
   return {
