@@ -9,6 +9,55 @@ export interface TimeRange {
   sinceLabel?: string;
 }
 
+const DAY_MS = 86_400_000;
+
+/**
+ * Offset of `timeZone` at a UTC instant: the local wall clock read as UTC, minus
+ * the instant. Zones west of UTC are negative (MDT = -6h), so subtracting the
+ * offset from a wall clock read as UTC gives the real instant: 14:31 in Denver
+ * is 14:31Z - (-6h) = 20:31Z.
+ */
+function zoneOffsetMs(utcMs: number, timeZone: string): number {
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+  const parts = fmt.formatToParts(new Date(utcMs));
+  const pick = (type: Intl.DateTimeFormatPartTypes): number =>
+    Number.parseInt(parts.find((p) => p.type === type)?.value ?? "0", 10);
+  // hour12:false can return "24" for midnight; normalize to 0.
+  const hour = pick("hour") % 24;
+  const localMs = Date.UTC(
+    pick("year"),
+    pick("month") - 1,
+    pick("day"),
+    hour,
+    pick("minute"),
+    pick("second"),
+  );
+  return localMs - utcMs;
+}
+
+/**
+ * Every instant at which the zone's clock shows the wall-clock time `wallMs`
+ * (read as UTC), earliest first: two when the clocks go back over it, none when
+ * they skip it. The offsets a day either side are the ones in force before and
+ * after a nearby transition.
+ */
+function instantsShowing(wallMs: number, timeZone: string): number[] {
+  const offsets = [-DAY_MS, DAY_MS].map((shift) => zoneOffsetMs(wallMs + shift, timeZone));
+  return [...new Set(offsets)]
+    .filter((offset) => zoneOffsetMs(wallMs - offset, timeZone) === offset)
+    .map((offset) => wallMs - offset)
+    .sort((a, b) => a - b);
+}
+
 /**
  * Converts a wall-clock datetime (Y, M, D, h, m, s) interpreted in the given
  * IANA timezone to a UTC instant (ms since epoch). Uses a two-pass approach to
@@ -31,50 +80,14 @@ function wallClockToUtc(
   // Step 1: naive UTC guess
   const guess = Date.UTC(Y, M - 1, D, h, m, s);
 
-  // Helper: given a UTC instant, compute the zone offset as (local wall-clock
-  // interpreted as UTC) minus (the UTC instant). When zone is west of UTC (e.g.
-  // MDT = UTC-6), the local wall clock is behind UTC, so localMs < utcMs and the
-  // offset is negative. We subtract this offset from guess to get real UTC.
-  //
-  // Example: guess = 14:31Z (wall clock treated as UTC).
-  // At 14:31Z Denver is 08:31 MDT. localMs = 08:31Z. offset = 08:31 - 14:31 = -6h.
-  // real_utc = guess - offset = 14:31 - (-6h) = 20:31Z. ✓
-  function offsetAt(utcMs: number): number {
-    const fmt = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-    });
-    const parts = fmt.formatToParts(new Date(utcMs));
-    const pick = (type: Intl.DateTimeFormatPartTypes): number =>
-      Number.parseInt(parts.find((p) => p.type === type)?.value ?? "0", 10);
-    // hour12:false can return "24" for midnight; normalize to 0.
-    const hour = pick("hour") % 24;
-    const localMs = Date.UTC(
-      pick("year"),
-      pick("month") - 1,
-      pick("day"),
-      hour,
-      pick("minute"),
-      pick("second"),
-    );
-    return localMs - utcMs; // negative for zones west of UTC
-  }
-
   // DST disambiguation policy:
   // - Fall-back (fold): an ambiguous wall-clock time (one that occurs twice) resolves to
-  //   the EARLIER (pre-transition) occurrence. The two-pass correction converges on the
-  //   first offset seen at the naive UTC guess, which is the pre-transition offset.
+  //   one of its two occurrences. The caller picks between them by timezone abbreviation.
   // - Spring-forward (gap): a nonexistent wall-clock time resolves to the post-shift instant
   //   because the corrected UTC lands after the transition.
-  const offset1 = offsetAt(guess);
+  const offset1 = zoneOffsetMs(guess, timeZone);
   let utc = guess - offset1;
-  const offset2 = offsetAt(utc);
+  const offset2 = zoneOffsetMs(utc, timeZone);
   if (offset2 !== offset1) {
     utc = guess - offset2;
   }
@@ -187,7 +200,12 @@ function normalizeTimestamp(raw: string, flag: string, timeZone: string): string
     const mi = Number.parseInt(mins, 10);
     const s = Number.parseInt(ss, 10);
 
-    const utcMs = wallClockToUtc(Y, Mo, D, h, mi, s, timeZone);
+    // When the clocks go back an hour happens twice, and only the abbreviation
+    // says which one was printed ("01:30:00 MDT" or, an hour later, "01:30:00 MST").
+    const utcMs =
+      instantsShowing(Date.UTC(Y, Mo - 1, D, h, mi, s), timeZone).find(
+        (instant) => resolveAbbreviation(instant, timeZone) === abbr,
+      ) ?? wallClockToUtc(Y, Mo, D, h, mi, s, timeZone);
 
     // Round-trip validation: re-format utcMs back into the local zone and confirm
     // Y/M/D/h/m/s match what was typed. This catches invalid calendar dates
