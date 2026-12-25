@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { AGENT_IDS, displaySkillPath, isInsideDirectory, requireAgent } from "../agents/index.js";
 import type { AgentAdapter } from "../agents/types.js";
-import { type ApiClient, type ApiClientOptions, createApiClient } from "../api/client.js";
+import {
+  type ApiClient,
+  type ApiClientOptions,
+  DEFAULT_TIMEOUT_MS,
+  createApiClient,
+} from "../api/client.js";
 import {
   BackendUnavailableError,
   type CreatedApiKey,
@@ -261,8 +266,16 @@ export interface SetupDeps {
   createTokenProvider: (opts: TokenProviderOptions) => TokenProvider;
 }
 
-/** Production wiring. */
-export function defaultSetupDeps(resolvedAuth: ResolvedAuth): SetupDeps {
+/**
+ * Production wiring.
+ *
+ * `timeoutMs` limits each request whose caller names no limit of its own, so a
+ * host that accepts a connection and never answers can't hang the run.
+ */
+export function defaultSetupDeps(
+  resolvedAuth: ResolvedAuth,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): SetupDeps {
   return {
     resolvedAuth,
     env: process.env,
@@ -274,7 +287,7 @@ export function defaultSetupDeps(resolvedAuth: ResolvedAuth): SetupDeps {
         host: opts.host,
         apiKey: opts.apiKey,
         tokenProvider: opts.tokenProvider,
-        timeoutMs: opts.timeoutMs,
+        timeoutMs: opts.timeoutMs ?? timeoutMs,
       }),
     // The device flow's own opener, not a second one. Setup's copy claimed to
     // launch detached and then waited on a captured child with a 10s timeout,
@@ -308,9 +321,9 @@ export function defaultSetupDeps(resolvedAuth: ResolvedAuth): SetupDeps {
     readCredential: (host) => readCredential(host),
     writeCredential: (host, entry) => writeCredential(host, entry),
     deleteCredential: (host) => deleteCredential(host),
-    runDeviceFlow: (deviceDeps) => runDeviceFlow(deviceDeps),
+    runDeviceFlow: (deviceDeps) => runDeviceFlow({ timeoutMs, ...deviceDeps }),
     redeemHandoff: (opts) => redeemHandoff(opts),
-    createTokenProvider: (opts) => createTokenProvider(opts),
+    createTokenProvider: (opts) => createTokenProvider({ timeoutMs, ...opts }),
     probeHost: async (candidate) => {
       try {
         // Any HTTP answer means something is listening and speaking this API's

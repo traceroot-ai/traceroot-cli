@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { type Server, createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TraceList } from "../../src/api/client.js";
 import { BackendUnavailableError, SetupApiError, createSetupApi } from "../../src/api/setup.js";
+import { defaultSetupDeps } from "../../src/setup/machine.js";
 import { type TraceLister, pollForTrace } from "../../src/setup/trace.js";
-import { listTracesFrom, traceRow } from "./helpers.js";
+import { StringSink } from "../helpers/stringSink.js";
+import { authEmpty, listTracesFrom, traceRow } from "./helpers.js";
 
 /** A `fetch` stand-in that replies from a queue and records every request. */
 function stubFetch(replies: Array<{ status: number; body?: unknown }>): {
@@ -242,6 +246,56 @@ describe("setup API client", () => {
       name: "n",
       expires_in_days: null,
     });
+  });
+});
+
+describe("a host that stops answering", () => {
+  let server: Server;
+  let host: string;
+
+  beforeEach(async () => {
+    server = createServer((req, res) => {
+      // `/workspaces` and `/api-keys/stalled` send their headers and then stall;
+      // everything else never answers.
+      if (req.url?.endsWith("/workspaces")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.write('{"data":');
+      } else if (req.url?.endsWith("/api-keys/stalled")) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.write('{"detail":');
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    host = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterEach(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+
+  it("ends a request, or a half-sent body, at the time limit and says so", async () => {
+    const api = createSetupApi({ host, apiKey: "k", timeoutMs: 100 });
+    const expected = { status: 0, message: `request to ${host} timed out after 0.1s` };
+    await expect(api.listProjects()).rejects.toMatchObject(expected);
+    await expect(api.listWorkspaces()).rejects.toMatchObject(expected);
+    // An error status whose body stalls is a timeout too, not a missing endpoint.
+    await expect(api.revokeApiKey("stalled")).rejects.toMatchObject(expected);
+  });
+
+  it("limits the requests setup makes in production, which name no limit", async () => {
+    const deps = defaultSetupDeps(authEmpty(), 100);
+    const timedOut = /timed out after 0\.1s/;
+    const api = deps.createSetupApi({ host, apiKey: "k" });
+    await expect(api.listProjects()).rejects.toThrow(timedOut);
+    const key = { name: "n", projectId: "p_1", expiresInDays: null };
+    await expect(api.createApiKey(key)).rejects.toThrow(timedOut);
+    await expect(api.createProjectApiKey(key)).rejects.toThrow(timedOut);
+    await expect(
+      deps.createTokenProvider({ authHost: host, sessionToken: "s" }).getAccessToken(),
+    ).rejects.toThrow(timedOut);
+    const writers = { out: new StringSink(), err: new StringSink() };
+    await expect(deps.runDeviceFlow({ authHost: host, writers })).rejects.toThrow(timedOut);
   });
 });
 
