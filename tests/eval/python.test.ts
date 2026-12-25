@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { PYTHON_SDK_FLOOR, findPythonRunner } from "../../src/eval/python.js";
+import { PYTHON_SDK_FLOOR, findPythonRunner, interpreterWord } from "../../src/eval/python.js";
 import {
   type RunProcess,
   type RunProcessOptions,
@@ -348,6 +348,92 @@ describe.skipIf(WINDOWS)("checking the installed traceroot", () => {
     expect(found.failure.kind).toBe("sdk_missing");
     expect(found.failure.message).toBe(`traceroot is not installed for ${python} (Python 3.11.9).`);
     expect(found.failure.fix).toBe(`'${python}' -m pip install traceroot`);
+  });
+});
+
+describe("interpreterWord", () => {
+  const venv = "C:\\Users\\dev\\app\\.venv\\Scripts\\python.exe";
+
+  it("single-quotes a path for a POSIX shell", () => {
+    expect(interpreterWord("/home/dev/my app/.venv/bin/python", "linux", {})).toBe(
+      "'/home/dev/my app/.venv/bin/python'",
+    );
+    expect(interpreterWord("/home/dev/it's/.venv/bin/python", "darwin", {})).toBe(
+      "'/home/dev/it'\\''s/.venv/bin/python'",
+    );
+  });
+
+  // cmd reads `'C:\...\python.exe'` as a file name that starts with a quote, and PowerShell reads
+  // it as a string and stops at `-m`. Both run the path without quotes.
+  it("leaves a Windows path that needs no quoting as it is", () => {
+    expect(interpreterWord(venv, "win32", {})).toBe(venv);
+  });
+
+  it("leaves a Windows path with letters outside ASCII as it is", () => {
+    const path = "C:\\Users\\José\\東京\\.venv\\Scripts\\python.exe";
+    expect(interpreterWord(path, "win32", {})).toBe(path);
+    // The same name with its accent as a combining mark.
+    const combining = "C:\\Users\\Jose\u0301\\python.exe";
+    expect(interpreterWord(combining, "win32", {})).toBe(combining);
+  });
+
+  it("double-quotes only the folders with spaces for cmd and PowerShell", () => {
+    const path = "C:\\Users\\Dev User\\My App\\.venv\\Scripts\\python.exe";
+    expect(interpreterWord(path, "win32", {})).toBe(
+      'C:\\Users\\"Dev User"\\"My App"\\.venv\\Scripts\\python.exe',
+    );
+    expect(interpreterWord(path, "win32", { MSYSTEM: "MINGW64" })).toBe(`'${path}'`);
+  });
+
+  it("keeps PowerShell quoting for paths with spaces and an apostrophe", () => {
+    expect(interpreterWord("C:\\it's here\\python.exe", "win32", {})).toBe(
+      "& 'C:\\it''s here\\python.exe'",
+    );
+  });
+
+  it.each(["\u2018", "\u2019", "\u201a", "\u201b"])(
+    "doubles the smart single quote %s in a PowerShell path",
+    (quote) => {
+      const path = `C:\\Users\\O${quote}Brien\\python.exe`;
+      expect(interpreterWord(path, "win32", {})).toBe(
+        `& 'C:\\Users\\O${quote}${quote}Brien\\python.exe'`,
+      );
+    },
+  );
+
+  it.each(["%", "&", "$", "(", ";", ","])(
+    "quotes a Windows path that has %s in it",
+    (character) => {
+      const path = `C:\\a${character}b\\python.exe`;
+      expect(interpreterWord(path, "win32", {})).toBe(`& '${path}'`);
+    },
+  );
+
+  it("single-quotes a path in Git Bash on Windows, which sets MSYSTEM", () => {
+    expect(interpreterWord(venv, "win32", { MSYSTEM: "MINGW64" })).toBe(`'${venv}'`);
+  });
+
+  it.each([
+    { traceroot: null, args: "install traceroot" },
+    { traceroot: "0.2.0", args: "install --upgrade traceroot" },
+  ])("prints a command for both Windows shells with pip $args", async ({ traceroot, args }) => {
+    const executable = "C:\\my app\\.venv\\Scripts\\python.exe";
+    const found = await findPythonRunner(evalFile(dir), {
+      cwd: dir,
+      env: { PATH: emptyPath() },
+      platform: "win32",
+      runProcess: async () => ({
+        exitCode: 0,
+        output: JSON.stringify({ executable, python: "3.11.9", traceroot }),
+        durationMs: 1,
+        timedOut: false,
+        spawnFailed: false,
+      }),
+    });
+
+    expect(found.ok).toBe(false);
+    if (found.ok) return;
+    expect(found.failure.fix).toBe(`C:\\"my app"\\.venv\\Scripts\\python.exe -m pip ${args}`);
   });
 });
 

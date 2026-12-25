@@ -64,6 +64,8 @@ export interface PythonLookupOptions {
   /** The environment the runner gets, so the probe sees the packages it will. */
   env: NodeJS.ProcessEnv;
   runProcess?: RunProcess;
+  /** The platform whose shells the fix commands are written for. Defaults to this one. */
+  platform?: NodeJS.Platform;
 }
 
 /**
@@ -101,6 +103,7 @@ export async function findPythonRunner(
   }
 
   const { interpreter, answer } = probed;
+  const program = interpreterWord(interpreter, options.platform, options.env);
   const named = `${interpreter} (Python ${answer.python})`;
   if (answer.traceroot === null) {
     return {
@@ -108,7 +111,7 @@ export async function findPythonRunner(
       failure: {
         kind: "sdk_missing",
         message: `traceroot is not installed for ${named}.`,
-        fix: `${shellWord(interpreter)} -m pip install traceroot`,
+        fix: `${program} -m pip install traceroot`,
       },
     };
   }
@@ -118,7 +121,7 @@ export async function findPythonRunner(
       failure: {
         kind: "sdk_too_old",
         message: `traceroot ${answer.traceroot} is installed for ${named}; running an evaluation needs ${PYTHON_SDK_FLOOR} or later.`,
-        fix: `${shellWord(interpreter)} -m pip install --upgrade traceroot`,
+        fix: `${program} -m pip install --upgrade traceroot`,
       },
     };
   }
@@ -270,7 +273,30 @@ function noInterpreterMessage(unanswered: Unanswered, dir: string, root: string)
   return `${program} did not ${asked}${lastLine === "" ? "." : `: ${lastLine}`}`;
 }
 
-/** A path as one POSIX shell word, quoted the way setup quotes the interpreter in its install command. */
-function shellWord(path: string): string {
-  return `'${path.replaceAll("'", "'\\''")}'`;
+/** In these Windows paths, only spaces need quoting in cmd or PowerShell. */
+const SIMPLE_WINDOWS_PATH = /^[\p{L}\p{M}\p{N}_.:\\/ -]+$/u;
+
+/**
+ * The interpreter's absolute path at the start of a command the user can paste.
+ *
+ * POSIX shells, including Git Bash and MSYS2 on Windows, take a single-quoted word.
+ * In cmd and PowerShell, quote only the parts with spaces, as in `C:\Users\"Dev User"\python.exe`.
+ * Leaving the drive or UNC prefix outside the quotes makes PowerShell read a command instead of
+ * a string. Both shells then treat the whole path as one word.
+ *
+ * For other special characters, use PowerShell's call operator and a literal string. PowerShell
+ * treats both straight and curly single quotes as delimiters, so double each one inside the path.
+ */
+export function interpreterWord(
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (platform !== "win32" || (env.MSYSTEM ?? "") !== "") {
+    return `'${path.replaceAll("'", "'\\''")}'`;
+  }
+  if (SIMPLE_WINDOWS_PATH.test(path)) {
+    return path.replace(/[^\\/]+/g, (part) => (part.includes(" ") ? `"${part}"` : part));
+  }
+  return `& '${path.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
 }
