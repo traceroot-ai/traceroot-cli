@@ -213,7 +213,10 @@ export function upsertEnvContent(
     if (current === desired) {
       continue; // already correct — not a write
     }
-    lines[i] = `${key}=${quoteIfNeeded(desired)}`;
+    // Keep a leading `export`: in a file the user loads with `source .env`, it
+    // is what hands the variable on to the application.
+    const exportPrefix = (lines[i] ?? "").match(/^\s*export\s+/)?.[0] ?? "";
+    lines[i] = `${exportPrefix}${key}=${quoteIfNeeded(desired)}`;
     if (!written.includes(key)) {
       written.push(key);
     }

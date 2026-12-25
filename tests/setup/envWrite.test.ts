@@ -213,3 +213,29 @@ describe("which variables an instrumented application needs", () => {
     expect(applicationEnvKeys("https://staging.traceroot.ai")[0]).toBe(KEY_ENV);
   });
 });
+
+describe("a line that exports its key", () => {
+  // `source .env` only passes exported variables on to the application, so a
+  // rewrite that drops `export` leaves the application with no key at all.
+  it("keeps `export` when the value changes", () => {
+    const { content, written } = upsertEnvContent(
+      "export OPENAI_API_KEY=sk-1\nexport TRACEROOT_API_KEY=tr-old\n",
+      { TRACEROOT_API_KEY: "tr-new" },
+    );
+    expect(content).toBe("export OPENAI_API_KEY=sk-1\nexport TRACEROOT_API_KEY=tr-new\n");
+    expect(written).toEqual(["TRACEROOT_API_KEY"]);
+  });
+
+  it("keeps it only on the lines that had it", () => {
+    const { content } = upsertEnvContent(
+      "export TRACEROOT_API_KEY=tr-old\nTRACEROOT_API_KEY=tr-older\n",
+      { TRACEROOT_API_KEY: "tr-new" },
+    );
+    expect(content).toBe("export TRACEROOT_API_KEY=tr-new\nTRACEROOT_API_KEY=tr-new\n");
+  });
+
+  it("does not take a key that starts with the word export for one", () => {
+    const { content } = upsertEnvContent("exported=old\n", { exported: "new" });
+    expect(content).toBe("exported=new\n");
+  });
+});
