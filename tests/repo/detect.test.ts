@@ -54,6 +54,12 @@ describe("detectRepo", () => {
     expect(detectRepo(dir).packageManager).toBe("pnpm");
   });
 
+  it("detects Bun from its text lockfile (bun.lock)", () => {
+    touch("package.json", "{}");
+    touch("bun.lock", "{}");
+    expect(detectRepo(dir).packageManager).toBe("bun");
+  });
+
   it("prefers a Node lockfile over a Python one in mixed repos", () => {
     touch("yarn.lock", "");
     touch("poetry.lock", "");

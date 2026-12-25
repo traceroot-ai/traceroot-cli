@@ -75,6 +75,25 @@ describe("choosing a package manager", () => {
     expect(api?.language).toBe("python");
     expect(api?.packageManager).toBe("pip");
   });
+
+  it("recognises Bun from the text lockfile it writes since 1.2", () => {
+    // Bun 1.2 replaced the binary `bun.lockb` with a text `bun.lock` as its
+    // default, so a project created since has only that one.
+    const root = repo({
+      "bun.lock": '{\n  "lockfileVersion": 1,\n}\n',
+      "package.json": JSON.stringify({
+        name: "app",
+        main: "index.js",
+        scripts: { test: "vitest run" },
+      }),
+      "index.js": "console.log(1)",
+    });
+
+    const app = detectStack(root).selected;
+    expect(app?.packageManager).toBe("bun");
+    // `bun test` is Bun's own test runner; `bun run test` runs the script.
+    expect(app?.testCommand).toBe("bun run test");
+  });
 });
 
 describe("deciding a service is already instrumented", () => {

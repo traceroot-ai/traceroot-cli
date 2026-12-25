@@ -60,6 +60,7 @@ const UNSUPPORTED_MANIFESTS: ReadonlyArray<[string, string]> = [
 const NODE_LOCKFILES: ReadonlyArray<[string, PackageManager]> = [
   ["pnpm-lock.yaml", "pnpm"],
   ["yarn.lock", "yarn"],
+  ["bun.lock", "bun"],
   ["bun.lockb", "bun"],
   ["package-lock.json", "npm"],
 ];
@@ -362,7 +363,8 @@ function nodeService(dir: string, repoRoot: string): DetectedService | null {
   const declaredTest = declared("test");
   const testCommand =
     declaredTest !== null && !isPlaceholderTestScript(declaredTest)
-      ? `${runner} test`
+      ? // `bun test` is Bun's own test runner, not the package's `test` script.
+        `${runner === "bun" ? "bun run" : runner} test`
       : declared("typecheck") !== null
         ? `${runner} run typecheck`
         : null;
