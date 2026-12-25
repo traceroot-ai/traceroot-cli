@@ -1,0 +1,38 @@
+name: Check vendored skills upstream drift
+
+on:
+  schedule:
+    - cron: '0 9 * * 1' # Weekly on Mondays at 09:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: skills-upstream-drift
+  cancel-in-progress: false
+
+jobs:
+  check-upstream-drift:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: traceroot-ai/traceroot-skills
+          ref: main
+          fetch-depth: 0
+          path: .skills-upstream
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Compare vendored skills bundle against upstream main
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/check-skills-upstream.mjs .skills-upstream HEAD --sync-issue
