@@ -486,12 +486,18 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
   summary says a run may exist there that was never closed.
 - **The summary gives each uploaded run's TraceRoot id and link** beside the
   files it saved, and ends with the command that reads it. The link is the one
-  TraceRoot gave the run; a host that gives none gets the id alone. The command is
-  `traceroot evals runs get <id> --project <project id>`. It names the key's
-  project, so it works under a browser login too. It repeats `--host` and
+  TraceRoot gave the run; a host that gives none gets the id alone. The command
+  is `traceroot evals runs get <id>`. It adds `--project <project id>` when the
+  read, run in the same shell, would use a browser login or a session in
+  `TRACEROOT_TOKEN`, since a read under a login needs a project. A login
+  or `TRACEROOT_TOKEN` outranks `TRACEROOT_API_KEY`, the config file's key and
+  `./.env`'s; only `--api-key`, or a key in an `--env-file` with no
+  `TRACEROOT_TOKEN` in that file, outranks them. It repeats `--host` and
   `--env-file` when the host or the key came from them, and when the key came
-  from `--api-key` it adds `--api-key <key>`, never the key itself. Like the hint
-  for a missing key, it's spelled the way the CLI was started: under npx, as
+  from `--api-key` it adds `--api-key <key>`, never the key itself. It adds that
+  too when `TRACEROOT_TOKEN` holds an API key other than the one the run was
+  uploaded with, which the read would use instead. Like the hint for a missing
+  key, it's spelled the way the CLI was started: under npx, as
   `npx -y traceroot-cli@<version> …`.
 - **The summary shows the cost TraceRoot priced the run's LLM calls at** in the
   LLM use table, as an `estimated cost` row with the task's and the scorers'
