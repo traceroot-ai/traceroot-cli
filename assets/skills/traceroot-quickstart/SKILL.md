@@ -16,6 +16,8 @@ compatibility: >
 
 A minimal runnable demo (no external LLM calls) that confirms traceroot is wired up correctly.
 
+The TypeScript demo catches a failed flush and reports that the trace could not be exported. A printed trace ID identifies the run; verify that the trace arrived before reporting success.
+
 ## Workflow
 
 Use `traceroot` when it is on PATH. Otherwise replace the leading `traceroot` in each CLI example with `npx -y traceroot-cli@latest`, keeping the arguments unchanged.
