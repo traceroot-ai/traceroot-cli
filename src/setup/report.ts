@@ -1,7 +1,8 @@
 import { mkdirSync } from "node:fs";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { displaySkillPath, isInsideDirectory, requireAgent } from "../agents/index.js";
 import { writeFileSecure } from "../util/secureFile.js";
+import { slashPath } from "../util/slashPath.js";
 import { ensureGitignore } from "./artifacts.js";
 import { checkpointPath } from "./checkpoint.js";
 import { applicationEnvKeys } from "./envWrite.js";
@@ -31,21 +32,6 @@ export const REPORT_PATH = join(".traceroot", "setup-report.md");
 /** A value in a table cell: an unescaped pipe splits the row, a newline ends the table. */
 function cell(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
-}
-
-/**
- * A filesystem path with `/` separators, whatever platform the run was on.
- *
- * `relative()` separates with a backslash on Windows, and {@link cell} escapes
- * every backslash so Markdown prints the character rather than eating it — so
- * the code span in the report carries two of them per separator, which is not a
- * path anyone can paste. Splitting on the platform's own separator rather than
- * on every backslash is what leaves a POSIX filename that genuinely contains one
- * intact; `separator` is a parameter so that behaviour can be pinned from a test
- * on either platform.
- */
-export function slashPath(path: string, separator: string = sep): string {
-  return path.split(separator).join("/");
 }
 
 /**

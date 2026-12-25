@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   clearCheckpoint,
@@ -348,6 +348,14 @@ describe("stack detection", () => {
     write("apps/api/pyproject.toml", "[project]\n");
     write("apps/web/package.json", JSON.stringify({ dependencies: { next: "^14" } }));
     expect(detectStack(dir, { service: "apps/web" }).selected?.path).toBe("apps/web");
+  });
+
+  it("accepts --service in the platform's own spelling and still reports slashes", () => {
+    // On Windows this is `apps\web\`, which is what tab completion produces.
+    write("apps/api/pyproject.toml", "[project]\n");
+    write("apps/web/package.json", JSON.stringify({ dependencies: { next: "^14" } }));
+    const typed = `${join("apps", "web")}${sep}`;
+    expect(detectStack(dir, { service: typed }).selected?.path).toBe("apps/web");
   });
 
   it("does not treat an empty stub package.json as a service", () => {
