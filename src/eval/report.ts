@@ -6,38 +6,45 @@
 
 import { isAbsolute, relative } from "node:path";
 import type { Writers } from "../output.js";
-import { clean, compact, formatMean } from "../registry/enhancers/eval-reads.js";
+import { clean, formatMean } from "../registry/enhancers/eval-reads.js";
 import { createStyler } from "../render/style.js";
-import { renderTable } from "../render/table.js";
+import { fitTable } from "../render/table.js";
+import { terminalColumns, wrapItems, wrapLine, wrapLines } from "../render/wrap.js";
 import { cliCommand, shellWord } from "../setup/invocation.js";
-import type { StackLanguage } from "../setup/types.js";
 import { plural } from "../util/index.js";
 import type { InterruptSignal } from "./events.js";
+import type { LatestRun } from "./latest.js";
 import type { EvalRunner } from "./lookup.js";
+import type { PricedUsage } from "./priced-cost.js";
 import type { CaseLine, EvaluationCompletedEvent } from "./protocol.js";
+import { LATEST_BASELINE, LATEST_FLAG, RUN_ID_FLAG, verdictLines } from "./regression-lines.js";
+import { type ScoreMean, meanDuration, scoreMeans } from "./score-means.js";
 import type { UploadTarget } from "./spawn.js";
 import {
-  type ChangedPair,
-  type NewlyFailingPair,
+  type LabelledValue,
+  SDK_NAMES,
+  type SummaryContext,
+  type View,
+  erroredTable,
+  formatRunDuration,
+  labelled,
+} from "./summary-view.js";
+import { pricedLines, runUsages, usageLines } from "./usage-lines.js";
+import { type RunUsage, runUsage } from "./usage.js";
+import {
   type SavedRun,
   type Verdict,
+  canCatchRegression,
   casesPathOf,
   incomparableRunReason,
 } from "./verdict.js";
 
-/** The package each language's runner comes from. */
-export const SDK_NAMES: Readonly<Record<StackLanguage, string>> = {
-  python: "traceroot",
-  typescript: "@traceroot-ai/traceroot",
-  javascript: "@traceroot-ai/traceroot",
-};
+export { LATEST_BASELINE, LATEST_FLAG, RUN_ID_FLAG } from "./regression-lines.js";
+export { SDK_NAMES, type SummaryContext, formatRunDuration } from "./summary-view.js";
+export { type DurationMean, type ScoreMean, meanDuration, scoreMeans } from "./score-means.js";
 
 /** The version of the `--json` document. A change that breaks a reader of it bumps it. */
 const SCHEMA_VERSION = 1;
-
-/** How wide a score value or an error message may print in the summary. */
-const VALUE_WIDTH = 60;
-const ERROR_WIDTH = 100;
 
 /**
  * How many of a run's errored cases the summary lists. A run whose every case raised, as when a
@@ -51,8 +58,19 @@ export interface Upload {
   target: UploadTarget;
   /** The project the key belongs to, which the command that opens an uploaded run names. */
   projectId: string;
-  /** The flags that gave the key or the host, which the command that opens an uploaded run repeats. */
+  /**
+   * The flags the command that opens an uploaded run repeats: the ones that gave the key or the host,
+   * and `--api-key <key>` when another API key outranks the upload key here.
+   */
   readFlags: string[];
+  /**
+   * Whether the command that opens an uploaded run names the project: true when the CLI that
+   * printed it would read the run under a browser login or a session in `TRACEROOT_TOKEN`, which
+   * outranks `TRACEROOT_API_KEY`, the config file's key and `./.env`'s, and needs a project. A read
+   * under an API key needs none: the upload key fixes the project, and for another key the command
+   * asks for the upload key with `--api-key <key>`.
+   */
+  readNeedsProject: boolean;
 }
 
 /** A baseline run, read and checked. */
@@ -61,36 +79,6 @@ export interface Baseline {
   id: string;
   path: string;
   run: SavedRun;
-}
-
-/** One score's mean over a run, and what it is a mean of. */
-export interface ScoreMean {
-  name: string;
-  /** null when no case gave the score a number or a boolean. */
-  mean: number | null;
-  /** How many values the run gave the score. A case that gives it twice counts twice. */
-  count: number;
-  /**
-   * How many of those values the mean is over: the finite numbers and the booleans. A string, a
-   * NaN or any other value is left out of the mean, never read as 0.
-   */
-  mean_count: number;
-  /** How many cases gave the score a value the mean is over, each case once. */
-  scored_cases: number;
-  /** How many of the values passed, as each value's `passed` says. */
-  passed: number;
-  /** How many of the values failed. */
-  failed: number;
-  /** How many of the values neither passed nor failed, such as a number with no threshold. */
-  unjudged: number;
-}
-
-/** How long a run's cases took on average, each case its task and its scorers. */
-export interface DurationMean {
-  /** In milliseconds. null when the runner timed no case. */
-  mean: number | null;
-  /** How many cases were timed. */
-  count: number;
 }
 
 /** An evaluation the runner ran, and the run it saved. */
@@ -125,6 +113,11 @@ export interface Report {
   runner: EvalRunner;
   runs: SavedEvaluation[];
   baseline: Baseline | null;
+  /**
+   * Whether `--baseline` was given, `latest` included, which `baseline` is null for until a run is
+   * picked.
+   */
+  baselineAsked: boolean;
   upload: Upload | null;
   /** null without a baseline, and for an interrupted run, which is never compared. */
   verdict: Verdict | null;
@@ -132,72 +125,43 @@ export interface Report {
   signal: InterruptSignal | null;
   /** What stopped a runner that failed after some evaluations finished, otherwise null. */
   failure: Failure | null;
+  /**
+   * How long the runner ran, start to finish, in milliseconds: the whole run, as against the mean
+   * time a case took. null when it wasn't timed.
+   */
+  elapsedMs: number | null;
+  /**
+   * What TraceRoot priced each uploaded run's LLM calls at, by TraceRoot run id, read once after the
+   * runner exited: the run read's `usage`, or null for a run whose read failed, timed out or found
+   * none. A run missing from it wasn't read. null when no run was read, as for a local or an
+   * interrupted run.
+   */
+  priced: Map<string, PricedUsage | null> | null;
+  /**
+   * The run number of each uploaded run, by TraceRoot run id, from the same read as `priced`. A run
+   * the read answered without one is missing from it. null when no run was read.
+   */
+  runNumbers: Map<string, number> | null;
+  /**
+   * With `--baseline latest`, what looking for the evaluation's latest earlier run found. The
+   * summary prints its notes, and the exit code reads it: 4 when it found no run, 2 when it found
+   * one that can't be read or compared. The run it picked is also `baseline` once its case lines
+   * are read. null without `--baseline latest`, and when it looked for no one evaluation's run:
+   * the runner was interrupted, or several evaluations finished. The `--json` document leaves it
+   * out.
+   */
+  latest: LatestRun | null;
+  /**
+   * The ids of the saved run files `--baseline latest` couldn't read, which several evaluations
+   * share. Empty without `--baseline latest`, and for an interrupted run. The `--json` document
+   * leaves it out.
+   */
+  unreadable: string[];
 }
 
 /** The evaluations that finished without a TraceRoot run id. */
 export function notUploaded(runs: SavedEvaluation[]): SavedEvaluation[] {
   return runs.filter((saved) => saved.event.run_id === null);
-}
-
-/**
- * Each score's mean over a run's cases, computed the way both SDKs compute the means they report:
- * a finite number or a boolean counts toward the mean, a boolean as 1 or 0, and any other value
- * only toward how many values the score got. Whether a value passed is read from its `passed`,
- * never from the value, so a number from a scorer with no threshold neither passes nor fails. In
- * the order the scores first appear.
- */
-export function scoreMeans(cases: CaseLine[]): ScoreMean[] {
-  const totals = new Map<string, { sum: number } & Omit<ScoreMean, "name" | "mean">>();
-  for (const item of cases) {
-    // The scores this case has counted toward `scored_cases`, so a case counts once per score.
-    const scored = new Set<string>();
-    for (const score of item.scores) {
-      const total = totals.get(score.scorer_name) ?? {
-        sum: 0,
-        count: 0,
-        mean_count: 0,
-        scored_cases: 0,
-        passed: 0,
-        failed: 0,
-        unjudged: 0,
-      };
-      totals.set(score.scorer_name, total);
-      total.count += 1;
-      const value = typeof score.value === "boolean" ? Number(score.value) : score.value;
-      if (typeof value === "number" && Number.isFinite(value)) {
-        total.sum += value;
-        total.mean_count += 1;
-        if (!scored.has(score.scorer_name)) {
-          scored.add(score.scorer_name);
-          total.scored_cases += 1;
-        }
-      }
-      if (score.passed === true) {
-        total.passed += 1;
-      } else if (score.passed === false) {
-        total.failed += 1;
-      } else {
-        total.unjudged += 1;
-      }
-    }
-  }
-  return [...totals].map(([name, { sum, ...total }]) => ({
-    name,
-    mean: total.mean_count === 0 ? null : sum / total.mean_count,
-    ...total,
-  }));
-}
-
-/**
- * How long a run's cases took on average, over the cases the runner timed. A mean per case, as
- * `evals runs get` labels the duration it reads back, never a total.
- */
-export function meanDuration(cases: CaseLine[]): DurationMean {
-  const timed = cases.flatMap((item) => (item.duration_ms === null ? [] : [item.duration_ms]));
-  return {
-    mean: timed.length === 0 ? null : timed.reduce((sum, ms) => sum + ms, 0) / timed.length,
-    count: timed.length,
-  };
 }
 
 /**
@@ -215,6 +179,11 @@ export function toDocument(report: Report): Record<string, unknown> {
       name: SDK_NAMES[runner.language],
       version: runner.sdkVersion,
     },
+    runtime: {
+      name: runner.runtime.name,
+      version: runner.runtime.version,
+      executable: runner.runtime.executable,
+    },
     project_id: report.upload?.projectId ?? null,
     runs: report.runs.map(({ event, path, run }) => ({
       evaluation_name: event.name,
@@ -227,12 +196,20 @@ export function toDocument(report: Report): Record<string, unknown> {
       counts: event.counts,
       duration_ms: run === null ? null : meanDuration(run.cases),
       scores: run === null ? null : scoreMeans(run.cases),
+      usage:
+        run === null
+          ? null
+          : runUsage(
+              run.cases.map((item) => item.usage),
+              run.file.usage,
+            ),
       upload_results:
         report.upload !== null &&
         run !== null &&
         (event.run_id !== null || unansweredRegistration(event, run))
           ? run.file.upload_results
           : null,
+      priced_usage: event.run_id === null ? null : (report.priced?.get(event.run_id) ?? null),
     })),
     baseline:
       baseline === null
@@ -253,29 +230,41 @@ export function toDocument(report: Report): Record<string, unknown> {
             payloads: verdict.payloads,
           },
     failure: report.failure,
+    elapsed_ms: report.elapsedMs,
     ...(report.outcome === "interrupted" ? { signal: report.signal } : {}),
   };
 }
 
-/** Where the summary is printed from, which the paths and the commands it prints depend on. */
-export interface SummaryContext {
-  /** The CLI's environment, which says how to spell a command the summary prints. */
-  env: NodeJS.ProcessEnv;
-  /** The directory the CLI ran in, which the paths the summary prints are relative to. */
-  cwd: string;
-}
-
 /**
- * The summary on stdout: each evaluation with its run id, the mean time a case took, each score's
- * mean and what it is a mean of, the cases that raised, and where the run was saved. Then the
- * verdict, or that no baseline was given, then where an uploaded run went.
+ * The summary on stdout, results first:
+ * 1. each evaluation: its local run id and status, its cases and their mean time, each score's mean
+ *    and what it is a mean of, and the cases that raised;
+ * 2. the regression check: the verdict, the two runs, how much of them it compared and what newly
+ *    fails or errors, then each score's mean in the baseline and in this run, or that no baseline
+ *    was given;
+ * 3. what the run took: how long it ran, and each evaluation's LLM use (see {@link usageLines});
+ * 4. what was saved: each run's run file and case file, and where an uploaded run went;
+ * 5. what to do next: the command that compares the next run with this one, and the command that
+ *    reads an uploaded run, with the cost TraceRoot priced the run at when its LLM use table doesn't
+ *    show it (see {@link pricedLines}).
+ *
+ * On a terminal it is fitted to the width: prose wraps at word boundaries with a hanging indent, a
+ * table that doesn't fit is stacked, and a command, a link or a path is never broken, so each copies
+ * whole (see render/wrap.ts).
  */
 export function renderSummary(report: Report, writers: Writers, context: SummaryContext): void {
-  const styler = createStyler(writers.out);
+  const view: View = {
+    ...context,
+    width: terminalColumns(writers.out),
+    bold: createStyler(writers.out).bold,
+  };
+  const usages = runUsages(report.runs);
   const blocks = [
-    ...report.runs.map((saved) => evaluationLines(saved, report, context, styler.bold)),
-    verdictLines(report, context, styler.bold),
-    uploadLines(report, context.env),
+    ...report.runs.map((saved) => evaluationLines(saved, report, view)),
+    verdictLines(report, view),
+    usageLines(report, usages, view),
+    savedLines(report, view),
+    nextLines(report, usages, view),
   ].filter((block) => block.length > 0);
   if (blocks.length === 0) {
     return;
@@ -283,36 +272,41 @@ export function renderSummary(report: Report, writers: Writers, context: Summary
   writers.out.write(`${blocks.map((block) => block.join("\n")).join("\n\n")}\n`);
 }
 
-function evaluationLines(
-  saved: SavedEvaluation,
-  report: Report,
-  context: SummaryContext,
-  bold: (text: string) => string,
-): string[] {
-  const { event, path, run } = saved;
+function evaluationLines(saved: SavedEvaluation, report: Report, view: View): string[] {
+  const { event, run } = saved;
   const { counts } = event;
   const errors =
     counts.errored === 0
       ? ""
       : ` (${counts.task_errors} ${plural(counts.task_errors, "task error")}, ${counts.scorer_errors} ${plural(counts.scorer_errors, "scorer error")})`;
   const duration = run === null ? null : meanDuration(run.cases).mean;
-  const timing = duration === null ? "" : ` · mean ${formatMean(duration)} ms per case`;
   const lines = [
-    `${bold(clean(event.name))} · ${clean(event.local_run_id)} · ${event.status.replaceAll("_", " ")}`,
-    `  ${counts.cases} ${plural(counts.cases, "case")} · ${counts.errored} errored${errors}${timing}`,
+    ...wrapItems(
+      [
+        view.bold(clean(event.name)),
+        `local run ${clean(event.local_run_id)}`,
+        event.status.replaceAll("_", " "),
+      ],
+      view.width,
+    ),
+    ...wrapItems(
+      [
+        `${counts.cases} ${plural(counts.cases, "case")}`,
+        `${counts.errored} errored${errors}`,
+        ...(duration === null ? [] : [`mean ${formatRunDuration(duration)} per case`]),
+      ],
+      view.width,
+      { indent: "  " },
+    ),
   ];
   if (run === null) {
-    lines.push("  the saved run can't be read, so its scores are unknown");
+    lines.push(...wrapLine("  the saved run can't be read, so its scores are unknown", view.width));
   } else {
     lines.push(
-      ...scoreLines(run.cases, counts.cases, bold),
-      ...errorLines(run.cases, shownAsNewlyErrored(saved, report), bold),
+      ...scoreLines(run.cases, counts.cases, view),
+      ...errorLines(run.cases, shownAsNewlyErrored(saved, report), view),
     );
   }
-  lines.push(
-    `  Run file   ${clean(displayPath(path, context.cwd))}`,
-    `  Case file  ${clean(displayPath(casesPathOf(path), context.cwd))}`,
-  );
   return lines;
 }
 
@@ -324,16 +318,12 @@ function evaluationLines(
  * the scorer's own units, not a share of cases that passed. A note under the table names a score
  * whose values the mean leaves out, or that is missing from a case without an error saying why.
  */
-function scoreLines(
-  cases: CaseLine[],
-  caseCount: number,
-  bold: (text: string) => string,
-): string[] {
+function scoreLines(cases: CaseLine[], caseCount: number, view: View): string[] {
   const means = scoreMeans(cases);
   if (means.length === 0) {
     return ["  no scores"];
   }
-  const table = renderTable(
+  const table = fitTable(
     ["SCORE", "MEAN", "SCORED", "PASSED", "FAILED"],
     means.map((score) => {
       const judged = score.passed + score.failed > 0;
@@ -345,9 +335,15 @@ function scoreLines(
         judged ? String(score.failed) : "—",
       ];
     }),
-    { headerStyle: bold },
+    { width: view.width, indent: "  ", headerStyle: view.bold },
   );
-  return [...indent(table), ...means.flatMap((score) => scoreNotes(score, cases))];
+  return [
+    ...table,
+    ...wrapLines(
+      means.flatMap((score) => scoreNotes(score, cases)),
+      view.width,
+    ),
+  ];
 }
 
 function scoreNotes(score: ScoreMean, cases: CaseLine[]): string[] {
@@ -387,11 +383,7 @@ function scoreNotes(score: ScoreMean, cases: CaseLine[]): string[] {
  * without a baseline. A case that the verdict lists as newly errored is left to that list, and
  * after {@link LISTED_ERRORS} cases the rest are counted and left to the case file.
  */
-function errorLines(
-  cases: CaseLine[],
-  newlyErrored: ReadonlySet<string>,
-  bold: (text: string) => string,
-): string[] {
+function errorLines(cases: CaseLine[], newlyErrored: ReadonlySet<string>, view: View): string[] {
   const errored = cases.filter(
     (item) =>
       (item.task_error !== null || item.scorer_errors.length > 0) &&
@@ -403,11 +395,14 @@ function errorLines(
   const listed = errored.slice(0, LISTED_ERRORS);
   const more = errored.length - listed.length;
   return [
-    `  ${bold("Errors")}`,
-    ...indent(indent(erroredTable(listed, bold)).join("\n")),
+    `  ${view.bold("Errors")}`,
+    ...erroredTable(listed, view, "    "),
     ...(more === 0
       ? []
-      : [`    and ${more} more ${plural(more, "case")}; the case file has each one's error.`]),
+      : wrapLine(
+          `    and ${more} more ${plural(more, "case")}; the case file has each one's error.`,
+          view.width,
+        )),
   ];
 }
 
@@ -424,188 +419,74 @@ function shownAsNewlyErrored(saved: SavedEvaluation, report: Report): ReadonlySe
   return new Set(verdict.newly_errored.map((item) => item.case_id));
 }
 
-/** A path as the summary prints it: relative to where the CLI ran, when it is under there. */
-function displayPath(path: string, cwd: string): string {
+/** A path as the CLI prints it: relative to where the CLI ran, when it is under there. */
+export function displayPath(path: string, cwd: string): string {
   const under = relative(cwd, path);
   return under !== "" && !under.startsWith("..") && !isAbsolute(under) ? under : path;
 }
 
-function verdictLines(
-  report: Report,
-  context: SummaryContext,
-  bold: (text: string) => string,
-): string[] {
-  const { baseline, verdict } = report;
-  if (report.outcome === "interrupted") {
-    const what =
-      report.signal === null ? "The runner was interrupted" : `Interrupted by ${report.signal}`;
-    const saved = report.runs.length === 0 ? "; the runner saved no run" : "";
-    const compared = baseline === null ? "" : ", so nothing was compared";
-    return [`${what}${saved}${compared}.`];
-  }
-  if (baseline === null) {
-    return noBaselineLines(report, context);
-  }
-  if (verdict === null) {
-    return [];
-  }
-  const against = `baseline ${clean(baseline.id)}`;
-  if (verdict.outcome === "not_comparable") {
-    return [`Not compared with ${against}: ${clean(verdict.not_comparable_reason ?? "")}.`];
-  }
-  const lines: string[] = [];
-  if (verdict.outcome === "ok") {
-    lines.push(`No regression against ${against}: nothing newly fails or newly errors.`);
-  } else {
-    const failing = verdict.newly_failing.length;
-    const errored = verdict.newly_errored.length;
-    const what: string[] = [];
-    const tables: string[] = [];
-    if (failing > 0) {
-      what.push(
-        `${failing} ${plural(failing, "case and scorer pair")} newly ${failing === 1 ? "fails" : "fail"}`,
-      );
-      tables.push("", bold("Newly failing"), ...indent(failingTable(verdict.newly_failing, bold)));
-    }
-    if (errored > 0) {
-      what.push(
-        `${errored} ${plural(errored, "case")} newly ${errored === 1 ? "errors" : "error"}`,
-      );
-      tables.push("", bold("Newly errored"), ...indent(erroredTable(verdict.newly_errored, bold)));
-    }
-    lines.push(`Regressed against ${against}: ${what.join(", and ")}.`, ...tables);
-  }
-  const rescored = failingUnderNewVersion(verdict.changed);
-  if (rescored.length > 0) {
-    const count = rescored.length;
-    lines.push(
-      "",
-      `${count} ${plural(count, "case and scorer pair")} that passed there ${count === 1 ? "doesn't" : "don't"} pass under a new scorer version, which isn't a regression:`,
-      ...indent(failingTable(rescored, bold)),
-    );
-  }
-  const changed = verdict.changed.length;
-  if (changed > 0) {
-    lines.push(
-      "",
-      `${changed} ${plural(changed, "score")} changed without regressing; --json lists ${changed === 1 ? "it" : "them"}.`,
-    );
-  }
-  if (verdict.payloads === "truncated") {
-    lines.push(
-      "",
-      "A run stores truncated payloads, so each case's input and expected were matched as stored.",
-    );
-  }
-  return lines;
-}
-
 /**
- * That no baseline was given, so the exit status says nothing about regressions, and the command
- * that compares the next run with this one. A run that can't be a baseline gets no command: one the
- * verdict would refuse on its own ({@link incomparableRunReason}), such as a sampled one, or one
- * that gives two scores of one name on a case. Nor does a run that couldn't catch a regression: one
- * in which every case errored and no case and scorer pair passed, as when every task raised. A
- * regression needs a pair that passed in the baseline, or a case that didn't error there. Nor does a
- * run of an evaluation whose name another evaluation in the file shares: the next run would have two
- * evaluations of that name, and the command refuses to pick one. A file of several evaluations gets
- * the command with a placeholder, because a baseline is one evaluation's run: the next run's
- * evaluation of the same name is compared with it. When only some of them can be a baseline, the
- * summary names those.
- *
- * A runner that failed partway gets no command at all. Only the evaluations that finished are known,
- * and the file's next run runs the rest too, so a name one of them repeats can't be ruled out.
+ * Where each run was saved, its run file and case file relative to where the CLI ran, and for an
+ * uploaded run, its TraceRoot run id, its run number when the read made after the upload gave one,
+ * and the link TraceRoot gave it. The link is the one the run file saved, as TraceRoot gave it to
+ * the runner; the CLI never builds one from an id and a host. Then the evaluations an upload left
+ * behind. A file of several evaluations names each one.
  */
-function noBaselineLines(report: Report, { env, cwd }: SummaryContext): string[] {
-  const lines = ["No baseline given, so regressions weren't checked."];
-  if (report.failure !== null) {
-    return lines;
-  }
-  const usable = report.runs.filter(
-    ({ event, run }) =>
-      run !== null &&
-      incomparableRunReason(run, "baseline") === null &&
-      run.cases.some(
-        (item) => item.status !== "errored" || item.scores.some((score) => score.passed === true),
-      ) &&
-      report.runs.filter((other) => other.event.name === event.name).length === 1,
-  );
-  const [only] = usable;
-  if (only === undefined) {
-    return lines;
-  }
-  const file = clean(shellWord(displayPath(report.file, cwd)));
-  const ids = usable.map(({ event }) => clean(shellWord(event.local_run_id)));
-  const id = usable.length === 1 ? clean(shellWord(only.event.local_run_id)) : "<run id>";
-  const command = `  ${cliCommand(`evals run ${file} --baseline ${id}`, env)}`;
-  if (report.runs.length === 1) {
-    lines.push("To compare the next run with this one:", command);
-  } else if (usable.length === report.runs.length) {
-    lines.push("To compare the next run with one of these, give its run id:", command);
-  } else {
-    const named = ids.length === 1 ? ids[0] : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;
-    const which = usable.length === 1 ? "it" : "one of them, give its run id";
-    lines.push(
-      `Only ${named} of these can be a baseline. To compare the next run with ${which}:`,
-      command,
-    );
-  }
-  return lines;
-}
-
-/**
- * Each uploaded evaluation's TraceRoot run id, with its link and the command that opens it, then
- * the evaluations that weren't uploaded. The link is the one the run file saved, as TraceRoot gave
- * it to the runner; the CLI never builds one from an id and a host, so a run TraceRoot gave none
- * gets the command alone. The command is spelled the way the CLI was started, and names the project, which a
- * read needs under a browser login; the key check said which project the run went to. It repeats
- * the flags that gave the key or the host, so it reads from the same host with the same key. Under
- * the command go the results TraceRoot may be missing ({@link missingResults}), and a close
- * TraceRoot didn't confirm, which can leave the run showing as running there.
- */
-function uploadLines({ upload, runs, outcome, runner }: Report, env: NodeJS.ProcessEnv): string[] {
-  if (upload === null) {
-    return [];
-  }
+function savedLines(report: Report, view: View): string[] {
+  const { upload, runs, outcome, runner } = report;
+  const many = runs.length > 1;
+  const indent = many ? "  " : "";
   const lines: string[] = [];
-  for (const { event, run } of runs) {
-    if (event.run_id !== null) {
-      const id = clean(event.run_id);
+  for (const { event, path, run } of runs) {
+    if (many) {
+      lines.push(view.bold(clean(event.name)));
+    }
+    lines.push(
+      ...labelled("Run file", [clean(displayPath(path, view.cwd))], indent, view.width),
+      ...labelled(
+        "Case file",
+        [clean(displayPath(casesPathOf(path), view.cwd))],
+        indent,
+        view.width,
+      ),
+    );
+    if (upload !== null && event.run_id !== null) {
       const url = uploadedRunUrl(event, run);
-      const read = [
-        `evals runs get ${id} --project ${clean(upload.projectId)}`,
-        ...upload.readFlags.map(clean),
-      ];
+      const number = report.runNumbers?.get(event.run_id);
+      const id = clean(event.run_id);
+      // Two parts, so a narrow terminal puts the id on a line of its own rather than splitting it.
+      const uploadedRun: LabelledValue =
+        number === undefined
+          ? { items: ["traceroot run", id], separator: " " }
+          : { items: [`traceroot run #${number}`, id], separator: " · " };
       lines.push(
-        `Uploaded ${clean(JSON.stringify(event.name))} to TraceRoot as run ${id}. To open it:`,
-        ...(url === null ? [] : [`  ${clean(url)}`]),
-        `  ${cliCommand(read.join(" "), env)}`,
-        ...missingResults(run).map((note) => `  ${note}`),
-        ...(run?.file.upload_results.close_confirmed === false
-          ? [
-              "  TraceRoot didn't confirm closing the uploaded run, so it may still show as running there.",
-            ]
-          : []),
+        ...labelled(
+          "Uploaded",
+          [uploadedRun, ...(url === null ? [] : [clean(url)])],
+          indent,
+          view.width,
+        ),
+        ...wrapLines(
+          uploadNotes(run).map((note) => `${indent}  ${note}`),
+          view.width,
+        ),
       );
     }
-  }
-  // Cost and token use come from the traces, which TraceRoot processes after the runner ends, so
-  // the summary can't print them and says where they go instead of printing nothing.
-  if (lines.length > 0) {
-    lines.push("TraceRoot adds cost and token use once it has processed the traces.");
   }
   // A run whose registration TraceRoot never answered has no TraceRoot run id, yet TraceRoot may
   // have made the run, and nothing closed it.
-  for (const { event, run } of runs) {
+  for (const { event, run } of upload === null ? [] : runs) {
     if (unansweredRegistration(event, run)) {
       lines.push(
-        ...(lines.length > 0 ? [""] : []),
-        `TraceRoot didn't confirm registering the run of ${clean(JSON.stringify(event.name))}, so a run may exist there that was never closed.`,
+        ...wrapLine(
+          `traceroot didn't confirm registering the run of ${clean(JSON.stringify(event.name))}, so a run may exist there that was never closed.`,
+          view.width,
+        ),
       );
     }
   }
   // An interrupted run's evaluations stopped short, which says why they have no TraceRoot run id.
-  const missing = outcome === "interrupted" ? [] : notUploaded(runs);
+  const missing = upload === null || outcome === "interrupted" ? [] : notUploaded(runs);
   if (missing.length > 0) {
     const names = missing.map(({ event }) => clean(JSON.stringify(event.name))).join(", ");
     const local =
@@ -613,11 +494,122 @@ function uploadLines({ upload, runs, outcome, runner }: Report, env: NodeJS.Proc
         ? "`local=True` or `report_to=`"
         : "`local: true` or `transport`";
     lines.push(
-      ...(lines.length > 0 ? [""] : []),
-      `Not uploaded: ${names} finished without a TraceRoot run id. An evaluation defined with ${local} runs without uploading.`,
+      ...wrapLine(
+        `Not uploaded: ${names} finished without a traceroot run id. An evaluation defined with ${local} runs without uploading.`,
+        view.width,
+      ),
     );
   }
   return lines;
+}
+
+/**
+ * What to run next, each command on a line of its own and spelled the way the CLI was started:
+ * - without a baseline, the command that compares the next run with this one
+ *   ({@link baselineHint});
+ * - for an uploaded run, the command that reads it. It names the project, which the key check said
+ *   the run went to, when the CLI here would read the run under a login (see
+ *   {@link Upload.readNeedsProject}), which needs a project. It repeats the flags that gave the key
+ *   or the host, so it reads from the same host with the credential the CLI here would use.
+ */
+function nextLines(
+  report: Report,
+  usages: ReadonlyMap<SavedEvaluation, RunUsage>,
+  view: View,
+): string[] {
+  const prose = (text: string): string[] => wrapLine(text, view.width);
+  const lines = baselineHint(report, view);
+  const { upload } = report;
+  const uploaded = upload === null ? [] : report.runs.filter(({ event }) => event.run_id !== null);
+  if (upload !== null && uploaded.length > 0) {
+    lines.push(
+      ...prose(
+        uploaded.length === 1
+          ? "To read the uploaded run from the terminal:"
+          : "To read the uploaded runs from the terminal:",
+      ),
+      ...uploaded.map(({ event }) => {
+        const read = [
+          `evals runs get ${clean(event.run_id ?? "")}`,
+          ...(upload.readNeedsProject ? [`--project ${clean(upload.projectId)}`] : []),
+          ...upload.readFlags.map(clean),
+        ];
+        return `  ${cliCommand(read.join(" "), view.env)}`;
+      }),
+      ...pricedLines(uploaded, report, usages, view),
+    );
+  }
+  return lines;
+}
+
+/**
+ * The command that compares the next run with this one, for a run that was given no baseline. A run
+ * that can't be a baseline gets no command: one the verdict would refuse on its own
+ * ({@link incomparableRunReason}), such as a sampled one, or one that gives two scores of one name on
+ * a case. Nor does a run that couldn't catch a regression: one in which every case errored and no
+ * case and scorer pair passed, as when every task raised. A regression needs a pair that passed in
+ * the baseline, or a case that didn't error there. Nor does a run of an evaluation whose name another
+ * evaluation in the file shares: the next run would have two evaluations of that name, and the
+ * command refuses to pick one. A file of several evaluations gets the command with a placeholder,
+ * because a baseline is one evaluation's run: the next run's evaluation of the same name is compared
+ * with it. When only some of them can be a baseline, the summary names those.
+ *
+ * A runner that failed partway gets no command at all. Only the evaluations that finished are known,
+ * and the file's next run runs the rest too, so a name one of them repeats can't be ruled out.
+ */
+function baselineHint(report: Report, { env, cwd, width }: View): string[] {
+  if (report.baseline !== null || report.outcome === "interrupted" || report.failure !== null) {
+    return [];
+  }
+  const usable = report.runs.filter(
+    ({ event, run }) =>
+      run !== null &&
+      incomparableRunReason(run, "baseline") === null &&
+      canCatchRegression(run.cases) &&
+      report.runs.filter((other) => other.event.name === event.name).length === 1,
+  );
+  const [only] = usable;
+  if (only === undefined) {
+    return [];
+  }
+  const file = clean(shellWord(displayPath(report.file, cwd)));
+  const ids = usable.map(({ event }) => clean(shellWord(event.local_run_id)));
+  const id = usable.length === 1 ? clean(shellWord(only.event.local_run_id)) : "<run id>";
+  const command = `  ${cliCommand(`evals run ${file} --baseline ${id}`, env)}`;
+  if (report.runs.length === 1) {
+    return [...wrapLine("To compare the next run with this one:", width), command];
+  }
+  if (usable.length === report.runs.length) {
+    return [
+      ...wrapLine("To compare the next run with one of these, give its run id:", width),
+      command,
+    ];
+  }
+  const named = ids.length === 1 ? ids[0] : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;
+  const which = usable.length === 1 ? "it" : "one of them, give its run id";
+  return [
+    ...wrapLine(
+      `Only ${named} of these can be a baseline. To compare the next run with ${which}:`,
+      width,
+    ),
+    command,
+  ];
+}
+
+/**
+ * What an uploaded run's saved file says about the copy on TraceRoot: results TraceRoot may not have
+ * ({@link missingResults}), and a close it didn't confirm, which can leave the run showing as running
+ * there.
+ */
+function uploadNotes(run: SavedRun | null): string[] {
+  return [
+    ...missingResults(run),
+    ...(run?.file.upload_results.close_confirmed === false
+      ? [
+          "traceroot didn't confirm closing the uploaded run, so it may still show as running there.",
+        ]
+      : []),
+  ];
 }
 
 /**
@@ -636,7 +628,7 @@ function missingResults(run: SavedRun | null): string[] {
   }
   if (unconfirmed > 0) {
     notes.push(
-      `TraceRoot hadn't confirmed ${unconfirmed} ${plural(unconfirmed, "result")} when the run stopped, so the uploaded run may be missing ${unconfirmed === 1 ? "that case" : "those cases"}.`,
+      `traceroot hadn't confirmed ${unconfirmed} ${plural(unconfirmed, "result")} when the run stopped, so the uploaded run may be missing ${unconfirmed === 1 ? "that case" : "those cases"}.`,
     );
   }
   return notes;
@@ -654,81 +646,4 @@ function unansweredRegistration(event: EvaluationCompletedEvent, run: SavedRun |
 /** The link TraceRoot gave an uploaded run, or null for a run it never registered. */
 function uploadedRunUrl(event: EvaluationCompletedEvent, run: SavedRun | null): string | null {
   return event.run_id === null ? null : (run?.file.dashboard_url ?? null);
-}
-
-function failingTable(pairs: NewlyFailingPair[], bold: (text: string) => string): string {
-  return renderTable(
-    ["CASE", "SCORER", "RESULT"],
-    pairs.map((pair) => [clean(pair.case_id), clean(pair.scorer_name), failingResult(pair)]),
-    { headerStyle: bold },
-  );
-}
-
-/**
- * The pairs that passed in the baseline run and don't pass under a new version of their scorer.
- * A new version is never a regression, so the verdict lists them only under `changed`, and the
- * summary names them so that "no regression" isn't read as "everything that passed still does".
- */
-function failingUnderNewVersion(changed: ChangedPair[]): NewlyFailingPair[] {
-  const pairs: NewlyFailingPair[] = [];
-  for (const pair of changed) {
-    if (
-      pair.change === "scorer_version" &&
-      pair.baseline.passed === true &&
-      pair.current.passed !== true
-    ) {
-      pairs.push({
-        case_id: pair.case_id,
-        scorer_name: pair.scorer_name,
-        reason: pair.current.passed === false ? "failed" : "unjudged",
-        value: pair.current.value,
-        exact_value: pair.current.exact_value,
-        error: null,
-      });
-    }
-  }
-  return pairs;
-}
-
-/**
- * What became of a pair that passed in the baseline run. A score holding an integer past 2^53
- * prints its exact digits, as `--json` gives them, not the nearest number.
- */
-function failingResult(pair: NewlyFailingPair): string {
-  const value = compact(pair.exact_value ?? pair.value, VALUE_WIDTH);
-  switch (pair.reason) {
-    case "failed":
-      return `failed: ${value}`;
-    case "unjudged":
-      return `neither passes nor fails: ${value}`;
-    case "scorer_error":
-      return `scorer raised: ${compact(pair.error, ERROR_WIDTH)}`;
-    case "task_error":
-      return `task raised: ${compact(pair.error, ERROR_WIDTH)}`;
-    case "missing":
-      return "no score: the scorer didn't run on this case";
-  }
-}
-
-/** A case that raised: what its task raised, and what each of its scorers did. */
-type ErroredCase = Pick<CaseLine, "case_id" | "task_error" | "scorer_errors">;
-
-function erroredTable(cases: ErroredCase[], bold: (text: string) => string): string {
-  return renderTable(
-    ["CASE", "ERROR"],
-    cases.map((item) => {
-      const errors = [
-        ...(item.task_error === null ? [] : [`task: ${compact(item.task_error, ERROR_WIDTH)}`]),
-        ...item.scorer_errors.map(
-          (error) => `${clean(error.scorer_name)}: ${compact(error.message, ERROR_WIDTH)}`,
-        ),
-      ];
-      return [clean(item.case_id), errors.join("; ")];
-    }),
-    { headerStyle: bold },
-  );
-}
-
-function indent(block: string): string[] {
-  return block.split("\n").map((line) => `  ${line}`);
 }

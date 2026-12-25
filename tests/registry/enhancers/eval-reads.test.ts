@@ -1,7 +1,9 @@
 // The four dataset reads and the run read: what each one shows, and the two
 // rules that hold across all of them — an absent value never renders as zero or
 // as a blank, and a page that is not the whole result set says so.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import type { EvaluationRun } from "../../../src/api/client.js";
 import { buildProgram } from "../../../src/cli.js";
 import { CliError, ExitCode } from "../../../src/output.js";
 import {
@@ -374,6 +376,55 @@ describe("evals runs get", () => {
       "Dataset ID:   —",
       "Version ID:   —",
     ]);
+  });
+
+  it("prints the priced cost right after the results line", () => {
+    const { w, out } = sinks();
+    const done = { cost: 0.0035, llm_calls: 20, priced_llm_calls: 20, state: "complete" as const };
+    renderRun(
+      {
+        ...base,
+        usage: {
+          currency: "USD",
+          results_processed: 6,
+          results_pending: 0,
+          results_without_trace: 1,
+          task: done,
+          scorers: { ...done, cost: 0.0012 },
+          combined: { ...done, cost: 0.0047 },
+        },
+      },
+      w,
+    );
+    const lines = out.data.split("\n");
+    const at = lines.findIndex((l) => l.startsWith("Results:"));
+    expect(lines[at + 1]).toBe("Cost:         task $0.0035, scorers $0.0012, total $0.0047");
+    expect(lines[at + 2]).toBe(
+      "              1 of 7 cases has no cost breakdown in traceroot, so its calls aren't counted.",
+    );
+  });
+
+  it("prints no cost line for a run without usage (an older server)", () => {
+    const { w, out } = sinks();
+    renderRun(base, w);
+    expect(out.data).not.toMatch(/^Cost:/m);
+  });
+
+  it("prints no cost line for a run whose usage is null, as while a server update rolls out", () => {
+    const { w, out } = sinks();
+    renderRun({ ...base, usage: null }, w);
+    expect(out.data).not.toMatch(/^Cost:/m);
+  });
+
+  it("types usage as the server sends it: absent from an older server, null during an update", () => {
+    const older: Pick<EvaluationRun, "usage"> = {};
+    const updating: Pick<EvaluationRun, "usage"> = { usage: null };
+    const read = JSON.parse(readFileSync(new URL("../../../openapi.json", import.meta.url), "utf8"))
+      .components.schemas.ReadRunResponse;
+
+    expect([older.usage, updating.usage]).toEqual([undefined, null]);
+    expect(read.required).not.toContain("usage");
+    expect(read.properties.usage.anyOf).toContainEqual({ type: "null" });
   });
 
   it("labels derived metrics as per-case means", () => {

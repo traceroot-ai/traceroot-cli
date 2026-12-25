@@ -15,13 +15,18 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type EvalsRunOptions, runEvalsRun } from "../../src/commands/evals-run.js";
 import { type CaseLine, parseCaseLines } from "../../src/eval/protocol.js";
 import { meanDuration, scoreMeans } from "../../src/eval/report.js";
+import { when } from "../../src/registry/enhancers/eval-reads.js";
 import { getVersion } from "../../src/version.js";
+import { CLEAR_LINE, frames, screen } from "../helpers/screen.js";
+import { StringSink } from "../helpers/stringSink.js";
 import {
   STUB_API_KEY,
   STUB_PROJECT_ID,
   type TraceRootStub,
+  type TraceRootStubOptions,
   startTraceRootStub,
 } from "../helpers/traceRootStub.js";
 
@@ -34,6 +39,10 @@ import {
 const BIN = fileURLToPath(new URL("../../bin/traceroot.mjs", import.meta.url));
 const DIST_CLI = new URL("../../dist/cli.js", import.meta.url);
 const STUB = fileURLToPath(new URL("../helpers/evalRunnerStub.cjs", import.meta.url));
+
+/** The Git notice traceroot 0.5.1 prints when it finds no Git repository or commit. */
+const GIT_NOTICE =
+  "TraceRoot: git context incomplete (repo=unset, ref=unset). The AI agent needs both to correlate traces to source. Set TRACEROOT_GIT_REPO / TRACEROOT_GIT_REF — see https://docs.traceroot.ai/tracing/git-context";
 const FIXTURES = fileURLToPath(new URL("../fixtures/eval/", import.meta.url));
 const PYTHON = "python-0.5.1";
 const TYPESCRIPT = "typescript-0.8.1";
@@ -113,6 +122,7 @@ interface RunSpec {
   exit?: number;
   wait?: boolean;
   chatty?: boolean;
+  stderr?: string;
 }
 
 /** An evaluation file that tells the stub what to do. `replay` names a recorded scenario. */
@@ -148,7 +158,7 @@ function cliEnv(): NodeJS.ProcessEnv {
 
 interface Result {
   status: number | null;
-  /** stdout and stderr with any color removed. */
+  /** stdout and stderr with any color removed, and the run's elapsed time as `<elapsed>`. */
   stdout: string;
   stderr: string;
   /** stdout and stderr as written. */
@@ -158,7 +168,10 @@ interface Result {
 function result(status: number | null, stdout: string, stderr: string): Result {
   return {
     status,
-    stdout: stripVTControlCharacters(stdout),
+    stdout: stripVTControlCharacters(stdout).replace(
+      /^The run took .+ in all\.$/m,
+      "The run took <elapsed> in all.",
+    ),
     stderr: stripVTControlCharacters(stderr),
     raw: { stdout, stderr },
   };
@@ -179,14 +192,20 @@ function interrupt(signal: NodeJS.Signals, ...args: string[]): Promise<Result> {
 }
 
 /** Starts the CLI on a waiting stub, does `act` to it once the runner is running, and waits. */
-async function whileRunning(
+function whileRunning(
   act: (child: ChildProcessWithoutNullStreams) => void,
   ...args: string[]
 ): Promise<Result> {
-  const child = spawn(process.execPath, [BIN, "evals", "run", ...args], {
-    cwd: project,
-    env: cliEnv(),
-  });
+  return whileRunningWith(cliEnv(), act, ...args);
+}
+
+/** {@link whileRunning}, with the CLI given `env`. */
+async function whileRunningWith(
+  env: NodeJS.ProcessEnv,
+  act: (child: ChildProcessWithoutNullStreams) => void,
+  ...args: string[]
+): Promise<Result> {
+  const child = spawn(process.execPath, [BIN, "evals", "run", ...args], { cwd: project, env });
   let stdout = "";
   let stderr = "";
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
@@ -250,15 +269,20 @@ describe("evals run without a baseline", () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toBe(
       [
-        "uppercase · run_first · completed",
+        "uppercase · local run run_first · completed",
         "  3 cases · 0 errored · mean 1.5 ms per case",
         "  SCORE        MEAN   SCORED  PASSED  FAILED",
         "  exact_match  0.667  3 of 3  2       1",
         "  not_empty    1      3 of 3  3       0",
-        "  Run file   .traceroot/eval/runs/run_first.json",
-        "  Case file  .traceroot/eval/runs/run_first.cases.jsonl",
         "",
-        "No baseline given, so regressions weren't checked.",
+        "Regression check: skipped, because no baseline was given.",
+        "",
+        "The run took <elapsed> in all.",
+        "LLM use: not recorded; traceroot 0.5.1 doesn't count a run's LLM calls.",
+        "",
+        "Run file   .traceroot/eval/runs/run_first.json",
+        "Case file  .traceroot/eval/runs/run_first.cases.jsonl",
+        "",
         "To compare the next run with this one:",
         "  traceroot evals run x_eval.py --baseline run_first",
         "",
@@ -276,9 +300,45 @@ describe("evals run without a baseline", () => {
     expect(run.stderr).toContain("runner stdout\n");
     expect(run.stderr).toContain("runner stderr\n");
     expect(run.stderr).toContain(
-      `Running x_eval.py with traceroot 0.5.1 (${join(project, ".venv", "bin", "python")})`,
+      `Running x_eval.py with traceroot 0.5.1 on Python 3.12.4 (${join(".venv", "bin", "python")})`,
     );
     expect(run.stdout).not.toContain("runner");
+  });
+
+  it("wraps the line saying what runs on a narrow terminal, never inside the file's path", async () => {
+    pythonProject();
+    const file = evalFile("support triage agent eval.py", { replay: `${PYTHON}/all-pass` });
+    // A terminal 30 columns wide; CI keeps the progress line out of what it holds.
+    const err = Object.assign(new StringSink(true), { columns: 30 });
+
+    await runEvalsRun({
+      file,
+      json: false,
+      upload: null,
+      cwd: project,
+      env: { ...cliEnv(), CI: "true" },
+      writers: { out: new StringSink(false), err },
+    });
+
+    expect(stripVTControlCharacters(err.data).split("\n").slice(0, 4)).toEqual([
+      "Running",
+      "  support triage agent eval.py",
+      "  with traceroot 0.5.1 on",
+      "  Python 3.12.4",
+    ]);
+  });
+
+  it("leaves the SDK's Git notice out of a local run, and passes an application's line that mentions it as written", () => {
+    pythonProject();
+    const logged = `WARNING:traceroot.client:${GIT_NOTICE}`;
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, stderr: `${GIT_NOTICE}\n${logged}\n` });
+
+    const run = evalsRun("x_eval.py");
+
+    expect(run.status).toBe(0);
+    expect(run.stderr).toContain(`runner stderr\n${logged}\n`);
+    expect(run.stderr).not.toContain(`\n${GIT_NOTICE}`);
+    expect(run.stderr).not.toContain("warning: no Git");
   });
 
   it("gives neither the runner nor the Python probe the API key, and turns tracing off", () => {
@@ -305,7 +365,9 @@ describe("evals run without a baseline", () => {
     const run = evalsRun("x_eval.py");
     const document = json(evalsRun("x_eval.py", "--json").stdout);
 
-    expect(run.stdout).toContain("uppercase · run_first · completed\n  3 cases · 0 errored\n");
+    expect(run.stdout).toContain(
+      "uppercase · local run run_first · completed\n  3 cases · 0 errored\n",
+    );
     expect(document).toMatchObject({ runs: [{ duration_ms: { mean: null, count: 0 } }] });
   });
 
@@ -318,7 +380,7 @@ describe("evals run without a baseline", () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toContain(
       [
-        "uppercase · run_first · completed with errors",
+        "uppercase · local run run_first · completed with errors",
         "  3 cases · 1 errored (1 task error, 0 scorer errors) · mean 1.5 ms per case",
         "  SCORE        MEAN  SCORED  PASSED  FAILED",
         "  exact_match  1     2 of 3  2       0",
@@ -326,8 +388,13 @@ describe("evals run without a baseline", () => {
         "  Errors",
         "    CASE                     ERROR",
         `    ${BETA}  task: ValueError: cannot convert 'beta'`,
-        "  Run file   .traceroot/eval/runs/run_first.json",
         "",
+        "Regression check: skipped, because no baseline was given.",
+        "",
+        "The run took <elapsed> in all.",
+        "LLM use: not recorded; traceroot 0.5.1 doesn't count a run's LLM calls.",
+        "",
+        "Run file   .traceroot/eval/runs/run_first.json",
       ].join("\n"),
     );
   });
@@ -386,8 +453,19 @@ describe("evals run without a baseline", () => {
     const run = evalsRun("x_eval.py");
 
     expect(run.status).toBe(0);
-    expect(run.stdout).toContain("No baseline given, so regressions weren't checked.\n");
+    expect(run.stdout).toContain("Regression check: skipped, because no baseline was given.\n");
     expect(run.stdout).not.toContain("--baseline");
+  });
+
+  it("prints the same summary with --verbose, which only the regression check reads", () => {
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_first" });
+
+    const plain = evalsRun("x_eval.py");
+    const verbose = evalsRun("x_eval.py", "--verbose");
+
+    expect(verbose.status).toBe(0);
+    expect(verbose.stdout).toBe(plain.stdout);
   });
 
   it("writes one document on stdout under --json", () => {
@@ -402,6 +480,11 @@ describe("evals run without a baseline", () => {
       outcome: "ok",
       file: join(project, "x_eval.py"),
       sdk: { language: "python", name: "traceroot", version: "0.5.1" },
+      runtime: {
+        name: "Python",
+        version: "3.12.4",
+        executable: join(project, ".venv", "bin", "python"),
+      },
       project_id: null,
       runs: [
         {
@@ -436,12 +519,21 @@ describe("evals run without a baseline", () => {
               unjudged: 0,
             },
           ],
+          usage: {
+            status: "not_recorded",
+            task: null,
+            scorers: null,
+            cases: 3,
+            cases_with_usage: 0,
+          },
           upload_results: null,
+          priced_usage: null,
         },
       ],
       baseline: null,
       verdict: null,
       failure: null,
+      elapsed_ms: expect.any(Number),
     });
     expect(run.stderr).not.toContain('"error"');
   });
@@ -465,7 +557,15 @@ describe("evals run with a baseline", () => {
     expect(run.status).toBe(18);
     expect(run.stdout).toContain(
       [
-        "Regressed against baseline run_first: 1 case and scorer pair newly fails.",
+        "Regression check: failed",
+        "Baseline   run_first",
+        "Current    run_second",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    1 newly failing pair · 0 newly errored cases",
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+        "exact_match  1         0.667    -0.333",
+        "not_empty    1         1        0",
         "",
         "Newly failing",
         "  CASE                     SCORER       RESULT",
@@ -520,7 +620,14 @@ describe("evals run with a baseline", () => {
 
     expect(run.status).toBe(18);
     expect(run.stdout).toContain(
-      "Regressed against baseline run_first: 2 case and scorer pairs newly fail, and 1 case newly errors.",
+      [
+        "Regression check: failed",
+        "Baseline   run_first",
+        "Current    run_second",
+        "Compared   3 cases · 4 of 6 case/scorer pairs · 2 not scored in one run",
+        "Changes    2 newly failing pairs · 1 newly errored case",
+        "",
+      ].join("\n"),
     );
     expect(run.stdout).toContain(
       `  ${BETA}  exact_match  task raised: ValueError: cannot convert 'beta'`,
@@ -534,7 +641,7 @@ describe("evals run with a baseline", () => {
     );
     // Listed once, as newly errored, and not again among the run's errors.
     expect(run.stdout).not.toContain("  Errors\n");
-    expect(run.stdout).not.toContain("No baseline given");
+    expect(run.stdout).not.toContain("no baseline was given");
   });
 
   it("still names an errored case that errored in the baseline too, which isn't new", () => {
@@ -548,7 +655,18 @@ describe("evals run with a baseline", () => {
     expect(run.stdout).toContain(
       `  Errors\n    CASE                     ERROR\n    ${BETA}  task: ValueError: cannot convert 'beta'\n`,
     );
-    expect(run.stdout).toContain("No regression against baseline run_first");
+    // The case raised in both runs, so no scorer made a pair on it.
+    expect(run.stdout).toContain(
+      [
+        "Regression check: passed",
+        "Baseline   run_first",
+        "Current    run_second",
+        "Compared   3 cases · 4 case/scorer pairs · 1 errored in both runs",
+        "Changes    0 newly failing pairs · 0 newly errored cases",
+        "",
+        "The run took <elapsed> in all.",
+      ].join("\n"),
+    );
   });
 
   it("exits 0 when nothing newly fails, and counts what changed", () => {
@@ -560,7 +678,20 @@ describe("evals run with a baseline", () => {
 
     expect(run.status).toBe(0);
     expect(run.stdout).toContain(
-      "No regression against baseline run_first: nothing newly fails or newly errors.\n\n1 score changed without regressing; --json lists it.\n",
+      [
+        "Regression check: passed",
+        "Baseline   run_first",
+        "Current    run_second",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    0 newly failing pairs · 0 newly errored cases",
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+        "exact_match  0.667     1        +0.333",
+        "1 unchanged score isn't shown; --verbose shows every score.",
+        "",
+        "1 case/scorer pair changed without regressing; --json lists it.",
+        "",
+      ].join("\n"),
     );
   });
 
@@ -583,16 +714,94 @@ describe("evals run with a baseline", () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toContain(
       [
-        "No regression against baseline run_first: nothing newly fails or newly errors.",
+        "Regression check: passed",
+        "Baseline   run_first",
+        "Current    run_second",
+        "Compared   3 cases · 3 of 6 case/scorer pairs · 3 under a new scorer version",
+        "Changes    0 newly failing pairs · 0 newly errored cases",
         "",
-        "1 case and scorer pair that passed there doesn't pass under a new scorer version, which isn't a regression:",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+        "exact_match  1         0.667    new version",
+        "1 unchanged score isn't shown; --verbose shows every score.",
+        "",
+        "1 case/scorer pair that passed in the baseline run doesn't pass under a new scorer version, which isn't a regression:",
         "  CASE                     SCORER       RESULT",
         `  ${BETA}  exact_match  failed: false`,
         "",
-        "3 scores changed without regressing; --json lists them.",
+        "3 case/scorer pairs changed without regressing; --json lists them.",
         "",
       ].join("\n"),
     );
+  });
+
+  it("prints a pass where nothing changed as a summary with no table, and exits 0", () => {
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_second" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "run_first");
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain(
+      [
+        "",
+        "Regression check: passed",
+        "Baseline   run_first",
+        "Current    run_second",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    0 newly failing pairs · 0 newly errored cases",
+        "",
+        "The run took <elapsed> in all.",
+      ].join("\n"),
+    );
+    expect(run.stdout).not.toContain("BASELINE");
+  });
+
+  it("tables every score with --verbose, and leaves the --json document and the exit code as they were", () => {
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_second" });
+    const args = ["x_eval.py", "--baseline", "run_first"];
+
+    const human = evalsRun(...args, "--verbose");
+    const machine = evalsRun(...args, "--json");
+    const verboseMachine = evalsRun(...args, "--json", "--verbose");
+
+    expect(human.status).toBe(0);
+    expect(human.stdout).toContain(
+      [
+        "Changes    0 newly failing pairs · 0 newly errored cases",
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+        "exact_match  1         1        0",
+        "not_empty    1         1        0",
+        "",
+        "The run took <elapsed> in all.",
+      ].join("\n"),
+    );
+    expect(machine.status).toBe(0);
+    expect(verboseMachine.status).toBe(0);
+    // The same document, key for key, but for how long the run took.
+    expect({ ...json(verboseMachine.stdout), elapsed_ms: 0 }).toEqual({
+      ...json(machine.stdout),
+      elapsed_ms: 0,
+    });
+  });
+
+  it("still exits 18 for a regression with --verbose, with the same table", () => {
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    evalFile("x_eval.py", { replay: `${PYTHON}/one-fails`, run_id: "run_second" });
+    const args = ["x_eval.py", "--baseline", "run_first"];
+
+    const plain = evalsRun(...args);
+    const verbose = evalsRun(...args, "--verbose");
+    const machine = evalsRun(...args, "--json", "--verbose");
+
+    expect(verbose.status).toBe(18);
+    expect(verbose.stdout).toBe(plain.stdout);
+    expect(machine.status).toBe(18);
+    expect(json(machine.stdout)).toMatchObject({ outcome: "regressed" });
   });
 
   it("prints the exact digits of a failing integer score past 2^53, as --json gives them", () => {
@@ -627,7 +836,7 @@ describe("evals run with a baseline", () => {
     expect(rescored.status).toBe(0);
     expect(rescored.stdout).toContain(
       [
-        "1 case and scorer pair that passed there doesn't pass under a new scorer version, which isn't a regression:",
+        "1 case/scorer pair that passed in the baseline run doesn't pass under a new scorer version, which isn't a regression:",
         "  CASE                     SCORER       RESULT",
         `  ${BETA}  exact_match  failed: -9007199254740997`,
       ].join("\n"),
@@ -653,9 +862,9 @@ describe("evals run with a baseline", () => {
     const machine = evalsRun("x_eval.py", "--baseline", "run_first", "--json");
 
     expect(human.status).toBe(2);
-    expect(human.stdout).toContain("uppercase · run_second · completed");
+    expect(human.stdout).toContain("uppercase · local run run_second · completed");
     expect(human.stdout).toContain(
-      'Not compared with baseline run_first: the runs used different datasets: revision "rev_854c88d1e7648742" in the baseline run and "rev_c975c5d18e3e9e4b" in the new run.',
+      `Regression check: not run, because the run can't be compared with baseline run_first: the runs used different datasets: revision "rev_854c88d1e7648742" in the baseline run and "rev_c975c5d18e3e9e4b" in the new run.`,
     );
     expect(machine.status).toBe(2);
     expect(json(machine.stdout)).toMatchObject({
@@ -678,7 +887,531 @@ describe("evals run with a baseline", () => {
 
     expect(run.status).toBe(2);
     expect(run.stdout).toContain(
-      'Not compared with baseline run_first: the file ran no evaluation named "titlecase", which the baseline run is of; it ran "uppercase".',
+      `Regression check: not run, because the run can't be compared with baseline run_first: the file ran no evaluation named "titlecase", which the baseline run is of; it ran "uppercase".`,
+    );
+  });
+});
+
+describe("evals run --baseline latest", () => {
+  /** When the recorded traceroot runs say they were created. */
+  const RECORDED_CREATED_AT = "2000-01-01T00:00:00.000000+00:00";
+  const RUNS = join(".traceroot", "eval", "runs");
+
+  /** Saves a recorded run as `id`, created at `createdAt`, the way an earlier run would have. */
+  function saveEarlier(
+    scenario: string,
+    id: string,
+    createdAt: string,
+    replace: [string, string][] = [],
+  ): void {
+    saveRun(scenario, id, [[RECORDED_CREATED_AT, createdAt], ...replace]);
+  }
+
+  /** The line that says what the run created at `createdAt` was picked by. */
+  function pickedLine(createdAt: string): string {
+    return `It's the latest complete run named "uppercase" from any file, started ${when(createdAt)}.`;
+  }
+
+  it("says it picked by evaluation name when the latest earlier run came from another file", () => {
+    pythonProject();
+    const created = "2026-11-02T09:00:00.000000+00:00";
+    evalFile("a_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_of_a",
+      replace: [[RECORDED_CREATED_AT, created]],
+    });
+    evalFile("b_eval.py", { replay: `${PYTHON}/one-fails`, run_id: "run_of_b" });
+
+    const first = evalsRun("a_eval.py");
+    const second = evalsRun("b_eval.py", "--baseline", "latest");
+
+    expect(first.status).toBe(0);
+    expect(second.status).toBe(18);
+    expect(second.stdout).toContain(
+      [
+        "Baseline   run_of_a · latest earlier run",
+        "Current    run_of_b",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    1 newly failing pair · 0 newly errored cases",
+        pickedLine(created),
+      ].join("\n"),
+    );
+  });
+
+  it("exits 2 when every case errored in the latest earlier run, since any run would pass against it", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_passed", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/task-error`, "run_all_raised", "2026-11-02T09:00:00.000000+00:00", [
+      ['"status": "not_scored"', '"status": "errored"'],
+      ['"passed": true', '"passed": false'],
+    ]);
+    evalFile("x_eval.py", { replay: `${PYTHON}/one-fails`, run_id: "run_now" });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    const reason =
+      "every case errored there and no case and scorer pair passed, so no regression could show";
+    expect(human.status).toBe(2);
+    expect(human.stdout).toContain(
+      `can't be compared with baseline run_all_raised, the latest earlier run of "uppercase": ${reason}.`,
+    );
+    expect(human.stdout).not.toContain("run_passed");
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      verdict: { newly_failing: [], not_comparable_reason: reason },
+    });
+  });
+
+  it("compares with the newer of two earlier runs, and names it as the latest earlier run", () => {
+    pythonProject();
+    // The older run's id sorts after the newer one's, so only created_at picks the newer.
+    saveEarlier(`${PYTHON}/one-fails`, "run_b_older", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_a_newer", "2026-11-02T09:00:00.000000+00:00");
+    evalFile("x_eval.py", { replay: `${PYTHON}/one-fails`, run_id: "run_c_now" });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+    const byId = evalsRun("x_eval.py", "--baseline", "run_a_newer", "--json");
+
+    expect(human.status).toBe(18);
+    expect(human.stdout).toContain(
+      [
+        "Regression check: failed",
+        "Baseline   run_a_newer · latest earlier run",
+        "Current    run_c_now",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    1 newly failing pair · 0 newly errored cases",
+        pickedLine("2026-11-02T09:00:00.000000+00:00"),
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+      ].join("\n"),
+    );
+    expect(machine.status).toBe(18);
+    const document = json(machine.stdout);
+    expect(document).toMatchObject({
+      outcome: "regressed",
+      baseline: {
+        local_run_id: "run_a_newer",
+        path: join(project, RUNS, "run_a_newer.json"),
+        evaluation_name: "uppercase",
+      },
+    });
+    // The document the run id gives, key for key, but for how long the run took.
+    expect({ ...document, elapsed_ms: 0 }).toEqual({ ...json(byId.stdout), elapsed_ms: 0 });
+  });
+
+  it("exits 2 naming the latest earlier run when it used another dataset, and doesn't fall back to an older one", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/inline-rows-a`, "run_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/inline-rows-b`, "run_new", "2026-11-02T09:00:00.000000+00:00");
+    evalFile("x_eval.py", { replay: `${PYTHON}/inline-rows-a`, run_id: "run_now" });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    expect(human.status).toBe(2);
+    expect(human.stdout).toContain(
+      `Regression check: not run, because the run can't be compared with baseline run_new, the latest earlier run of "uppercase": the runs used different datasets: revision "rev_c975c5d18e3e9e4b" in the baseline run and "rev_854c88d1e7648742" in the new run.`,
+    );
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      baseline: { local_run_id: "run_new" },
+      verdict: {
+        newly_failing: [],
+        not_comparable_reason: expect.stringContaining("the runs used different datasets"),
+      },
+    });
+  });
+
+  it("prints and saves the run, and exits 4, when no earlier run is saved, and the next run compares with it", () => {
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_first" });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    // The run the first one saved is this run's own, so it isn't an earlier run.
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    const reason = 'no earlier complete run of "uppercase" is saved in .traceroot/eval/runs';
+    expect(human.status).toBe(4);
+    expect(human.stdout).toBe(
+      [
+        "uppercase · local run run_first · completed",
+        "  3 cases · 0 errored · mean 1.5 ms per case",
+        "  SCORE        MEAN  SCORED  PASSED  FAILED",
+        "  exact_match  1     3 of 3  3       0",
+        "  not_empty    1     3 of 3  3       0",
+        "",
+        `Regression check: not run, because ${reason}.`,
+        "",
+        "The run took <elapsed> in all.",
+        "LLM use: not recorded; traceroot 0.5.1 doesn't count a run's LLM calls.",
+        "",
+        "Run file   .traceroot/eval/runs/run_first.json",
+        "Case file  .traceroot/eval/runs/run_first.cases.jsonl",
+        "",
+        "To compare the next run with this one:",
+        "  traceroot evals run x_eval.py --baseline run_first",
+        "",
+      ].join("\n"),
+    );
+    expect(human.stderr).not.toContain("error:");
+    expect(existsSync(join(project, RUNS, "run_first.json"))).toBe(true);
+    expect(machine.status).toBe(4);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      runs: [{ local_run_id: "run_first" }],
+      baseline: null,
+      verdict: {
+        newly_failing: [],
+        newly_errored: [],
+        changed: [],
+        not_comparable_reason: reason,
+        payloads: "complete",
+      },
+    });
+    expect(machine.stderr).not.toContain('"error"');
+
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_second" });
+    const next = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(next.status).toBe(0);
+    expect(next.stdout).toContain(
+      "Baseline   run_first · latest earlier run\nCurrent    run_second\n",
+    );
+  });
+
+  it("exits 4 when the only earlier run didn't run every case, and names it", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/sampled`, "run_sampled", "2026-11-01T09:00:00.000000+00:00");
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(4);
+    expect(run.stdout).toContain(
+      [
+        'Regression check: not run, because no earlier complete run of "uppercase" is saved in .traceroot/eval/runs.',
+        "Left out a run that didn't run every case: run_sampled.",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("exits 2 naming the latest earlier run when its case lines can't be read, and doesn't fall back to an older one", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_new", "2026-11-02T09:00:00.000000+00:00");
+    rmSync(join(project, RUNS, "run_new.cases.jsonl"));
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    const runs = join(project, RUNS);
+    const reason = `the latest earlier run of "uppercase", run_new, can't be read: the saved run ${join(runs, "run_new.json")} has no case lines: ${join(runs, "run_new.cases.jsonl")} is missing`;
+    expect(human.status).toBe(2);
+    expect(human.stdout).toContain(`\nRegression check: not run, because ${reason}.\n`);
+    expect(human.stdout).not.toContain("run_old");
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      baseline: null,
+      verdict: {
+        newly_failing: [],
+        newly_errored: [],
+        changed: [],
+        not_comparable_reason: reason,
+        payloads: "complete",
+      },
+    });
+  });
+
+  it("exits 2 naming the latest earlier run when its run file doesn't parse, and doesn't fall back to an older one", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_new", "2026-11-02T09:00:00.000000+00:00", [
+      ['"status": "completed",', ""],
+    ]);
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    const reason = `the latest earlier run of "uppercase", run_new, can't be read: ${join(project, RUNS, "run_new.json")}: run file: "status" is missing`;
+    expect(human.status).toBe(2);
+    expect(human.stdout).toContain(`\nRegression check: not run, because ${reason}.\n`);
+    expect(human.stdout).not.toContain("run_old");
+    expect(human.stdout).not.toContain("Couldn't read");
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      baseline: null,
+      verdict: {
+        newly_failing: [],
+        newly_errored: [],
+        changed: [],
+        not_comparable_reason: reason,
+        payloads: "complete",
+      },
+    });
+  });
+
+  it("gives the latest earlier run's payloads in the verdict when its case lines can't be read", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_new", "2026-11-02T09:00:00.000000+00:00", [
+      ['"payloads": "complete"', '"payloads": "truncated"'],
+    ]);
+    rmSync(join(project, RUNS, "run_new.cases.jsonl"));
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      verdict: {
+        not_comparable_reason: expect.stringContaining("run_new, can't be read"),
+        payloads: "truncated",
+      },
+    });
+  });
+
+  it("leaves out a run with no readable time, names it, and compares with the latest run it can order", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_complete", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_untimed", "not a time");
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain("Baseline   run_complete · latest earlier run\n");
+    expect(run.stdout).toContain(
+      '\nLeft out a run of "uppercase" with no readable time: run_untimed.\n',
+    );
+    expect(run.stdout).not.toContain("Couldn't read");
+  });
+
+  it("leaves out a run whose created_at is a number as one with no readable time", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_complete", "2026-11-01T09:00:00.000000+00:00");
+    saveRun(`${PYTHON}/all-pass`, "run_number_time", [
+      [`"${RECORDED_CREATED_AT}"`, "1793523600000"],
+    ]);
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain("Baseline   run_complete · latest earlier run\n");
+    expect(run.stdout).toContain(
+      '\nLeft out a run of "uppercase" with no readable time: run_number_time.\n',
+    );
+    expect(run.stdout).not.toContain("Couldn't read");
+  });
+
+  it("exits 2 for a file of two evaluations, naming each one's latest earlier run", () => {
+    pythonProject();
+    const second: [string, string][] = [['"uppercase"', '"second"']];
+    saveEarlier(`${PYTHON}/all-pass`, "run_upper_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_upper_new", "2026-11-02T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_second_old", "2026-11-01T09:00:00.000000+00:00", second);
+    // The run this run's `second` saves, which the stub saves before it starts: the newest, and
+    // still never picked.
+    saveEarlier(`${PYTHON}/all-pass`, "run_second_now", "2026-11-03T09:00:00.000000+00:00", second);
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_upper_now",
+      unfinished: true,
+      events: [
+        {
+          type: "evaluation_completed",
+          name: "second",
+          status: "completed",
+          local_run_id: "run_second_now",
+          run_id: null,
+          counts: { cases: 3, errored: 0, task_errors: 0, scorer_errors: 0, not_scored: 3 },
+        },
+        { type: "suite_completed", evaluations: 2, cancelled: false },
+      ],
+    });
+
+    const human = evalsRun("x_eval.py", "--baseline", "latest");
+    const machine = evalsRun("x_eval.py", "--baseline", "latest", "--json");
+
+    const reason =
+      '--baseline latest compares one evaluation, and 2 finished: "uppercase" (latest earlier complete run: run_upper_new), "second" (latest earlier complete run: run_second_old); give the run to compare with as --baseline <run id>';
+    expect(human.status).toBe(2);
+    expect(human.stdout).toContain(`\nRegression check: not run, because ${reason}.\n`);
+    expect(human.stdout).not.toContain("Baseline ");
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "not_comparable",
+      runs: [{ local_run_id: "run_upper_now" }, { local_run_id: "run_second_now" }],
+      baseline: null,
+      verdict: {
+        newly_failing: [],
+        newly_errored: [],
+        changed: [],
+        not_comparable_reason: reason,
+        payloads: "complete",
+      },
+    });
+  });
+
+  /** The completed event for a second evaluation `name`, saved as `runId` by the stub. */
+  function secondEvaluation(name: string, runId: string): object[] {
+    return [
+      {
+        type: "evaluation_completed",
+        name,
+        status: "completed",
+        local_run_id: runId,
+        run_id: null,
+        counts: { cases: 3, errored: 0, task_errors: 0, scorer_errors: 0, not_scored: 3 },
+      },
+      { type: "suite_completed", evaluations: 2, cancelled: false },
+    ];
+  }
+
+  it("names a saved run file it can't read when several evaluations finished", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_upper_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_second_now", "2026-11-03T09:00:00.000000+00:00", [
+      ['"uppercase"', '"second"'],
+    ]);
+    write(join(project, RUNS, "run_broken.json"), "{");
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_upper_now",
+      unfinished: true,
+      events: secondEvaluation("second", "run_second_now"),
+    });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(2);
+    expect(run.stdout).toContain("\nCouldn't read a saved run file: run_broken.\n");
+  });
+
+  it("says an evaluation's latest earlier run can't be read when several evaluations finished and its run file doesn't parse", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_upper_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_upper_new", "2026-11-02T09:00:00.000000+00:00", [
+      ['"status": "completed",', ""],
+    ]);
+    saveEarlier(`${PYTHON}/all-pass`, "run_second_now", "2026-11-03T09:00:00.000000+00:00", [
+      ['"uppercase"', '"second"'],
+    ]);
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_upper_now",
+      unfinished: true,
+      events: secondEvaluation("second", "run_second_now"),
+    });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(2);
+    expect(run.stdout).toContain(
+      `and 2 finished: "uppercase" (latest earlier run can't be read: run_upper_new), "second" (no earlier complete run); give the run`,
+    );
+  });
+
+  it("lists each evaluation that finished, so the count agrees when two share a name", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_upper_old", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/all-pass`, "run_dup_now", "2026-11-03T09:00:00.000000+00:00");
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_upper_now",
+      unfinished: true,
+      events: secondEvaluation("uppercase", "run_dup_now"),
+    });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    const each = '"uppercase" (latest earlier complete run: run_upper_old)';
+    expect(run.status).toBe(2);
+    expect(run.stdout).toContain(`and 2 finished: ${each}, ${each}; give the run`);
+  });
+
+  it("leaves out a newer run that didn't run every case, names it, and compares with the older complete one", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_complete", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/sampled`, "run_sampled", "2026-11-02T09:00:00.000000+00:00");
+    evalFile("x_eval.py", { replay: `${PYTHON}/one-fails`, run_id: "run_now" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(18);
+    expect(run.stdout).toContain(
+      [
+        "Regression check: failed",
+        "Baseline   run_complete · latest earlier run",
+        "Current    run_now",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    1 newly failing pair · 0 newly errored cases",
+        pickedLine("2026-11-01T09:00:00.000000+00:00"),
+        "Left out a newer run that didn't run every case: run_sampled.",
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+      ].join("\n"),
+    );
+  });
+
+  it("names a saved run file it can't read in a note, and compares with the latest run it can", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_complete", "2026-11-01T09:00:00.000000+00:00");
+    write(join(project, RUNS, "run_broken.json"), "{");
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain(
+      [
+        "Regression check: passed",
+        "Baseline   run_complete · latest earlier run",
+        "Current    run_now",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    0 newly failing pairs · 0 newly errored cases",
+        pickedLine("2026-11-01T09:00:00.000000+00:00"),
+        "Couldn't read a saved run file: run_broken.",
+        "",
+        "The run took <elapsed> in all.",
+      ].join("\n"),
+    );
+  });
+
+  it("tables every score after the notes with --verbose", () => {
+    pythonProject();
+    saveEarlier(`${PYTHON}/all-pass`, "run_complete", "2026-11-01T09:00:00.000000+00:00");
+    saveEarlier(`${PYTHON}/sampled`, "run_sampled", "2026-11-02T09:00:00.000000+00:00");
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_now" });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest", "--verbose");
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain(
+      [
+        "Regression check: passed",
+        "Baseline   run_complete · latest earlier run",
+        "Current    run_now",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    0 newly failing pairs · 0 newly errored cases",
+        pickedLine("2026-11-01T09:00:00.000000+00:00"),
+        "Left out a newer run that didn't run every case: run_sampled.",
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+        "exact_match  1         1        0",
+        "not_empty    1         1        0",
+        "",
+        "The run took <elapsed> in all.",
+      ].join("\n"),
     );
   });
 });
@@ -868,7 +1601,7 @@ describe("evals run when the evaluation can't run", () => {
       "error: the eval runner exited with status 0 before it reported the end of the run; its output is above",
     );
     expect(late.status).toBe(17);
-    expect(late.stdout).toContain(`uppercase · ${RECORDED_RUN_ID} · completed\n`);
+    expect(late.stdout).toContain(`uppercase · local run ${RECORDED_RUN_ID} · completed\n`);
     expect(late.stderr).toContain(
       "error: the eval runner exited with status 1; its output is above\n",
     );
@@ -936,6 +1669,21 @@ describe("evals run when the runner fails after an evaluation finished", () => {
   const FATAL_ERROR = `the eval runner failed with harness_error: ${FATAL.message}`;
   const CRASH = "the eval runner exited with status 1; its output is above";
 
+  it("exits 17 with --baseline latest and no earlier run, since the failure outranks it", () => {
+    pythonProject();
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_first",
+      unfinished: true,
+      events: [FATAL],
+    });
+
+    const run = evalsRun("x_eval.py", "--baseline", "latest");
+
+    expect(run.status).toBe(17);
+    expect(run.stderr).toContain(FATAL_ERROR);
+  });
+
   it("exits 18 when an evaluation that finished regressed, and still reports the failure", () => {
     pythonProject();
     saveRun(`${PYTHON}/all-pass`, "run_first");
@@ -950,10 +1698,18 @@ describe("evals run when the runner fails after an evaluation finished", () => {
     const machine = evalsRun("x_eval.py", "--baseline", "run_first", "--json");
 
     expect(human.status).toBe(18);
-    expect(human.stdout).toContain("uppercase · run_second · completed\n");
+    expect(human.stdout).toContain("uppercase · local run run_second · completed\n");
     expect(human.stdout).toContain(
       [
-        "Regressed against baseline run_first: 1 case and scorer pair newly fails.",
+        "Regression check: failed",
+        "Baseline   run_first",
+        "Current    run_second",
+        "Compared   3 cases · 6 case/scorer pairs",
+        "Changes    1 newly failing pair · 0 newly errored cases",
+        "",
+        "SCORE        BASELINE  CURRENT  CHANGE",
+        "exact_match  1         0.667    -0.333",
+        "not_empty    1         1        0",
         "",
         "Newly failing",
         "  CASE                     SCORER       RESULT",
@@ -986,8 +1742,8 @@ describe("evals run when the runner fails after an evaluation finished", () => {
     const run = evalsRun("x_eval.py");
 
     expect(run.status).toBe(17);
-    expect(run.stdout).toContain("uppercase · run_first · completed\n");
-    expect(run.stdout).toContain("No baseline given, so regressions weren't checked.\n");
+    expect(run.stdout).toContain("uppercase · local run run_first · completed\n");
+    expect(run.stdout).toContain("Regression check: skipped, because no baseline was given.\n");
     expect(run.stdout).not.toContain("--baseline");
   });
 
@@ -1005,9 +1761,9 @@ describe("evals run when the runner fails after an evaluation finished", () => {
     const machine = evalsRun("x_eval.py", "--baseline", "run_first", "--json");
 
     expect(human.status).toBe(17);
-    expect(human.stdout).toContain("uppercase · run_second · completed\n");
+    expect(human.stdout).toContain("uppercase · local run run_second · completed\n");
     expect(human.stdout).toContain(
-      "No regression against baseline run_first: nothing newly fails or newly errors.\n",
+      "Regression check: passed\nBaseline   run_first\nCurrent    run_second\n",
     );
     expect(human.stderr).toContain(`error: ${FATAL_ERROR}\n`);
     expect(machine.status).toBe(17);
@@ -1036,7 +1792,9 @@ describe("evals run when the runner fails after an evaluation finished", () => {
     const reason =
       'no evaluation named "titlecase", which the baseline run is of, finished before the eval runner stopped; it finished "uppercase"';
     expect(human.status).toBe(17);
-    expect(human.stdout).toContain(`Not compared with baseline run_first: ${reason}.\n`);
+    expect(human.stdout).toContain(
+      `Regression check: not run, because the run can't be compared with baseline run_first: ${reason}.\n`,
+    );
     expect(human.stderr).toContain(`error: ${FATAL_ERROR}\n`);
     expect(machine.status).toBe(17);
     expect(json(machine.stdout)).toMatchObject({
@@ -1059,7 +1817,7 @@ describe("evals run when the runner fails after an evaluation finished", () => {
     const machine = evalsRun("x_eval.py", "--json");
 
     expect(human.status).toBe(17);
-    expect(human.stdout).toContain("uppercase · run_first · completed\n");
+    expect(human.stdout).toContain("uppercase · local run run_first · completed\n");
     expect(human.stderr).toContain(`error: ${CRASH}\n`);
     expect(machine.status).toBe(17);
     expect(json(machine.stdout)).toMatchObject({
@@ -1091,6 +1849,108 @@ describe("evals run when the runner fails after an evaluation finished", () => {
   });
 });
 
+describe("evals run's progress line", () => {
+  /** A terminal 80 columns wide that keeps everything written to it. */
+  class TerminalSink extends StringSink {
+    readonly columns = 80;
+
+    constructor() {
+      super(true);
+    }
+  }
+
+  /** The spinner's frames, none of which a run without the line writes. */
+  const SPINNER = /[◒◐◓◑]/;
+
+  /** Runs the command in this process, with stderr a terminal unless `terminal` is false. */
+  async function runHere(
+    options: Partial<Pick<EvalsRunOptions, "json">> & {
+      env?: NodeJS.ProcessEnv;
+      terminal?: boolean;
+    } = {},
+  ): Promise<{ code: number; out: string; err: string }> {
+    const out = new StringSink(false);
+    const err = options.terminal === false ? new StringSink(false) : new TerminalSink();
+    const code = await runEvalsRun({
+      file: "x_eval.py",
+      json: options.json ?? false,
+      upload: null,
+      cwd: project,
+      env: { ...cliEnv(), ...options.env },
+      writers: { out, err },
+      now: () => 0,
+    });
+    return { code, out: out.data, err: err.data };
+  }
+
+  /** What stderr holds without the line: the runner it started, then the runner's output. */
+  function plainStderr(): string[] {
+    return [
+      `Running x_eval.py with traceroot 0.5.1 on Python 3.12.4 (${join(".venv", "bin", "python")})`,
+      "runner stdout",
+      "runner stderr",
+      "",
+    ];
+  }
+
+  it("draws on a terminal's stderr while the runner runs, and is gone before the summary", async () => {
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_first" });
+
+    const run = await runHere();
+    const plain = await runHere({ terminal: false });
+
+    expect(run.code).toBe(0);
+    expect(frames(run.err).some((frame) => SPINNER.test(frame))).toBe(true);
+    // Every row the line drew on is erased: what is left is what a run without it shows.
+    const rows = screen(run.err);
+    expect(rows.at(-1)).toBe("");
+    expect([...rows].sort()).toEqual([...plainStderr()].sort());
+    expect(run.err.endsWith(CLEAR_LINE)).toBe(true);
+    // The summary on stdout is the same either way.
+    expect(run.out).toBe(plain.out);
+  });
+
+  it("draws in a CI that says it isn't one", async () => {
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass` });
+
+    const run = await runHere({ env: { CI: "false" } });
+
+    expect(run.err).toContain(CLEAR_LINE);
+  });
+
+  it.each([
+    { what: "--json", json: true },
+    { what: "NO_COLOR", env: { NO_COLOR: "1" } },
+    { what: "TERM=dumb", env: { TERM: "dumb" } },
+    { what: "CI", env: { CI: "true" } },
+    { what: "a stderr that isn't a terminal", terminal: false },
+  ])("writes nothing of its own under $what", async ({ json, env, terminal }) => {
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass` });
+
+    const run = await runHere({ json, env, terminal });
+
+    expect(run.code).toBe(0);
+    expect(run.err).not.toContain("\x1b[2K");
+    expect(run.err).not.toMatch(SPINNER);
+    expect(run.err).not.toContain("Waiting for the runner");
+    expect(stripVTControlCharacters(run.err).split("\n").sort()).toEqual(plainStderr().sort());
+  });
+
+  it("writes nothing of its own from the built CLI, whose stderr here is a pipe", () => {
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass` });
+
+    const run = evalsRun("x_eval.py");
+
+    expect(run.status).toBe(0);
+    expect(run.raw.stderr).not.toContain("\x1b[2K");
+    expect(run.raw.stderr).not.toMatch(SPINNER);
+  });
+});
+
 describe("evals run interrupted", () => {
   it.each([
     { signal: "SIGINT", status: 130 },
@@ -1107,7 +1967,7 @@ describe("evals run interrupted", () => {
 
       expect(run.status).toBe(status);
       expect(run.stdout).toContain(
-        "uppercase · run_second · incomplete\n  1 case · 0 errored · mean 1.5 ms per case\n",
+        "uppercase · local run run_second · incomplete\n  1 case · 0 errored · mean 1.5 ms per case\n",
       );
       expect(run.stdout).toContain(`Interrupted by ${signal}, so nothing was compared.\n`);
       const pid = runnerPid();
@@ -1123,7 +1983,7 @@ describe("evals run interrupted", () => {
     const run = evalsRun("x_eval.py");
 
     expect(run.status).toBe(130);
-    expect(run.stdout).toContain("uppercase · run_second · incomplete\n");
+    expect(run.stdout).toContain("uppercase · local run run_second · incomplete\n");
     expect(run.stdout).toContain("The runner was interrupted.\n");
   });
 
@@ -1241,6 +2101,9 @@ describe("evals run --upload", () => {
     ] as [string, string][];
   }
 
+  /** An API key the stub doesn't accept, as one of another project is refused its runs. */
+  const OTHER_KEY = "tr-fake-other-0000";
+
   const RUN_URL = `https://app.example/projects/${STUB_PROJECT_ID}/evaluations/evr_stub_1`;
 
   /** What the stub was asked, without what it was sent. */
@@ -1252,6 +2115,26 @@ describe("evals run --upload", () => {
 
   const WHOAMI = `GET /api/v1/public/whoami Bearer ${STUB_API_KEY}`;
 
+  /** What the stub is asked when the CLI reads the cost TraceRoot priced the run `id` at. */
+  const read = (id: string) => `GET /api/v1/public/evaluation-runs/${id} Bearer ${STUB_API_KEY}`;
+
+  /** A run read's `usage`, every call priced. */
+  const PRICED = {
+    currency: "USD",
+    results_processed: 3,
+    results_pending: 0,
+    results_without_trace: 0,
+    task: { cost: 0.0035, llm_calls: 6, priced_llm_calls: 6, state: "complete" },
+    scorers: { cost: 0.0012, llm_calls: 3, priced_llm_calls: 3, state: "complete" },
+    combined: { cost: 0.0047, llm_calls: 9, priced_llm_calls: 9, state: "complete" },
+  };
+
+  /** Starts the stub over with `options`, for a test that needs it to answer otherwise. */
+  async function restartStub(options: TraceRootStubOptions): Promise<void> {
+    await stub.close();
+    stub = await startTraceRootStub(options);
+  }
+
   /** The `fatal` event that ends a recorded run. */
   function recordedFatal(scenario: string): { type: string; kind: string; message: string } {
     const lines = readFileSync(join(FIXTURES, scenario, "events.jsonl"), "utf8")
@@ -1260,11 +2143,32 @@ describe("evals run --upload", () => {
     return JSON.parse(lines.at(-1) ?? "") as { type: string; kind: string; message: string };
   }
 
-  /** The line under "To open it:" in a summary: the command that opens an uploaded run. */
+  /** The line under "To read the uploaded run…:" in a summary: the command that reads it. */
   function openCommand(stdout: string): string {
     const lines = stdout.split("\n");
-    return (lines[lines.findIndex((line) => line.endsWith("To open it:")) + 1] ?? "").trim();
+    return (lines[lines.findIndex((line) => line.endsWith("from the terminal:")) + 1] ?? "").trim();
   }
+
+  it("puts the SDK's Git notice in a few words for an uploaded run", async () => {
+    pythonProject();
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      replace: uploadedAs("evr_stub_1"),
+      stderr: `${GIT_NOTICE}\n`,
+    });
+
+    const run = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
+
+    expect(run.status).toBe(0);
+    expect(run.stderr).toContain(
+      [
+        "runner stderr",
+        "warning: no Git repository or commit was found, so the uploaded traces won't link to source code.",
+        "  Set TRACEROOT_GIT_REPO and TRACEROOT_GIT_REF: https://docs.traceroot.ai/tracing/git-context",
+        "",
+      ].join("\n"),
+    );
+  });
 
   it("makes no request to TraceRoot without --upload", async () => {
     pythonProject();
@@ -1292,7 +2196,7 @@ describe("evals run --upload", () => {
     const run = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
 
     expect(run.status).toBe(0);
-    expect(asked()).toEqual([WHOAMI]);
+    expect(asked()).toEqual([WHOAMI, read("evr_stub_1")]);
     expect(seen("runner-env.json")).toEqual({
       api_key: STUB_API_KEY,
       host: stub.url,
@@ -1304,22 +2208,28 @@ describe("evals run --upload", () => {
     expect(run.stderr).toContain(`Uploading to project Stub project at ${stub.url}\n`);
     expect(run.stdout).toContain(
       [
-        "uppercase · run_first · completed",
+        "uppercase · local run run_first · completed",
         "  3 cases · 0 errored · mean 1.5 ms per case",
         "  SCORE        MEAN  SCORED  PASSED  FAILED",
         "  exact_match  1     3 of 3  3       0",
         "  not_empty    1     3 of 3  3       0",
-        "  Run file   .traceroot/eval/runs/run_first.json",
-        "  Case file  .traceroot/eval/runs/run_first.cases.jsonl",
         "",
-        "No baseline given, so regressions weren't checked.",
+        "Regression check: skipped, because no baseline was given.",
+        "",
+        "The run took <elapsed> in all.",
+        "LLM use: not recorded; traceroot 0.5.1 doesn't count a run's LLM calls.",
+        "",
+        "Run file   .traceroot/eval/runs/run_first.json",
+        "Case file  .traceroot/eval/runs/run_first.cases.jsonl",
+        "Uploaded   traceroot run evr_stub_1",
+        `           ${RUN_URL}`,
+        "",
         "To compare the next run with this one:",
         "  traceroot evals run x_eval.py --baseline run_first",
-        "",
-        'Uploaded "uppercase" to TraceRoot as run evr_stub_1. To open it:',
-        `  ${RUN_URL}`,
-        `  traceroot evals runs get evr_stub_1 --project ${STUB_PROJECT_ID}`,
-        "TraceRoot adds cost and token use once it has processed the traces.",
+        "To read the uploaded run from the terminal:",
+        "  traceroot evals runs get evr_stub_1",
+        // The stub's run read has no usage, as an older host's, so the summary reports the missing breakdown.
+        "This report has no cost breakdown.",
         "",
       ].join("\n"),
     );
@@ -1429,6 +2339,39 @@ describe("evals run --upload", () => {
     }
   });
 
+  it("keeps the key out of the reason --baseline latest gives for a run it can't read, and the name of one", async () => {
+    pythonProject();
+    // The reason cuts the quoted value short at 57 characters, here 10 characters into the key.
+    const padding = "x".repeat(45);
+    saveRun(`${PYTHON}/all-pass`, "run_first", [
+      ["2000-01-01T00:00:00.000000+00:00", "2026-11-01T09:00:00.000000+00:00"],
+      ['"scorer_version": "2"', `"scorer_version": ["${padding}${STUB_API_KEY}"]`],
+    ]);
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_second",
+      replace: uploadedAs("evr_stub_1"),
+    });
+    write(join(project, ".traceroot", "eval", "runs", `${STUB_API_KEY}.json`), "{");
+    const args = ["x_eval.py", "--upload", "--baseline", "latest"];
+
+    const human = await evalsRunWith(uploadEnv(), ...args);
+    const machine = await evalsRunWith(uploadEnv(), ...args, "--json");
+
+    expect(human.status).toBe(2);
+    expect(human.stdout).toContain(`found ["${padding}<redacted>...`);
+    expect(human.stdout).toContain("Couldn't read a saved run file: <redacted>.\n");
+    expect(machine.status).toBe(2);
+    expect(json(machine.stdout)).toMatchObject({
+      verdict: {
+        not_comparable_reason: expect.stringContaining(`found ["${padding}<redacted>...`),
+      },
+    });
+    for (const run of [human, machine]) {
+      expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(STUB_API_KEY.slice(0, 8));
+    }
+  });
+
   it("adds each run's TraceRoot run id and link to the --json document", async () => {
     nodeProject();
     evalFile("x_eval.ts", {
@@ -1457,7 +2400,10 @@ describe("evals run --upload", () => {
     const human = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
 
     expect(json(run.stdout)).toMatchObject({ runs: [{ uploaded_run_url: null }] });
-    expect(human.stdout).toContain("To open it:\n  traceroot evals runs get evr_stub_1 --project ");
+    expect(human.stdout).toContain("\nUploaded   traceroot run evr_stub_1\n\n");
+    expect(human.stdout).toContain(
+      "To read the uploaded run from the terminal:\n  traceroot evals runs get evr_stub_1",
+    );
   });
 
   it("escapes a control character in a run's link", async () => {
@@ -1481,9 +2427,9 @@ describe("evals run --upload", () => {
     const run = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
 
     expect(run.status).toBe(0);
-    expect(asked()).toEqual([WHOAMI]);
+    expect(asked()).toEqual([WHOAMI, read("evr_stub_1")]);
     expect(seen("runner-env.json").api_key).toBe(STUB_API_KEY);
-    // A read under a browser login needs a project, so the command names one.
+    // The read would run under the login, which needs a project, so the command names one.
     expect(run.stdout).toContain(
       `  traceroot evals runs get evr_stub_1 --project ${STUB_PROJECT_ID}\n`,
     );
@@ -1502,7 +2448,7 @@ describe("evals run --upload", () => {
     );
 
     expect(run.status).toBe(0);
-    expect(asked()).toEqual([WHOAMI]);
+    expect(asked()).toEqual([WHOAMI, read("evr_stub_1")]);
   });
 
   it("exits 3 with only a browser login, before the runner starts", async () => {
@@ -1554,9 +2500,7 @@ describe("evals run --upload", () => {
     );
 
     expect(uploaded.status).toBe(0);
-    expect(uploaded.stdout).toContain(
-      `  ${pinned} evals runs get evr_stub_1 --project ${STUB_PROJECT_ID}\n`,
-    );
+    expect(uploaded.stdout).toContain(`  ${pinned} evals runs get evr_stub_1\n`);
     expect(noKey.status).toBe(3);
     expect(noKey.stderr).toContain(
       `Run \`${pinned} login --api-key <key>\` or set \`TRACEROOT_API_KEY\`.`,
@@ -1571,7 +2515,7 @@ describe("evals run --upload", () => {
 
     expect(run.status).toBe(3);
     expect(run.stderr).toContain(
-      `error: TraceRoot at ${stub.url} rejected the API key, so the evaluation didn't run: Invalid API key\n`,
+      `error: traceroot at ${stub.url} rejected the API key, so the evaluation didn't run: Invalid API key\n`,
     );
     expect(asked()).toEqual(["GET /api/v1/public/whoami Bearer tr-fake-rejected-0000"]);
     expect(runnerStarted()).toBe(false);
@@ -1586,7 +2530,7 @@ describe("evals run --upload", () => {
 
     expect(human.status).toBe(5);
     expect(human.stderr).toContain(
-      "error: couldn't check the API key with TraceRoot at http://127.0.0.1:9, so the evaluation didn't run: request to http://127.0.0.1:9 failed",
+      "error: couldn't check the API key with traceroot at http://127.0.0.1:9, so the evaluation didn't run: request to http://127.0.0.1:9 failed",
     );
     expect(machine.status).toBe(5);
     expect(machine.stdout).toBe("");
@@ -1615,7 +2559,7 @@ describe("evals run --upload", () => {
       expect(human.status).toBe(17);
       expect(human.stdout).toBe("");
       expect(human.stderr).toContain(
-        `error: ${file} gives an evaluation its cases as a plain list, which can't be uploaded: TraceRoot records an uploaded run against a Dataset, which the runner publishes before the run if TraceRoot doesn't have it yet. No case ran.\n\nDefine the cases as a Dataset, as in ${scenario.example}`,
+        `error: ${file} gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, which the runner publishes before the run if traceroot doesn't have it yet. No case ran.\n\nDefine the cases as a Dataset, as in ${scenario.example}`,
       );
       expect(human.stderr).toContain(", or run without --upload.\n");
       expect(machine.status).toBe(17);
@@ -1674,11 +2618,10 @@ describe("evals run --upload", () => {
     const machine = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--json");
 
     expect(human.status).toBe(17);
-    expect(human.stdout).toContain("uppercase · run_first · completed\n");
-    expect(human.stdout).toContain(
-      `Uploaded "uppercase" to TraceRoot as run evr_stub_1. To open it:\n  traceroot evals runs get evr_stub_1 --project ${STUB_PROJECT_ID}\n`,
-    );
-    const error = `x_eval.py gives an evaluation its cases as a plain list, which can't be uploaded: TraceRoot records an uploaded run against a Dataset, which the runner publishes before the run if TraceRoot doesn't have it yet. None of that evaluation's cases ran. "uppercase" finished before it, and was saved on this machine as run_first and uploaded to TraceRoot as evr_stub_1.\n\nDefine the cases as a Dataset, as in \`cases = Dataset("cases")\`, then \`cases.add(input, expected=...)\` for each case, or run without --upload.`;
+    expect(human.stdout).toContain("uppercase · local run run_first · completed\n");
+    expect(human.stdout).toContain("Uploaded   traceroot run evr_stub_1\n");
+    expect(openCommand(human.stdout)).toBe("traceroot evals runs get evr_stub_1");
+    const error = `x_eval.py gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, which the runner publishes before the run if traceroot doesn't have it yet. None of that evaluation's cases ran. "uppercase" finished before it, and was saved on this machine as run_first and uploaded to traceroot as evr_stub_1.\n\nDefine the cases as a Dataset, as in \`cases = Dataset("cases")\`, then \`cases.add(input, expected=...)\` for each case, or run without --upload.`;
     expect(human.stderr).toContain(`error: ${error}\n`);
     expect(human.stderr).not.toContain("No case ran");
     expect(machine.status).toBe(17);
@@ -1715,10 +2658,9 @@ describe("evals run --upload", () => {
     const machine = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--json");
 
     expect(human.status).toBe(17);
-    expect(human.stdout).toContain(
-      `Uploaded "uppercase" to TraceRoot as run evr_stub_1. To open it:\n  traceroot evals runs get evr_stub_1 --project ${STUB_PROJECT_ID}\n`,
-    );
-    const error = `the eval runner failed with harness_error: ${message}\n\nThe evaluation that failed saved no run on this machine either. "uppercase" finished before it, and was saved on this machine as run_first and uploaded to TraceRoot as evr_stub_1. To check the evaluation that failed without uploading it, rerun without --upload.`;
+    expect(human.stdout).toContain("Uploaded   traceroot run evr_stub_1\n");
+    expect(openCommand(human.stdout)).toBe("traceroot evals runs get evr_stub_1");
+    const error = `the eval runner failed with harness_error: ${message}\n\nThe evaluation that failed saved no run on this machine either. "uppercase" finished before it, and was saved on this machine as run_first and uploaded to traceroot as evr_stub_1. To check the evaluation that failed without uploading it, rerun without --upload.`;
     expect(human.stderr).toContain(`error: ${error}\n`);
     expect(human.stderr).not.toContain("The runner saved no run");
     expect(machine.status).toBe(17);
@@ -1741,7 +2683,7 @@ describe("evals run --upload", () => {
     const run = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
 
     expect(run.status).toBe(17);
-    expect(run.stdout).toContain('Not uploaded: "uppercase" finished without a TraceRoot run id.');
+    expect(run.stdout).toContain('Not uploaded: "uppercase" finished without a traceroot run id.');
     expect(run.stderr).toContain(
       'None of that evaluation\'s cases ran. "uppercase" finished before it, and was saved on this machine as run_first but not uploaded.\n',
     );
@@ -1778,6 +2720,28 @@ describe("evals run --upload", () => {
         flags: "--api-key <key>",
       }),
     },
+    {
+      // The read would use TRACEROOT_TOKEN's key, which reads another project whatever --project says.
+      given: "TRACEROOT_API_KEY, under another API key in TRACEROOT_TOKEN,",
+      access: () => ({
+        env: { ...uploadEnv(), TRACEROOT_TOKEN: OTHER_KEY },
+        args: [],
+        flags: "--api-key <key>",
+      }),
+    },
+    {
+      // The session in the file outranks TRACEROOT_TOKEN, but the command doesn't repeat the file.
+      given:
+        "TRACEROOT_API_KEY, with a login in the --env-file and another API key in TRACEROOT_TOKEN,",
+      access: () => {
+        write(join(project, "login.env"), "TRACEROOT_TOKEN=session-0001\n");
+        return {
+          env: { ...uploadEnv(), TRACEROOT_TOKEN: OTHER_KEY },
+          args: ["--env-file", "login.env"],
+          flags: "--api-key <key>",
+        };
+      },
+    },
   ])(
     "prints a command that opens the run when $given gave the key or the host",
     async (scenario) => {
@@ -1792,10 +2756,9 @@ describe("evals run --upload", () => {
       const opened = await cliFrom(BIN, env, ...words);
 
       expect(run.status).toBe(0);
-      expect(command).toBe(
-        `traceroot evals runs get evr_stub_1 --project ${STUB_PROJECT_ID} ${flags}`,
-      );
+      expect(command).toBe(`traceroot evals runs get evr_stub_1 ${flags}`);
       expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(STUB_API_KEY);
+      expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(OTHER_KEY);
       expect(program).toBe("traceroot");
       expect(opened.status).toBe(0);
       expect(asked().at(-1)).toBe(
@@ -1803,6 +2766,376 @@ describe("evals run --upload", () => {
       );
     },
   );
+
+  const PROJECT = ` --project ${STUB_PROJECT_ID}`;
+
+  it.each([
+    { given: "the environment", key: "env", login: false, read: "" },
+    { given: "the environment, and TRACEROOT_TOKEN", key: "env-token", login: false, read: "" },
+    { given: "the environment, under a browser login", key: "env", login: true, read: PROJECT },
+    {
+      given: "--api-key, under a browser login",
+      key: "flag",
+      login: true,
+      read: " --api-key <key>",
+    },
+    { given: "--env-file", key: "env-file", login: false, read: " --env-file upload.env" },
+    {
+      given: "--env-file, with a TRACEROOT_TOKEN beside it",
+      key: "env-file-token",
+      login: false,
+      read: `${PROJECT} --env-file upload.env`,
+    },
+    { given: "the config file", key: "config", login: false, read: "" },
+    { given: "the config file, under a browser login", key: "config", login: true, read: PROJECT },
+    { given: "a ./.env", key: "auto-env-file", login: false, read: "" },
+  ])(
+    "names the project in the read command unless the read would use the key: $given",
+    async ({ key, login, read }) => {
+      pythonProject();
+      evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, replace: uploadedAs("evr_stub_1") });
+      if (login) {
+        browserLogin();
+      }
+      let env = uploadEnv();
+      const args: string[] = [];
+      if (key === "flag") {
+        env = uploadEnv(null);
+        args.push("--api-key", STUB_API_KEY);
+      } else if (key === "env-file" || key === "env-file-token") {
+        const token = key === "env-file-token" ? "TRACEROOT_TOKEN=session-0001\n" : "";
+        write(join(project, "upload.env"), `${token}TRACEROOT_API_KEY=${STUB_API_KEY}\n`);
+        env = uploadEnv(null);
+        args.push("--env-file", "upload.env");
+      } else if (key === "env-token") {
+        env = { ...uploadEnv(), TRACEROOT_TOKEN: STUB_API_KEY };
+      } else if (key === "config") {
+        write(join(project, "cfg.json"), JSON.stringify({ api_key: STUB_API_KEY }));
+        env = { ...uploadEnv(null), TRACEROOT_CONFIG_PATH: join(project, "cfg.json") };
+      } else if (key === "auto-env-file") {
+        write(join(project, ".env"), `TRACEROOT_API_KEY=${STUB_API_KEY}\n`);
+        env = uploadEnv(null);
+      }
+
+      const run = await evalsRunWith(env, "x_eval.py", "--upload", ...args);
+
+      expect(run.status).toBe(0);
+      expect(seen("runner-env.json").api_key).toBe(STUB_API_KEY);
+      expect(openCommand(run.stdout)).toBe(`traceroot evals runs get evr_stub_1${read}`);
+    },
+  );
+
+  it("prints the run number the read after the upload gave, and leaves --json as it was", async () => {
+    await restartStub({ runNumber: 10 });
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, replace: uploadedAs("evr_stub_1") });
+
+    const human = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
+    const machine = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--json");
+
+    expect(human.stdout).toContain("Uploaded   traceroot run #10 · evr_stub_1\n");
+    expect(machine.status).toBe(0);
+    expect(json(machine.stdout)).toMatchObject({ outcome: "ok" });
+    expect(machine.stdout).not.toContain("run_number");
+    expect(machine.stdout).not.toContain("traceroot run #");
+  });
+
+  it("prints the cost TraceRoot priced the uploaded run at, and puts it in the --json document", async () => {
+    await restartStub({ runUsage: PRICED });
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, replace: uploadedAs("evr_stub_1") });
+
+    const human = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
+    const machine = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--json");
+
+    expect(human.status).toBe(0);
+    expect(human.stdout).toContain(
+      "  traceroot evals runs get evr_stub_1\nPriced by traceroot so far: task $0.0035, scorers $0.0012, total $0.0047.\n",
+    );
+    expect(machine.status).toBe(0);
+    expect(json(machine.stdout)).toMatchObject({
+      runs: [{ uploaded_run_id: "evr_stub_1", priced_usage: PRICED }],
+    });
+    expect(
+      `${human.raw.stdout}${human.raw.stderr}${machine.raw.stdout}${machine.raw.stderr}`,
+    ).not.toContain(STUB_API_KEY);
+  });
+
+  /** Makes each replayed case record the LLM use the SDK counted: 2 task calls and 1 scorer call. */
+  function countedUsage(language: "python" | "typescript"): [string, string][] {
+    const bucket = (calls: number) => ({
+      llm_calls: calls,
+      input_tokens: 100 * calls,
+      llm_calls_with_input_tokens: calls,
+      output_tokens: 10 * calls,
+      llm_calls_with_output_tokens: calls,
+      total_tokens: 110 * calls,
+      llm_calls_with_total_tokens: calls,
+    });
+    const usage = JSON.stringify({ task: bucket(2), scorers: bucket(1) });
+    return language === "python"
+      ? [
+          [
+            '"task_error": null, "trace_id": null',
+            `"task_error": null, "trace_id": null, "usage": ${usage}`,
+          ],
+        ]
+      : [
+          [
+            '"task_error":null,"trace_id":null',
+            `"task_error":null,"trace_id":null,"usage":${usage}`,
+          ],
+        ];
+  }
+
+  it.each([
+    {
+      language: "python" as const,
+      file: "x_eval.py",
+      replay: `${PYTHON}/all-pass`,
+      setUp: pythonProject,
+    },
+    {
+      language: "typescript" as const,
+      file: "x_eval.ts",
+      replay: `${TYPESCRIPT}/all-pass`,
+      setUp: nodeProject,
+    },
+  ])(
+    "puts the cost traceroot priced in the $language run's LLM use table, and prints no second cost",
+    async ({ language, file, replay, setUp }) => {
+      await restartStub({ runUsage: PRICED });
+      setUp();
+      evalFile(file, { replay, replace: [...uploadedAs("evr_stub_1"), ...countedUsage(language)] });
+
+      const human = await evalsRunWith(uploadEnv(), file, "--upload");
+      const machine = await evalsRunWith(uploadEnv(), file, "--upload", "--json");
+
+      expect(human.status).toBe(0);
+      expect(human.stdout).toContain(
+        [
+          "LLM USE         TASK     SCORERS",
+          "calls           6        3",
+          "input tokens    600      300",
+          "output tokens   60       30",
+          "total tokens    660      330",
+          "estimated cost  $0.0035  $0.0012",
+          "  estimated total: $0.0047",
+          "",
+        ].join("\n"),
+      );
+      expect(human.stdout).not.toContain("Priced by traceroot");
+      expect(human.stdout).not.toContain("A cost is unknown");
+      expect(human.stdout.endsWith("  traceroot evals runs get evr_stub_1\n")).toBe(true);
+      expect(machine.status).toBe(0);
+      expect(json(machine.stdout)).toMatchObject({
+        runs: [
+          { uploaded_run_id: "evr_stub_1", usage: { status: "reported" }, priced_usage: PRICED },
+        ],
+      });
+    },
+  );
+
+  /**
+   * A file of two uploaded evaluations: the replayed `uppercase` as run_first (evr_stub_1), then
+   * `second`, whose run is saved as run_other (evr_stub_2) with `replace` applied to its run file.
+   */
+  function twoUploadedEvaluations(replace: [string, string][] = []): void {
+    saveRun(`${PYTHON}/all-pass`, "run_other", replace);
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_first",
+      replace: uploadedAs("evr_stub_1"),
+      unfinished: true,
+      events: [
+        {
+          type: "evaluation_completed",
+          name: "second",
+          status: "completed",
+          local_run_id: "run_other",
+          run_id: "evr_stub_2",
+          counts: { cases: 3, errored: 0, task_errors: 0, scorer_errors: 0, not_scored: 3 },
+        },
+        { type: "suite_completed", evaluations: 2, cancelled: false },
+      ],
+    });
+  }
+
+  it("reads each uploaded evaluation's run once, and prints each one's cost", async () => {
+    await restartStub({ runUsage: PRICED });
+    pythonProject();
+    twoUploadedEvaluations();
+
+    const run = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
+
+    expect(run.status).toBe(0);
+    expect(asked()[0]).toBe(WHOAMI);
+    expect(asked().slice(1).sort()).toEqual([read("evr_stub_1"), read("evr_stub_2")]);
+    expect(run.stdout).toContain(
+      [
+        "Priced by traceroot so far:",
+        "  uppercase: task $0.0035, scorers $0.0012, total $0.0047",
+        "  second: task $0.0035, scorers $0.0012, total $0.0047",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("doesn't read a run TraceRoot never confirmed closing, and says so beside the run it read", async () => {
+    await restartStub({ runUsage: PRICED });
+    pythonProject();
+    twoUploadedEvaluations([
+      ['"failed_result_count": 0', '"failed_result_count": 0, "close_confirmed": false'],
+    ]);
+
+    const run = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
+
+    expect(run.status).toBe(0);
+    expect(asked()).toEqual([WHOAMI, read("evr_stub_1")]);
+    expect(run.stdout).toContain(
+      [
+        "Priced by traceroot so far:",
+        "  uppercase: task $0.0035, scorers $0.0012, total $0.0047",
+        "  second: cost not read",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("makes no request after an interrupted uploaded run, and still exits 130", async () => {
+    pythonProject();
+    evalFile("x_eval.py", {
+      wait: true,
+      replay: `${PYTHON}/interrupted`,
+      replace: uploadedAs("evr_stub_1"),
+    });
+
+    const run = await whileRunningWith(
+      uploadEnv(),
+      (child) => child.kill("SIGINT"),
+      "x_eval.py",
+      "--upload",
+    );
+
+    expect(run.status).toBe(130);
+    expect(run.stdout).toContain("Uploaded   traceroot run evr_stub_1\n");
+    expect(asked()).toEqual([WHOAMI]);
+  });
+
+  it("makes no request for a run saved before TraceRoot confirmed closing it", async () => {
+    pythonProject();
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      replace: [
+        ...uploadedAs("evr_stub_1"),
+        ['"failed_result_count": 0', '"failed_result_count": 0, "close_confirmed": false'],
+      ],
+    });
+
+    const run = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
+
+    expect(run.status).toBe(0);
+    expect(asked()).toEqual([WHOAMI]);
+    expect(run.stdout).toContain("This report has no cost breakdown.\n");
+  });
+
+  it("keeps the exit code and the verdict when reading the cost times out", async () => {
+    await restartStub({ holdRunReads: true });
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/one-fails`,
+      run_id: "run_second",
+      replace: uploadedAs("evr_stub_2"),
+    });
+    const args = ["x_eval.py", "--upload", "--baseline", "run_first"];
+
+    const human = await evalsRunWith(uploadEnv(), ...args);
+    const machine = await evalsRunWith(uploadEnv(), ...args, "--json");
+
+    expect(human.status).toBe(18);
+    expect(human.stdout).toContain("Regression check: failed\n");
+    expect(human.stdout).toContain("This report has no cost breakdown.\n");
+    expect(machine.status).toBe(18);
+    expect(json(machine.stdout)).toMatchObject({
+      outcome: "regressed",
+      verdict: { newly_failing: [{ case_id: BETA, scorer_name: "exact_match" }] },
+      runs: [{ uploaded_run_id: "evr_stub_2", priced_usage: null }],
+    });
+    expect(asked()).toEqual([WHOAMI, read("evr_stub_2"), WHOAMI, read("evr_stub_2")]);
+  });
+
+  it("exits at the read's deadline, its output whole, when the read's TLS handshake never finishes", async () => {
+    await restartStub({ stallRunReads: true });
+    pythonProject();
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/all-pass`,
+      run_id: "run_first",
+      replace: uploadedAs("evr_stub_1"),
+    });
+
+    const started = Date.now();
+    const run = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--json");
+    const took = Date.now() - started;
+
+    expect(run.status).toBe(0);
+    expect(json(run.stdout)).toMatchObject({
+      outcome: "ok",
+      runs: [{ uploaded_run_id: "evr_stub_1", priced_usage: null }],
+    });
+    // 3 seconds for the read, then the exit. The connection itself is held for 10.
+    expect(took).toBeGreaterThan(3000);
+    expect(took).toBeLessThan(8000);
+  });
+
+  it("lets a signal during the read skip it, and still prints the summary and exits with the run's code", async () => {
+    await restartStub({ holdRunReads: true });
+    pythonProject();
+    saveRun(`${PYTHON}/all-pass`, "run_first");
+    evalFile("x_eval.py", {
+      replay: `${PYTHON}/one-fails`,
+      run_id: "run_second",
+      replace: uploadedAs("evr_stub_2"),
+    });
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+    const listeners = () => signals.map((signal) => process.listenerCount(signal));
+    const before = listeners();
+    const out = new StringSink(false);
+
+    const done = runEvalsRun({
+      file: "x_eval.py",
+      baseline: "run_first",
+      json: false,
+      upload: {
+        apiKey: STUB_API_KEY,
+        host: stub.url,
+        timeoutMs: 10_000,
+        readFlags: [],
+        readNeedsProject: false,
+      },
+      cwd: project,
+      env: { ...uploadEnv(), CI: "true" },
+      writers: { out, err: new StringSink(false) },
+    });
+    // The host never answers the read, so it is in flight once the stub has the request.
+    const deadline = Date.now() + 10_000;
+    while (!asked().includes(read("evr_stub_2")) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const during = listeners();
+    const emitted = Date.now();
+    process.emit("SIGINT", "SIGINT");
+    const status = await done;
+    const waited = Date.now() - emitted;
+
+    expect(during).toEqual(before.map((count) => count + 1));
+    expect(waited).toBeLessThan(1000);
+    expect(status).toBe(18);
+    const text = stripVTControlCharacters(out.data);
+    expect(text).toContain("Regression check: failed\n");
+    expect(text).toContain("This report has no cost breakdown.\n");
+    expect(listeners()).toEqual(before);
+  });
 
   it("exits 18 for a regression and still says where the run was uploaded", async () => {
     pythonProject();
@@ -1816,12 +3149,9 @@ describe("evals run --upload", () => {
     const run = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--baseline", "run_first");
 
     expect(run.status).toBe(18);
-    expect(run.stdout).toContain(
-      "Regressed against baseline run_first: 1 case and scorer pair newly fails.",
-    );
-    expect(run.stdout).toContain(
-      `Uploaded "uppercase" to TraceRoot as run evr_stub_2. To open it:\n  traceroot evals runs get evr_stub_2 --project ${STUB_PROJECT_ID}\n`,
-    );
+    expect(run.stdout).toContain("Regression check: failed\n");
+    expect(run.stdout).toContain("Uploaded   traceroot run evr_stub_2\n");
+    expect(openCommand(run.stdout)).toBe("traceroot evals runs get evr_stub_2");
   });
 
   it("exits 17 naming an evaluation that finished without a TraceRoot run id", async () => {
@@ -1832,9 +3162,9 @@ describe("evals run --upload", () => {
     const machine = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--json");
 
     expect(human.status).toBe(17);
-    expect(human.stdout).toContain("uppercase · run_first · completed\n");
+    expect(human.stdout).toContain("uppercase · local run run_first · completed\n");
     expect(human.stdout).toContain(
-      'Not uploaded: "uppercase" finished without a TraceRoot run id. An evaluation defined with `local=True` or `report_to=` runs without uploading.\n',
+      'Not uploaded: "uppercase" finished without a traceroot run id. An evaluation defined with `local=True` or `report_to=` runs without uploading.\n',
     );
     expect(machine.status).toBe(17);
     expect(json(machine.stdout)).toMatchObject({
@@ -1853,7 +3183,7 @@ describe("evals run --upload", () => {
 
     expect(run.status).toBe(18);
     expect(run.stdout).toContain(
-      'Not uploaded: "uppercase" finished without a TraceRoot run id. An evaluation defined with `local: true` or `transport` runs without uploading.\n',
+      'Not uploaded: "uppercase" finished without a traceroot run id. An evaluation defined with `local: true` or `transport` runs without uploading.\n',
     );
   });
 });
@@ -1878,7 +3208,7 @@ describe("evals run's escaping", () => {
     expect(run.status).toBe(18);
     expect(run.raw.stdout).not.toContain(ESCAPE);
     expect(run.stdout).toContain(`  tc_${ESCAPED}  exact_match  failed: false`);
-    expect(run.stdout).toContain(`upper${ESCAPED} · run_second · completed`);
+    expect(run.stdout).toContain(`upper${ESCAPED} · local run run_second · completed`);
   });
 
   it("keeps a failure's message as written in the --json document, and escapes it on the error line", () => {

@@ -3785,6 +3785,8 @@ export interface components {
             status: "running" | "completed" | "completed_with_errors" | "failed" | "incomplete" | "cancelled";
             /** Task Error Count */
             task_error_count: number | null;
+            /** @description The run's cost and LLM calls. Null when the server can't report them yet, for example while an update is rolling out. */
+            usage?: components["schemas"]["RunUsage"] | null;
         };
         /**
          * RegisterRunRequest
@@ -3887,6 +3889,67 @@ export interface components {
              * @enum {string}
              */
             value_type: "numeric" | "boolean" | "categorical";
+        };
+        /**
+         * RunUsage
+         * @description Totals over the run's results whose traces TraceRoot has processed. The scorers'
+         *     cost is never part of ``metrics`` (cost), which stays the task-only mean.
+         */
+        RunUsage: {
+            /** @description The task plus the scorers. */
+            combined: components["schemas"]["RunUsageBucket"];
+            /**
+             * Currency
+             * @description Currency of every cost.
+             * @constant
+             */
+            currency: "USD";
+            /**
+             * Results Pending
+             * @description Results with a trace TraceRoot has not processed yet.
+             */
+            results_pending: number;
+            /**
+             * Results Processed
+             * @description Results whose trace TraceRoot has processed and found spans for.
+             */
+            results_processed: number;
+            /**
+             * Results Without Trace
+             * @description Results the totals leave out: no trace linked, no spans in the trace, or from before these totals were kept.
+             */
+            results_without_trace: number;
+            /** @description The scorers. */
+            scorers: components["schemas"]["RunUsageBucket"];
+            /** @description The task under test. */
+            task: components["schemas"]["RunUsageBucket"];
+        };
+        /**
+         * RunUsageBucket
+         * @description What one part of a run cost: the task, the scorers, or both.
+         */
+        RunUsageBucket: {
+            /**
+             * Cost
+             * @description Cost in USD: the priced LLM calls, plus what other spans, such as a paid tool call, reported. Null when none of them had a cost: a missing price is never reported as $0.
+             */
+            cost: number | null;
+            /**
+             * Llm Calls
+             * @description LLM calls made, priced or not. Embedding and decision calls count as LLM calls.
+             */
+            llm_calls: number;
+            /**
+             * Priced Llm Calls
+             * @description LLM calls that carried a price.
+             */
+            priced_llm_calls: number;
+            /**
+             * State
+             * @description How far the totals can be trusted, as of the spans received so far: spans that arrive later can still change them. First match wins. `processing`: some result's trace is still being processed. `unavailable`: no result was processed, as in a run from before these totals were kept. `no_calls`: no LLM call was received; a paid tool can still give a `cost`. `unpriced`: calls were received and none was priced. `partial`: some calls are unpriced or some results aren't in the totals. `complete`: every call received so far was priced and every result is in the totals.
+             * @enum {string}
+             */
+            state: "processing" | "unavailable" | "no_calls" | "unpriced" | "partial" | "complete";
         };
         /**
          * ScoreInput
