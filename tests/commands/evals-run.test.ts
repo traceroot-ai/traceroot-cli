@@ -2221,7 +2221,7 @@ describe("evals run --upload", () => {
         "",
         "Run file   .traceroot/eval/runs/run_first.json",
         "Case file  .traceroot/eval/runs/run_first.cases.jsonl",
-        "Uploaded   TraceRoot run evr_stub_1",
+        "Uploaded   traceroot run evr_stub_1",
         `           ${RUN_URL}`,
         "",
         "To compare the next run with this one:",
@@ -2400,7 +2400,7 @@ describe("evals run --upload", () => {
     const human = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
 
     expect(json(run.stdout)).toMatchObject({ runs: [{ uploaded_run_url: null }] });
-    expect(human.stdout).toContain("\nUploaded   TraceRoot run evr_stub_1\n\n");
+    expect(human.stdout).toContain("\nUploaded   traceroot run evr_stub_1\n\n");
     expect(human.stdout).toContain(
       "To read the uploaded run from the terminal:\n  traceroot evals runs get evr_stub_1",
     );
@@ -2515,7 +2515,7 @@ describe("evals run --upload", () => {
 
     expect(run.status).toBe(3);
     expect(run.stderr).toContain(
-      `error: TraceRoot at ${stub.url} rejected the API key, so the evaluation didn't run: Invalid API key\n`,
+      `error: traceroot at ${stub.url} rejected the API key, so the evaluation didn't run: Invalid API key\n`,
     );
     expect(asked()).toEqual(["GET /api/v1/public/whoami Bearer tr-fake-rejected-0000"]);
     expect(runnerStarted()).toBe(false);
@@ -2530,7 +2530,7 @@ describe("evals run --upload", () => {
 
     expect(human.status).toBe(5);
     expect(human.stderr).toContain(
-      "error: couldn't check the API key with TraceRoot at http://127.0.0.1:9, so the evaluation didn't run: request to http://127.0.0.1:9 failed",
+      "error: couldn't check the API key with traceroot at http://127.0.0.1:9, so the evaluation didn't run: request to http://127.0.0.1:9 failed",
     );
     expect(machine.status).toBe(5);
     expect(machine.stdout).toBe("");
@@ -2559,7 +2559,7 @@ describe("evals run --upload", () => {
       expect(human.status).toBe(17);
       expect(human.stdout).toBe("");
       expect(human.stderr).toContain(
-        `error: ${file} gives an evaluation its cases as a plain list, which can't be uploaded: TraceRoot records an uploaded run against a Dataset, which the runner publishes before the run if TraceRoot doesn't have it yet. No case ran.\n\nDefine the cases as a Dataset, as in ${scenario.example}`,
+        `error: ${file} gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, which the runner publishes before the run if traceroot doesn't have it yet. No case ran.\n\nDefine the cases as a Dataset, as in ${scenario.example}`,
       );
       expect(human.stderr).toContain(", or run without --upload.\n");
       expect(machine.status).toBe(17);
@@ -2619,9 +2619,9 @@ describe("evals run --upload", () => {
 
     expect(human.status).toBe(17);
     expect(human.stdout).toContain("uppercase · local run run_first · completed\n");
-    expect(human.stdout).toContain("Uploaded   TraceRoot run evr_stub_1\n");
+    expect(human.stdout).toContain("Uploaded   traceroot run evr_stub_1\n");
     expect(openCommand(human.stdout)).toBe("traceroot evals runs get evr_stub_1");
-    const error = `x_eval.py gives an evaluation its cases as a plain list, which can't be uploaded: TraceRoot records an uploaded run against a Dataset, which the runner publishes before the run if TraceRoot doesn't have it yet. None of that evaluation's cases ran. "uppercase" finished before it, and was saved on this machine as run_first and uploaded to TraceRoot as evr_stub_1.\n\nDefine the cases as a Dataset, as in \`cases = Dataset("cases")\`, then \`cases.add(input, expected=...)\` for each case, or run without --upload.`;
+    const error = `x_eval.py gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, which the runner publishes before the run if traceroot doesn't have it yet. None of that evaluation's cases ran. "uppercase" finished before it, and was saved on this machine as run_first and uploaded to traceroot as evr_stub_1.\n\nDefine the cases as a Dataset, as in \`cases = Dataset("cases")\`, then \`cases.add(input, expected=...)\` for each case, or run without --upload.`;
     expect(human.stderr).toContain(`error: ${error}\n`);
     expect(human.stderr).not.toContain("No case ran");
     expect(machine.status).toBe(17);
@@ -2658,9 +2658,9 @@ describe("evals run --upload", () => {
     const machine = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--json");
 
     expect(human.status).toBe(17);
-    expect(human.stdout).toContain("Uploaded   TraceRoot run evr_stub_1\n");
+    expect(human.stdout).toContain("Uploaded   traceroot run evr_stub_1\n");
     expect(openCommand(human.stdout)).toBe("traceroot evals runs get evr_stub_1");
-    const error = `the eval runner failed with harness_error: ${message}\n\nThe evaluation that failed saved no run on this machine either. "uppercase" finished before it, and was saved on this machine as run_first and uploaded to TraceRoot as evr_stub_1. To check the evaluation that failed without uploading it, rerun without --upload.`;
+    const error = `the eval runner failed with harness_error: ${message}\n\nThe evaluation that failed saved no run on this machine either. "uppercase" finished before it, and was saved on this machine as run_first and uploaded to traceroot as evr_stub_1. To check the evaluation that failed without uploading it, rerun without --upload.`;
     expect(human.stderr).toContain(`error: ${error}\n`);
     expect(human.stderr).not.toContain("The runner saved no run");
     expect(machine.status).toBe(17);
@@ -2683,7 +2683,7 @@ describe("evals run --upload", () => {
     const run = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
 
     expect(run.status).toBe(17);
-    expect(run.stdout).toContain('Not uploaded: "uppercase" finished without a TraceRoot run id.');
+    expect(run.stdout).toContain('Not uploaded: "uppercase" finished without a traceroot run id.');
     expect(run.stderr).toContain(
       'None of that evaluation\'s cases ran. "uppercase" finished before it, and was saved on this machine as run_first but not uploaded.\n',
     );
@@ -2833,11 +2833,11 @@ describe("evals run --upload", () => {
     const human = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload");
     const machine = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--json");
 
-    expect(human.stdout).toContain("Uploaded   TraceRoot run #10 · evr_stub_1\n");
+    expect(human.stdout).toContain("Uploaded   traceroot run #10 · evr_stub_1\n");
     expect(machine.status).toBe(0);
     expect(json(machine.stdout)).toMatchObject({ outcome: "ok" });
     expect(machine.stdout).not.toContain("run_number");
-    expect(machine.stdout).not.toContain("TraceRoot run #");
+    expect(machine.stdout).not.toContain("traceroot run #");
   });
 
   it("prints the cost TraceRoot priced the uploaded run at, and puts it in the --json document", async () => {
@@ -2850,7 +2850,7 @@ describe("evals run --upload", () => {
 
     expect(human.status).toBe(0);
     expect(human.stdout).toContain(
-      "  traceroot evals runs get evr_stub_1\nPriced by TraceRoot so far: task $0.0035, scorers $0.0012, total $0.0047.\n",
+      "  traceroot evals runs get evr_stub_1\nPriced by traceroot so far: task $0.0035, scorers $0.0012, total $0.0047.\n",
     );
     expect(machine.status).toBe(0);
     expect(json(machine.stdout)).toMatchObject({
@@ -2902,7 +2902,7 @@ describe("evals run --upload", () => {
       setUp: nodeProject,
     },
   ])(
-    "puts the cost TraceRoot priced in the $language run's LLM use table, and prints no second cost",
+    "puts the cost traceroot priced in the $language run's LLM use table, and prints no second cost",
     async ({ language, file, replay, setUp }) => {
       await restartStub({ runUsage: PRICED });
       setUp();
@@ -2924,7 +2924,7 @@ describe("evals run --upload", () => {
           "",
         ].join("\n"),
       );
-      expect(human.stdout).not.toContain("Priced by TraceRoot");
+      expect(human.stdout).not.toContain("Priced by traceroot");
       expect(human.stdout).not.toContain("A cost is unknown");
       expect(human.stdout.endsWith("  traceroot evals runs get evr_stub_1\n")).toBe(true);
       expect(machine.status).toBe(0);
@@ -2973,7 +2973,7 @@ describe("evals run --upload", () => {
     expect(asked().slice(1).sort()).toEqual([read("evr_stub_1"), read("evr_stub_2")]);
     expect(run.stdout).toContain(
       [
-        "Priced by TraceRoot so far:",
+        "Priced by traceroot so far:",
         "  uppercase: task $0.0035, scorers $0.0012, total $0.0047",
         "  second: task $0.0035, scorers $0.0012, total $0.0047",
         "",
@@ -2994,7 +2994,7 @@ describe("evals run --upload", () => {
     expect(asked()).toEqual([WHOAMI, read("evr_stub_1")]);
     expect(run.stdout).toContain(
       [
-        "Priced by TraceRoot so far:",
+        "Priced by traceroot so far:",
         "  uppercase: task $0.0035, scorers $0.0012, total $0.0047",
         "  second: cost not read",
         "",
@@ -3018,7 +3018,7 @@ describe("evals run --upload", () => {
     );
 
     expect(run.status).toBe(130);
-    expect(run.stdout).toContain("Uploaded   TraceRoot run evr_stub_1\n");
+    expect(run.stdout).toContain("Uploaded   traceroot run evr_stub_1\n");
     expect(asked()).toEqual([WHOAMI]);
   });
 
@@ -3150,7 +3150,7 @@ describe("evals run --upload", () => {
 
     expect(run.status).toBe(18);
     expect(run.stdout).toContain("Regression check: failed\n");
-    expect(run.stdout).toContain("Uploaded   TraceRoot run evr_stub_2\n");
+    expect(run.stdout).toContain("Uploaded   traceroot run evr_stub_2\n");
     expect(openCommand(run.stdout)).toBe("traceroot evals runs get evr_stub_2");
   });
 
@@ -3164,7 +3164,7 @@ describe("evals run --upload", () => {
     expect(human.status).toBe(17);
     expect(human.stdout).toContain("uppercase · local run run_first · completed\n");
     expect(human.stdout).toContain(
-      'Not uploaded: "uppercase" finished without a TraceRoot run id. An evaluation defined with `local=True` or `report_to=` runs without uploading.\n',
+      'Not uploaded: "uppercase" finished without a traceroot run id. An evaluation defined with `local=True` or `report_to=` runs without uploading.\n',
     );
     expect(machine.status).toBe(17);
     expect(json(machine.stdout)).toMatchObject({
@@ -3183,7 +3183,7 @@ describe("evals run --upload", () => {
 
     expect(run.status).toBe(18);
     expect(run.stdout).toContain(
-      'Not uploaded: "uppercase" finished without a TraceRoot run id. An evaluation defined with `local: true` or `transport` runs without uploading.\n',
+      'Not uploaded: "uppercase" finished without a traceroot run id. An evaluation defined with `local: true` or `transport` runs without uploading.\n',
     );
   });
 });

@@ -45,11 +45,11 @@ export function pricedCostLines(usage: PricedUsage): string[] {
 
   if (isProcessing(usage)) {
     return [
-      `TraceRoot is still processing ${pending} of the run's ${pending + processed} traced cases; run this command again for the full cost.`,
+      `traceroot is still processing ${pending} of the run's ${pending + processed} traced cases; run this command again for the full cost.`,
     ];
   }
   if (processed === 0) {
-    return ["unknown: TraceRoot has no cost breakdown for this run's cases."];
+    return ["unknown: traceroot has no cost breakdown for this run's cases."];
   }
   const lines =
     usage.combined?.state === "no_calls" && (usage.combined.cost ?? null) === null
@@ -76,8 +76,8 @@ export function withoutTraceNote(usage: PricedUsage): string | null {
   }
   const total = (usage.results_processed ?? 0) + (usage.results_pending ?? 0) + withoutTrace;
   return withoutTrace === 1
-    ? `1 of ${total} cases has no cost breakdown in TraceRoot, so its calls aren't counted.`
-    : `${withoutTrace} of ${total} cases have no cost breakdown in TraceRoot, so their calls aren't counted.`;
+    ? `1 of ${total} cases has no cost breakdown in traceroot, so its calls aren't counted.`
+    : `${withoutTrace} of ${total} cases have no cost breakdown in traceroot, so their calls aren't counted.`;
 }
 
 /** True while TraceRoot still has results whose trace it hasn't processed. */

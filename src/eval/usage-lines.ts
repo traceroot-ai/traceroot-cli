@@ -97,8 +97,8 @@ export function pricedLines(
   if (listed.length === uploaded.length && runs.every(({ state }) => state === "processing")) {
     return prose(
       one
-        ? "TraceRoot is still pricing the run's LLM calls; that command shows the cost once it has."
-        : "TraceRoot is still pricing the runs' LLM calls; those commands show the cost once it has.",
+        ? "traceroot is still pricing the run's LLM calls; that command shows the cost once it has."
+        : "traceroot is still pricing the runs' LLM calls; those commands show the cost once it has.",
     );
   }
   const [only] = runs;
@@ -107,25 +107,25 @@ export function pricedLines(
     if (only.state === "no_calls") {
       const [, ...notes] = only.lines;
       return [
-        ...prose("TraceRoot has recorded no LLM calls for the run so far."),
+        ...prose("traceroot has recorded no LLM calls for the run so far."),
         ...wrapLines(notes, view.width),
       ];
     }
     if (only.state !== "priced" && only.state !== "unpriced") {
       return prose(
-        "TraceRoot can't price the run's LLM calls: it has no trace for the run's cases.",
+        "traceroot can't price the run's LLM calls: it has no trace for the run's cases.",
       );
     }
     const [cost = "", ...notes] = only.lines;
     const what =
       only.state === "priced"
-        ? "Priced by TraceRoot so far"
-        : "TraceRoot hasn't priced any of the run's LLM calls so far";
+        ? "Priced by traceroot so far"
+        : "traceroot hasn't priced any of the run's LLM calls so far";
     return [...prose(`${what}: ${cost}.`), ...wrapLines(notes, view.width)];
   }
   // Said as priced only when at least one of the runs under it was.
   const header = runs.some(({ state }) => state === "priced")
-    ? "Priced by TraceRoot so far:"
+    ? "Priced by traceroot so far:"
     : "The runs' LLM cost so far:";
   return [
     ...prose(header),
@@ -284,11 +284,11 @@ function evaluationUsage(
     notes.push(`  These cover ${usage.cases_with_usage} of the run's ${usage.cases} cases.`);
   }
   if (estimates.some((bucket) => bucket?.state === "processing")) {
-    notes.push("  Pending costs show in evals runs get once TraceRoot has priced the run.");
+    notes.push("  Pending costs show in evals runs get once traceroot has priced the run.");
   } else if (estimate !== null && (estimate.results_processed ?? 0) > 0) {
     // Not final: more of a run's traces can arrive after TraceRoot first priced them.
     notes.push(
-      "  The estimated cost is what TraceRoot has priced so far; evals runs get shows the latest.",
+      "  The estimated cost is what traceroot has priced so far; evals runs get shows the latest.",
     );
   }
   const withoutTrace = estimate === null ? null : withoutTraceNote(estimate);

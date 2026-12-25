@@ -457,8 +457,8 @@ function savedLines(report: Report, view: View): string[] {
       // Two parts, so a narrow terminal puts the id on a line of its own rather than splitting it.
       const uploadedRun: LabelledValue =
         number === undefined
-          ? { items: ["TraceRoot run", id], separator: " " }
-          : { items: [`TraceRoot run #${number}`, id], separator: " · " };
+          ? { items: ["traceroot run", id], separator: " " }
+          : { items: [`traceroot run #${number}`, id], separator: " · " };
       lines.push(
         ...labelled(
           "Uploaded",
@@ -479,7 +479,7 @@ function savedLines(report: Report, view: View): string[] {
     if (unansweredRegistration(event, run)) {
       lines.push(
         ...wrapLine(
-          `TraceRoot didn't confirm registering the run of ${clean(JSON.stringify(event.name))}, so a run may exist there that was never closed.`,
+          `traceroot didn't confirm registering the run of ${clean(JSON.stringify(event.name))}, so a run may exist there that was never closed.`,
           view.width,
         ),
       );
@@ -495,7 +495,7 @@ function savedLines(report: Report, view: View): string[] {
         : "`local: true` or `transport`";
     lines.push(
       ...wrapLine(
-        `Not uploaded: ${names} finished without a TraceRoot run id. An evaluation defined with ${local} runs without uploading.`,
+        `Not uploaded: ${names} finished without a traceroot run id. An evaluation defined with ${local} runs without uploading.`,
         view.width,
       ),
     );
@@ -606,7 +606,7 @@ function uploadNotes(run: SavedRun | null): string[] {
     ...missingResults(run),
     ...(run?.file.upload_results.close_confirmed === false
       ? [
-          "TraceRoot didn't confirm closing the uploaded run, so it may still show as running there.",
+          "traceroot didn't confirm closing the uploaded run, so it may still show as running there.",
         ]
       : []),
   ];
@@ -628,7 +628,7 @@ function missingResults(run: SavedRun | null): string[] {
   }
   if (unconfirmed > 0) {
     notes.push(
-      `TraceRoot hadn't confirmed ${unconfirmed} ${plural(unconfirmed, "result")} when the run stopped, so the uploaded run may be missing ${unconfirmed === 1 ? "that case" : "those cases"}.`,
+      `traceroot hadn't confirmed ${unconfirmed} ${plural(unconfirmed, "result")} when the run stopped, so the uploaded run may be missing ${unconfirmed === 1 ? "that case" : "those cases"}.`,
     );
   }
   return notes;
