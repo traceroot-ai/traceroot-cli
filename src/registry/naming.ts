@@ -36,6 +36,7 @@ export const PLACEMENTS: Record<string, Placement> = {
     kind: "internal",
     note: "deliberately no CLI surface: per-field trace filtering belongs to the SQL query surface",
   },
+  list_labels: { kind: "internal", note: "Not surfaced in the CLI yet." },
   list_detectors: { kind: "command", path: ["detectors", "list"] },
   get_detector: { kind: "command", path: ["detectors", "get"] },
   list_findings: { kind: "command", path: ["findings", "list"] },
