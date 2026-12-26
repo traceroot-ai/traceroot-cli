@@ -154,7 +154,8 @@ export const evalRunsGet: Enhancer = {
   description:
     "Read one evaluation run's summary: the dataset version it used, whether it is complete, " +
     "partial or still running, how many cases scored and how many errored or went unscored, " +
-    "its scores and per-case cost and duration, the run's task, scorer and total cost, and its URL.",
+    "its scores, its per-case means of cost, duration, tokens and LLM calls, the run's task, " +
+    "scorer and total cost, and its URL.",
   // Deliberately no flags. Without this override the factory derives flags from
   // the tool's input schema, and a contract that still carries `baseline` would
   // put `--baseline` back. Comparison is a separate operation, not a read option.

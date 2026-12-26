@@ -197,7 +197,7 @@ project-scoped and need none of this.
 | `datasets versions get <version-id>` | Show one immutable version and one page of its test cases (input, expected, and the trace a case was captured from) — 200 by default, up to 1000. `--limit <n>`, `--cursor <cursor>` |
 | `evals list` | List the project's evaluations, newest first: how many runs each has and how its latest one ended. The `EVALUATION ID` column is what `evals runs list --evaluation-id` takes. `--limit <n>`, `--cursor <cursor>`, `--name <substring>` |
 | `evals runs list` | List evaluation runs, newest first, with the id each is read by. The row is identity and outcome only — counts and scores come from `evals runs get`. `--limit <n>`, `--cursor <cursor>`, `--evaluation-id <id>`, `--status <status>` |
-| `evals runs get <run-id>` | Show one run: the dataset version it pinned, how its cases came out, its per-scorer means and per-case cost and duration, the run's task, scorer and total cost, and a link to open it. |
+| `evals runs get <run-id>` | Show one run: the dataset version it pinned, how its cases came out, its per-scorer means and per-case means of cost, duration, tokens and LLM calls, the run's task, scorer and total cost, and a link to open it. |
 | `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's local run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--upload`, also send the run and its traces to traceroot. `--baseline <run id, path or latest>`, `--upload`, `--verbose` |
 | `skills list` | List first-party traceroot skills and install status across supported agents. |
 | `skills install [skill]` | Install an official skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
@@ -323,10 +323,13 @@ Four things these reads do deliberately:
   `next_cursor`. The lists return 50 by default and take `--limit` up to 200;
   `datasets versions get` reads 200 cases by default and takes `--limit` up to
   1000.
-- **`evals runs get` reports means, not totals.** A numeric score's value is its
-  mean over the results that carried it, a boolean score's is the share that came
-  back true, and a categorical score has no mean at all. Cost and duration are
-  labelled `(mean per case)`: a run's total cost is a different, larger number.
+- **`evals runs get` reports means, apart from its `Cost` line.** A numeric
+  score's value is its mean over the results that carried it, a boolean score's
+  is the share that came back true, and a categorical score has no mean at all.
+  Every metric, from cost and duration to tokens and LLM calls, is labelled
+  `(mean per case)`. The `Cost` line is the run's total instead, for the task,
+  the scorers and both, as traceroot priced it, with how many calls were priced
+  when not all were. A server that doesn't report it prints no `Cost` line.
 - **A run row carries no scores, counts or cost.** Those are aggregates over one
   run's results, so `evals runs list` stays identity and outcome, and
   `evals runs get` does the arithmetic one run at a time.
