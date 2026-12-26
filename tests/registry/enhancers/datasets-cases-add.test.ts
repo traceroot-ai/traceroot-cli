@@ -49,7 +49,7 @@ function printed(res: TestCaseSaved, json = false) {
 }
 
 const HINT = [
-  'pin v4 in your eval file with pull_dataset_version("dsv_91c3"), run the file before the fix (this case should fail), then fix and compare with that run:',
+  'pin v4 in your eval file with pull_dataset_version("dsv_91c3") (pullDatasetVersion in TypeScript), run the file before the fix to see how this case scores, then fix and compare with that run:',
   "  traceroot evals run <file>",
   "  traceroot evals run <file> --baseline <run id>",
   "",
@@ -119,7 +119,9 @@ describe("datasets cases add rendering", () => {
     const { err } = printed(
       saved({ created: false, version_number: 6, dataset_version_id: "dsv_b7e0" }),
     );
-    expect(err).toContain('pin v6 in your eval file with pull_dataset_version("dsv_b7e0")');
+    expect(err).toContain(
+      'pin v6 in your eval file with pull_dataset_version("dsv_b7e0") (pullDatasetVersion in TypeScript)',
+    );
   });
 
   it("never tells anyone to pin evals run, which has no version flag", () => {
@@ -302,10 +304,11 @@ describe("datasets cases add command", () => {
     [400, "The span input is over 1,000,000 characters, the most a test case holds", 2],
     [403, "this operation requires a user login; API keys are project-scoped", 3],
     [403, "Data outside retention window", 3],
-    [404, "Trace has no root span; pass span_id to choose the span to save", 4],
+    // Its 404 for a trace with no root span, and its 409 for a span saved with another answer.
+    [404, "This trace has no root span; pass a span ID to choose the span to save", 4],
     [
       409,
-      "Span 00f067aa0ba902b7 of this trace is already saved as case_0007 with a different expected answer",
+      "This span is already saved as test case case_0007 with a different expected output; edit that case to change it",
       6,
     ],
   ])("prints the server's %i text unchanged", async (status, message, exitCode) => {

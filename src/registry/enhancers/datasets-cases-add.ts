@@ -2,7 +2,6 @@ import type { Command } from "commander";
 import type { TestCaseSaved } from "../../api/client.js";
 import { type Writers, writeJson } from "../../output.js";
 import { renderFields } from "../../render/fields.js";
-import { versionLabel } from "./dataset-versions-get.js";
 import { clean } from "./eval-reads.js";
 import { suggest } from "./signals-get.js";
 import type { Enhancer, RenderContext } from "./types.js";
@@ -34,13 +33,13 @@ export function renderTestCaseSaved(res: TestCaseSaved, opts: RenderTestCaseSave
     return;
   }
   const { test_case: testCase } = res;
-  const version = versionLabel(res.version_number, null) ?? "this version";
+  const version = `v${res.version_number}`;
   renderFields(
     [
       ["Result", res.created ? "saved" : "already saved; no new version was published"],
       ["Test case ID", clean(testCase.test_case_id)],
       ["Dataset ID", clean(testCase.dataset_id)],
-      ["Version", clean(version)],
+      ["Version", version],
       ["Version ID", clean(res.dataset_version_id)],
       ["Review", clean(testCase.review)],
       ["Expected", testCase.expected_set ? "set" : "not set"],
@@ -52,7 +51,7 @@ export function renderTestCaseSaved(res: TestCaseSaved, opts: RenderTestCaseSave
   // Printed verbatim, never composed from an id and a host.
   writers.out.write(`\n${clean(res.url)}\n`);
   suggest(
-    `pin ${clean(version)} in your eval file with pull_dataset_version("${clean(res.dataset_version_id)}"), run the file before the fix (this case should fail), then fix and compare with that run:`,
+    `pin ${version} in your eval file with pull_dataset_version("${clean(res.dataset_version_id)}") (pullDatasetVersion in TypeScript), run the file before the fix to see how this case scores, then fix and compare with that run:`,
     ["traceroot evals run <file>", "traceroot evals run <file> --baseline <run id>"],
     writers,
   );

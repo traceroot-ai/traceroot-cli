@@ -2237,7 +2237,7 @@ export interface components {
         CreateTestCaseFromTraceRequest: {
             /**
              * Expected
-             * @description The correct answer, only when the user gives it; omit it otherwise. The trace's observed output is never the expected answer.
+             * @description The correct answer, if you know it; omit it otherwise. The trace's observed output is never the expected answer.
              */
             expected?: string | null;
             /**
