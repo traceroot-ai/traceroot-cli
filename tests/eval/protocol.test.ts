@@ -64,6 +64,16 @@ describe("parseEvents", () => {
     ]);
   });
 
+  it("keeps the run a fatal event names as kept, and drops a local_run_id that isn't a string", () => {
+    const fatal = { type: "fatal", kind: "harness_error", message: "EvalCompletionError: x" };
+
+    expect(parseEvents(stream({ ...fatal, local_run_id: "run_kept" }))).toEqual([
+      { ...fatal, local_run_id: "run_kept" },
+    ]);
+    expect(parseEvents(stream({ ...fatal, local_run_id: 7 }))).toEqual([fatal]);
+    expect(parseEvents(stream({ ...fatal, local_run_id: null }))).toEqual([fatal]);
+  });
+
   it("keeps the TraceRoot run id of an uploaded run", () => {
     const [event] = parseEvents(stream({ ...completed, run_id: "2f6c" }));
 
@@ -169,7 +179,61 @@ describe("parseRunFile", () => {
       artifact: { payloads: "complete" },
       dashboard_url: null,
       upload_results: { failed: 0, unconfirmed: 0, close_confirmed: true },
+      run_id: null,
+      recorded: {
+        schema_version: "1",
+        kind: "eval_run",
+        local_run_id: "run_00000000000000000000000001",
+        case_count: 2,
+        counts: undefined,
+        scores: undefined,
+        scorer_specs: undefined,
+        emitted_metrics: undefined,
+        sdk_language: undefined,
+        sdk_version: undefined,
+      },
     });
+  });
+
+  it("keeps the fields only the gate reads as written, and a missing one as undefined", () => {
+    const specs = [{ key: "q", name: "q", version: "1", threshold: 0.8, extra: { deep: [1] } }];
+    const file = {
+      ...runFile,
+      counts: { cases: "2" },
+      scores: null,
+      scorer_specs: specs,
+      emitted_metrics: { q: ["q"] },
+      sdk_language: "python",
+      sdk_version: "0.5.3",
+    };
+
+    const { recorded } = parseRunFile(JSON.stringify(file));
+
+    expect(recorded).toEqual({
+      schema_version: "1",
+      kind: "eval_run",
+      local_run_id: "run_00000000000000000000000001",
+      case_count: 2,
+      counts: { cases: "2" },
+      scores: null,
+      scorer_specs: specs,
+      emitted_metrics: { q: ["q"] },
+      sdk_language: "python",
+      sdk_version: "0.5.3",
+    });
+    expect(parseRunFile(JSON.stringify({ ...file, emitted_metrics: null })).recorded).toMatchObject(
+      { emitted_metrics: null },
+    );
+    expect(parseRunFile(JSON.stringify({ ...file, dataset: null })).recorded.case_count).toBe(
+      undefined,
+    );
+  });
+
+  it("reads the run file's own TraceRoot run id, as null when it isn't a string", () => {
+    expect(parseRunFile(JSON.stringify({ ...runFile, run_id: "evr_1" })).run_id).toBe("evr_1");
+    expect(parseRunFile(JSON.stringify({ ...runFile, run_id: 7 })).run_id).toBeNull();
+    const { run_id: _id, ...withoutId } = runFile;
+    expect(parseRunFile(JSON.stringify(withoutId)).run_id).toBeNull();
   });
 
   it("reads the counts of results TraceRoot may be missing, 0 when absent or not a count", () => {
@@ -689,6 +753,60 @@ describe("an inline dataset's revision", () => {
   });
 });
 
+describe("text that isn't JSON", () => {
+  /** Why a run file that holds `text` can't be read. */
+  function reason(text: string): string {
+    try {
+      parseRunFile(text);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    throw new Error("the text was read");
+  }
+
+  it.each([
+    { what: "a value that isn't one", text: '{"name": xtr-payload}', at: "'x'", position: 9 },
+    { what: "a misspelled literal", text: '{"ok": trap, "a": "payload"}', at: "'a'", position: 9 },
+    { what: "a trailing comma", text: '["payload", "payload",]', at: "']'", position: 22 },
+    { what: "text", text: "payload of a case", at: "'p'", position: 0 },
+    { what: "a lone undefined", text: "undefined", at: "'u'", position: 0 },
+    {
+      what: "a character outside the BMP",
+      text: '["payload", \u{1f600}]',
+      at: "'\u{1f600}'",
+      position: 12,
+    },
+  ])("names the token of $what, and never quotes the text around it", ({ text, at, position }) => {
+    expect(reason(text)).toBe(
+      `run file: not valid JSON (Unexpected token ${at} in JSON at position ${position} (line 1 column ${position + 1}))`,
+    );
+  });
+
+  it("gives the line and column in a file of several lines", () => {
+    const text = JSON.stringify({ name: "payload", tags: ["a", "b"] }, null, 2);
+
+    expect(reason(text.replace('"b"', "payload"))).toBe(
+      "run file: not valid JSON (Unexpected token 'p' in JSON at position 48 (line 5 column 5))",
+    );
+  });
+
+  it("points past a bare NaN, which it reads, at what it can't", () => {
+    expect(reason('{"mean": NaN, "low": -Infinity, "name": xtr-payload}')).toBe(
+      "run file: not valid JSON (Unexpected token 'x' in JSON at position 40 (line 1 column 41))",
+    );
+  });
+
+  it.each([
+    { text: "", says: "Unexpected end of JSON input" },
+    { text: '{"mean": NaN, "name": "pay', says: "Unterminated string in JSON at position 26" },
+    { text: "{ name: 1 }", says: "Expected property name or '}' in JSON at position 2" },
+    { text: '{"a": 1} pay', says: "Unexpected non-whitespace character after JSON at position 9" },
+    { text: "[1NaN]", says: "Expected ',' or ']' after array element in JSON at position 2" },
+  ])("keeps the parser's own reason when it quotes no text: $says", ({ text, says }) => {
+    expect(reason(text)).toContain(`run file: not valid JSON (${says}`);
+  });
+});
+
 /**
  * traceroot writes a float that is NaN or infinite as a bare `NaN`, `Infinity` or `-Infinity`,
  * which isn't JSON. These tests put such tokens into copies of a recorded run.
@@ -745,11 +863,13 @@ describe("a bare NaN, Infinity or -Infinity", () => {
     });
   });
 
-  it("leaves a run file parsing to the same run as without them", () => {
+  it("leaves a run file parsing to the same run as with null in their place", () => {
     const original = read("runs", `${run}.json`);
     let text = swap(original, '"mean": 4.666666666666667', '"mean": NaN');
     text = swap(text, '"value": 4,', '"value": -Infinity,');
+    let nulls = swap(original, '"mean": 4.666666666666667', '"mean": null');
+    nulls = swap(nulls, '"value": 4,', '"value": null,');
 
-    expect(parseRunFile(text)).toEqual(parseRunFile(original));
+    expect(parseRunFile(text)).toEqual(parseRunFile(nulls));
   });
 });

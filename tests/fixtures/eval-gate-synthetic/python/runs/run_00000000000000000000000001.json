@@ -1,0 +1,123 @@
+{
+  "schema_version": "1",
+  "kind": "eval_run",
+  "local_run_id": "run_00000000000000000000000001",
+  "run_id": null,
+  "created_at": "2000-01-01T00:00:00.000000+00:00",
+  "evaluation_name": "routing",
+  "status": "completed",
+  "candidate_version": null,
+  "run_mode": "full",
+  "is_final": true,
+  "sample": {
+    "count": null,
+    "seed": null
+  },
+  "dataset": {
+    "dataset_id": "ds_synthetic_tickets",
+    "revision": "rev_synthetic_0001",
+    "dataset_version_id": null,
+    "case_count": 3
+  },
+  "scorers": [
+    {
+      "name": "route_ok",
+      "version": "1"
+    },
+    {
+      "name": "tool_called",
+      "version": "1"
+    },
+    {
+      "name": "args_valid",
+      "version": "1"
+    },
+    {
+      "name": "quality",
+      "version": "2"
+    }
+  ],
+  "scorer_specs": [
+    {
+      "key": "route_ok",
+      "name": "route_ok",
+      "version": "1",
+      "scorer_type": "code",
+      "value_type": "boolean",
+      "direction": "higher_is_better",
+      "output_type": "score",
+      "language": "python",
+      "source": "def route_ok(ctx):\n    return ctx.output[\"route\"] == ctx.expected[\"route\"]"
+    },
+    {
+      "key": "tool_checks",
+      "name": "tool_checks",
+      "version": "1",
+      "scorer_type": "code",
+      "value_type": "boolean",
+      "direction": "higher_is_better",
+      "output_type": "score",
+      "language": "python",
+      "source": "def tool_checks(ctx):\n    call = ctx.output[\"tool_call\"]\n    return {\"tool_called\": call is not None, \"args_valid\": call is not None and \"id\" in call[\"args\"]}"
+    },
+    {
+      "key": "quality",
+      "name": "quality",
+      "version": "2",
+      "scorer_type": "code",
+      "value_type": "numeric",
+      "direction": "higher_is_better",
+      "threshold": 0.8,
+      "output_type": "score",
+      "language": "python",
+      "source": "def quality(ctx):\n    return grade(ctx.output[\"reply\"])"
+    }
+  ],
+  "emitted_metrics": {
+    "route_ok": ["route_ok"],
+    "tool_checks": ["args_valid", "tool_called"],
+    "quality": ["quality"]
+  },
+  "sdk_language": "python",
+  "sdk_version": "0.5.3",
+  "metadata": null,
+  "counts": {
+    "cases": 3,
+    "errored": 0,
+    "task_errors": 0,
+    "scorer_errors": 0,
+    "not_scored": 3
+  },
+  "scores": {
+    "route_ok": {
+      "name": "route_ok",
+      "mean": 1.0,
+      "count": 3
+    },
+    "tool_called": {
+      "name": "tool_called",
+      "mean": 1.0,
+      "count": 3
+    },
+    "args_valid": {
+      "name": "args_valid",
+      "mean": 1.0,
+      "count": 3
+    },
+    "quality": {
+      "name": "quality",
+      "mean": 0.9,
+      "count": 3
+    }
+  },
+  "upload": {
+    "status": "uploaded",
+    "dashboard_url": null,
+    "failed_result_count": 0
+  },
+  "artifact": {
+    "run": ".traceroot/eval/runs/run_00000000000000000000000001.json",
+    "cases": ".traceroot/eval/runs/run_00000000000000000000000001.cases.jsonl",
+    "payloads": "complete"
+  }
+}

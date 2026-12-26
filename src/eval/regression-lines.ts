@@ -13,6 +13,7 @@ import { scoreMeans } from "./score-means.js";
 import {
   ERROR_WIDTH,
   type LabelledValue,
+  VALUE_WIDTH,
   type View,
   erroredTable,
   labelled,
@@ -54,9 +55,6 @@ const LISTED_IDS = 3;
  * below 0.001 is real.
  */
 const SAME_MEAN = 1e-12;
-
-/** How wide a score value may print in the summary. */
-const VALUE_WIDTH = 60;
 
 /**
  * The regression check, under its own label so it reads apart from the results: what comparing the

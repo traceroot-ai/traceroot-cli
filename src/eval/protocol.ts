@@ -110,6 +110,12 @@ export interface FatalEvent {
   type: "fatal";
   kind: string;
   message: string;
+  /**
+   * The run the evaluation that failed kept on this machine, from an SDK that keeps a run whose
+   * cases all ran when TraceRoot didn't confirm completing it. Its `evaluation_completed` comes
+   * first. Absent from every older runner's event, and when nothing was kept.
+   */
+  local_run_id?: string;
 }
 
 export type RunnerEvent =
@@ -188,6 +194,43 @@ export interface RunFile {
    * running. A missing value means true, as the SDKs define it.
    */
   upload_results: { failed: number; unconfirmed: number; close_confirmed: boolean };
+  /**
+   * The TraceRoot run id the run file records, or null. Unlike the event's `run_id`, it is kept for
+   * a run TraceRoot registered and didn't confirm closing, so it says that TraceRoot has the run,
+   * not that the upload finished.
+   */
+  run_id: string | null;
+  /** What the run file records for `evals run --gate`, read as written ({@link RecordedFields}). */
+  recorded: RecordedFields;
+}
+
+/**
+ * The run-file fields only `evals run --gate` reads, each as the runner wrote it, and undefined
+ * when the file has no such key, so a field an older SDK doesn't write differs from one written as
+ * null. They are read without any check: a run with a field missing or malformed still loads for
+ * every other use, and the gate says what is wrong with it (src/eval/gate.ts).
+ */
+export interface RecordedFields {
+  /** `"1"` for both SDKs' runs. */
+  schema_version: unknown;
+  /** `"eval_run"`. */
+  kind: unknown;
+  /** The id the run file records for itself, which a renamed baseline file keeps. */
+  local_run_id: unknown;
+  /** `dataset.case_count`: how many cases the run ran. */
+  case_count: unknown;
+  /** The run's counts, as the runner reports them in `evaluation_completed` too. */
+  counts: unknown;
+  /** Each score name's summary, `{ <name>: { name, mean, count } }`. */
+  scores: unknown;
+  /** The declared policy of each scorer. */
+  scorer_specs: unknown;
+  /** Which metric names each scorer gave, `{ <scorer name>: [<metric>, ...] }`. */
+  emitted_metrics: unknown;
+  /** `"python"` or `"typescript"`: the SDK that wrote the run. */
+  sdk_language: unknown;
+  /** The version of the SDK that wrote the run, as its `hello` event gives it. */
+  sdk_version: unknown;
 }
 
 export interface CaseScore {
@@ -311,6 +354,7 @@ export function parseRunFile(text: string): RunFile {
   const dataset = file.nullableObject("dataset");
   const artifact = file.object("artifact");
   const upload = file.nullableObject("upload");
+  const runId = file.asWritten("run_id");
   return {
     evaluation_name: file.string("evaluation_name"),
     created_at: stringOrNull(file.value("created_at")),
@@ -329,6 +373,19 @@ export function parseRunFile(text: string): RunFile {
       failed: resultCount(upload?.value("failed_result_count")),
       unconfirmed: resultCount(upload?.value("unconfirmed_result_count")),
       close_confirmed: upload?.value("close_confirmed") !== false,
+    },
+    run_id: typeof runId === "string" ? runId : null,
+    recorded: {
+      schema_version: file.asWritten("schema_version"),
+      kind: file.asWritten("kind"),
+      local_run_id: file.asWritten("local_run_id"),
+      case_count: dataset?.asWritten("case_count"),
+      counts: file.asWritten("counts"),
+      scores: file.asWritten("scores"),
+      scorer_specs: file.asWritten("scorer_specs"),
+      emitted_metrics: file.asWritten("emitted_metrics"),
+      sdk_language: file.asWritten("sdk_language"),
+      sdk_version: file.asWritten("sdk_version"),
     },
   };
 }
@@ -455,8 +512,15 @@ function readEvent(raw: Record<string, unknown>, lineNumber: number): RunnerEven
         evaluations: event.number("evaluations"),
         cancelled: event.boolean("cancelled"),
       };
-    case "fatal":
-      return { type, kind: event.string("kind"), message: event.string("message") };
+    case "fatal": {
+      const local = event.asWritten("local_run_id");
+      return {
+        type,
+        kind: event.string("kind"),
+        message: event.string("message"),
+        ...(typeof local === "string" ? { local_run_id: local } : {}),
+      };
+    }
     default:
       return null;
   }
@@ -466,8 +530,8 @@ function parseObject(text: string, where: string): Record<string, unknown> {
   let parsed: unknown;
   try {
     parsed = parseJson(text);
-  } catch (error) {
-    throw new ProtocolError(`${where}: not valid JSON (${(error as Error).message})`);
+  } catch {
+    throw new ProtocolError(`${where}: not valid JSON (${jsonProblem(text)})`);
   }
   if (!isRecord(parsed)) {
     throw new ProtocolError(`${where}: expected a JSON object`);
@@ -486,29 +550,68 @@ function isJson(text: string): boolean {
 
 /**
  * JSON.parse, tried once more on text that fails, with every bare `NaN`, `Infinity` and
- * `-Infinity` outside a string read as null. When that fails too, it throws the first error.
+ * `-Infinity` outside a string read as null. It throws when that fails too.
  */
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
-  } catch (error) {
-    try {
-      return JSON.parse(nonFiniteAsNull(text));
-    } catch {
-      throw error;
-    }
+  } catch {
+    return JSON.parse(withoutNonFinite(text, () => "null"));
   }
 }
 
 /** `-Infinity` comes before `Infinity`, so that its sign goes too. */
 const NON_FINITE_TOKENS = ["-Infinity", "Infinity", "NaN"];
 
-/** `text` with each `NaN`, `Infinity` and `-Infinity` outside a JSON string replaced by `null`. */
-function nonFiniteAsNull(text: string): string {
+/** `text` with each `NaN`, `Infinity` and `-Infinity` outside a JSON string replaced. */
+function withoutNonFinite(text: string, replacement: (token: string) => string): string {
   return replaceOutsideStrings(text, (index) => {
     const token = NON_FINITE_TOKENS.find((word) => text.startsWith(word, index));
-    return token === undefined ? null : { token, replacement: "null" };
+    return token === undefined ? null : { token, replacement: replacement(token) };
   });
+}
+
+/** A JSON.parse message that quotes none of the text: it gives a position, or the text ends early. */
+const QUOTES_NO_TEXT = /^(?:Unexpected end of JSON input|[^"]* at position \d+[^"]*)$/;
+
+/**
+ * Why {@link parseJson} can't read `text`, and where. JSON.parse says both, except for a token it
+ * doesn't expect: there it quotes the text around the token in place of its position. That text can
+ * be part of a case's payload, or of a key that a scrub of the whole key misses, so this names the
+ * token and its position instead, in the same words.
+ */
+function jsonProblem(text: string): string {
+  // A bare NaN or infinity isn't the problem. An empty list as wide stands in, so positions hold.
+  const json = withoutNonFinite(text, (token) => "[]".padEnd(token.length));
+  const message = parseError(json);
+  if (message === null || QUOTES_NO_TEXT.test(message)) {
+    return message ?? "Unexpected token";
+  }
+  // Text cut anywhere after the token has the same error, and text cut before it has another.
+  let before = 0;
+  let past = json.length;
+  while (past - before > 1) {
+    const middle = Math.floor((before + past) / 2);
+    const cut = parseError(json.slice(0, middle));
+    if (cut === null || QUOTES_NO_TEXT.test(cut)) {
+      before = middle;
+    } else {
+      past = middle;
+    }
+  }
+  const token = String.fromCodePoint(text.codePointAt(before) ?? 0);
+  const lines = text.slice(0, before).split("\n");
+  return `Unexpected token '${token}' in JSON at position ${before} (line ${lines.length} column ${(lines.at(-1) ?? "").length + 1})`;
+}
+
+/** JSON.parse's message for `text`, or null when it can read it. */
+function parseError(text: string): string | null {
+  try {
+    JSON.parse(text);
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
 }
 
 /** A JSON number, with its fraction and its exponent as the groups. */
@@ -594,6 +697,11 @@ class Fields {
   /** Any JSON value. */
   value(key: string): unknown {
     return this.raw[key] ?? null;
+  }
+
+  /** The value as written, or undefined when the object has no such key. */
+  asWritten(key: string): unknown {
+    return Object.hasOwn(this.raw, key) ? this.raw[key] : undefined;
   }
 
   string(key: string): string {
