@@ -77,6 +77,7 @@ import {
   toDocument,
   uploadedRuns,
 } from "../eval/report.js";
+import { appendSummaryFile, markdownSummary, preflightSummary } from "../eval/job-summary.js";
 import { INTERRUPT_SIGNALS, runEvalRunner, runnerEnv } from "../eval/spawn.js";
 import {
   type RunLoad,
@@ -113,6 +114,9 @@ const RUNS_DIR = join(".traceroot", "eval", "runs");
 /** The `kind` of `fatal` both runners report an evaluation that failed partway with. */
 const HARNESS_ERROR = "harness_error";
 
+/** The `kind` of the failure that is a `--summary-file` the CLI couldn't write. */
+const SUMMARY_FILE_FAILURE = "summary_file";
+
 /**
  * What both runners' message says when an uploaded run's cases aren't a `Dataset`, such as a plain
  * list: they report a run against a dataset TraceRoot has, and publish only a `Dataset` to it.
@@ -129,6 +133,8 @@ export interface EvalsRunOptions {
   baseline?: string;
   /** `--gate`: accept the run only as the gate does (src/eval/gate.ts). */
   gate?: boolean;
+  /** `--summary-file`: where to append a Markdown summary of the run (src/eval/job-summary.ts). */
+  summaryFile?: string;
   json: boolean;
   /** `--upload`: what the run is uploaded with. null keeps the run on this machine. */
   upload: UploadAccess | null;
@@ -238,6 +244,21 @@ const HELP = [
   "gate's decision is the quality verdict, and can pass while the run exits",
   `${EVALS_RUN_EXIT_CODES.harness}. A refusal before the evaluation runs, of the baseline or the SDK, still`,
   "prints the --json document, with outcome refused and its gate block.",
+  "",
+  "--summary-file appends a Markdown summary of the run to the file, for a CI job's",
+  'summary page: in GitHub Actions, pass "$GITHUB_STEP_SUMMARY". It leaves out case',
+  "payloads, the API key, and the message of any error a task, a scorer, the eval",
+  "runner or traceroot raised: it names a failure's kind, and the job log or the",
+  "--json document has its message. Values from the run print as code. A run that",
+  "stops before there is a run to judge appends a short one, or for a gate refused",
+  "before the run, the refusal's reasons. The file is a regular one that the",
+  "command's own output doesn't go to, or /dev/null.",
+  "",
+  `A summary that can't be written exits ${EVALS_RUN_EXIT_CODES.harness}, and stderr says why, under --json too.`,
+  "So does one of a gate refused before the evaluation ran: the outcome is then",
+  "failed, and the gate's decision stays refused. Three things keep their own exit",
+  `code: a check that failed (${EVALS_RUN_EXIT_CODES.regressed}), an interrupted run, and an error before there`,
+  "was a run to judge, such as a wrong argument (2) or a missing baseline file (4).",
 ].join("\n");
 
 export function registerEvalsRun(evals: Command): void {
@@ -257,19 +278,31 @@ export function registerEvalsRun(evals: Command): void {
       "accept the run only if every check passes against the reviewed baseline run file --baseline gives",
     )
     .option("--upload", "also upload the run and its traces to traceroot, with a project API key")
+    .option(
+      "--summary-file <path>",
+      'append a Markdown summary of the run to the file, such as "$GITHUB_STEP_SUMMARY"',
+      onceOption("--summary-file"),
+    )
     .option("--verbose", "show every score in the regression check, even unchanged ones")
     .allowExcessArguments(false)
     .addHelpText("after", HELP)
     .action(
       async (
         file: string,
-        opts: { baseline?: string; gate?: boolean; upload?: boolean; verbose?: boolean },
+        opts: {
+          baseline?: string;
+          gate?: boolean;
+          upload?: boolean;
+          summaryFile?: string;
+          verbose?: boolean;
+        },
         command: Command,
       ) => {
         const code = await runEvalsRun({
           file,
           baseline: opts.baseline,
           gate: opts.gate === true,
+          summaryFile: opts.summaryFile,
           json: command.optsWithGlobals().json === true,
           upload: opts.upload === true ? uploadAccess(command) : null,
           verbose: opts.verbose === true,
@@ -374,22 +407,106 @@ function readFlags(
  * usual `error:` line on stderr. A regression among them exits 18, which outranks the failure's 17.
  *
  * When nothing ran, or no evaluation finished, it throws a {@link CliError} instead, which the
- * central handler reports on stderr: 2 for a bad file or baseline, 4 for a baseline that doesn't
- * exist, 3 or 5 when `--upload` has no key TraceRoot accepts or can't reach it, and 17 when the
- * runner couldn't be found or failed.
+ * central handler reports on stderr, unless the gate refused before the run ({@link reportRefusal}):
+ * 2 for a bad file or baseline, 4 for a baseline that doesn't exist, 3 or 5 when `--upload` has no
+ * key TraceRoot accepts or can't reach it, and 17 when the runner couldn't be found or failed.
  */
 export async function runEvalsRun(options: EvalsRunOptions): Promise<number> {
   try {
     return await runAndReport(options);
   } catch (error) {
     const scrubbedError = withoutKeyInError(error, options.upload);
-    if (options.json && scrubbedError instanceof RefusedBeforeRun) {
-      // As a gate refused after the run reports it: the document on stdout, and its exit code.
-      print(scrubbedError.report, options);
-      return scrubbedError.exitCode;
+    if (scrubbedError instanceof RefusedBeforeRun) {
+      return reportRefusal(scrubbedError, options);
+    }
+    if (scrubbedError instanceof CliError) {
+      summarizeError(scrubbedError, options);
     }
     throw scrubbedError;
   }
+}
+
+/**
+ * Reports a gate refused before the evaluation ran the way one refused after it is: its summary,
+ * the document on stdout under `--json` or the error on stderr, and the exit code, which a summary
+ * that can't be written makes 17.
+ */
+function reportRefusal(refusal: RefusedBeforeRun, options: EvalsRunOptions): number {
+  const { report } = refusal;
+  const { exitCode, unwritten } = summarize(report, refusal.exitCode, options);
+  if (options.json) {
+    print(report, options);
+  } else {
+    reportError(refusal, {}, options.writers);
+  }
+  if (unwritten !== null) {
+    reportError(unwritten, {}, options.writers);
+  }
+  return exitCode;
+}
+
+/**
+ * Appends a short non-pass summary of an error that stopped the command before there was a run to
+ * judge to `--summary-file`, when it is given. When it can't be written, stderr says why, and the
+ * error keeps its own exit code: it is the one to fix first.
+ */
+function summarizeError(error: CliError, options: EvalsRunOptions): void {
+  if (options.summaryFile === undefined) {
+    return;
+  }
+  const path = resolve(options.cwd, options.summaryFile);
+  const summary = preflightSummary({
+    file: options.file,
+    gated: options.gate === true,
+    exitCode: error.exitCode,
+    message: error.message,
+    kind: error instanceof RunnerFailed ? error.kind : null,
+    fromTraceRoot: error instanceof KeyCheckFailed,
+  });
+  const unwritten = appendSummaryFile(path, summary);
+  if (unwritten !== null) {
+    reportError(harness(cleanLines(unwrittenMessage(path, unwritten))), {}, options.writers);
+  }
+}
+
+/**
+ * Appends the report's Markdown summary to `--summary-file`, when it is given, and records in the
+ * report how that went. `exitCode` is what the run comes to without it.
+ *
+ * A summary that can't be written is a failure of the harness, which a regression and an interrupt
+ * outrank, and which outranks everything else. The report's outcome then says the same as the exit
+ * code, and its failure names the summary when nothing else failed. The caller prints `unwritten`
+ * on stderr, under `--json` too: the summary is what failed, so the job log is the one place left
+ * to say why.
+ */
+function summarize(
+  report: Report,
+  exitCode: number,
+  options: EvalsRunOptions,
+): { exitCode: number; unwritten: CliError | null } {
+  if (options.summaryFile === undefined) {
+    return { exitCode, unwritten: null };
+  }
+  const path = resolve(options.cwd, options.summaryFile);
+  const error = appendSummaryFile(path, markdownSummary(report, { cwd: options.cwd, exitCode }));
+  report.summary_file = { path, error };
+  if (error === null) {
+    return { exitCode, unwritten: null };
+  }
+  const message = unwrittenMessage(path, error);
+  const unwritten = harness(cleanLines(message));
+  if (exitCode === EVALS_RUN_EXIT_CODES.regressed || report.outcome === "interrupted") {
+    return { exitCode, unwritten };
+  }
+  if (report.outcome !== "not_uploaded") {
+    report.outcome = "failed";
+  }
+  report.failure ??= { kind: SUMMARY_FILE_FAILURE, message };
+  return { exitCode: unwritten.exitCode, unwritten };
+}
+
+function unwrittenMessage(path: string, error: string): string {
+  return `couldn't write the summary to ${path}: ${error}`;
 }
 
 /**
@@ -553,10 +670,20 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
   }
 
   Object.assign(report, await readUploaded(report));
-  print(withoutUploadKey(report, secrets), options);
-  if (failed !== null && !options.json) {
+  const printed = withoutUploadKey(report, secrets);
+  const { exitCode, unwritten } = summarize(printed, exitCodeOf(report), options);
+  print(printed, options);
+  if (!options.json && failed !== null) {
     reportError(failed, {}, writers);
   }
+  if (unwritten !== null) {
+    reportError(unwritten, {}, writers);
+  }
+  return exitCode;
+}
+
+/** The exit code a run that the runner ran comes to, from its outcome. */
+function exitCodeOf(report: Report): number {
   switch (report.outcome) {
     case "interrupted":
       return INTERRUPTED_EXIT_CODES[report.signal ?? "SIGINT"];
@@ -855,6 +982,14 @@ async function checkUpload(
   } catch (error) {
     throw keyCheckFailure(error, access.host);
   }
+  // A reply that parses but names no project, such as JSON `null`, isn't traceroot's either.
+  if (!namesProject(who)) {
+    throw unreadableReply(
+      access.host,
+      "its reply didn't name a project; check that the host is traceroot's",
+      ExitCode.internal,
+    );
+  }
   logWrapped(
     `Uploading to project ${clean(who.project_name ?? who.project_id)} at ${clean(access.host)}`,
     writers,
@@ -867,8 +1002,22 @@ async function checkUpload(
   };
 }
 
-/** A failed key check, said as what it stopped. Anything other than a {@link CliError} is kept. */
+/**
+ * A failed key check, said as what it stopped. A reply that isn't JSON, such as a sign-in page
+ * answered with 200, is one too, and so is one cut off before its end (a `TypeError` from reading
+ * the body), each without the reply's text. Anything else that isn't a {@link CliError} is kept.
+ */
 function keyCheckFailure(error: unknown, host: string): unknown {
+  if (error instanceof SyntaxError) {
+    return unreadableReply(
+      host,
+      "its reply wasn't JSON; check that the host is traceroot's",
+      ExitCode.internal,
+    );
+  }
+  if (error instanceof TypeError) {
+    return unreadableReply(host, "its reply was cut off before its end", ExitCode.network);
+  }
   if (!(error instanceof CliError)) {
     return error;
   }
@@ -876,11 +1025,36 @@ function keyCheckFailure(error: unknown, host: string): unknown {
     error.exitCode === ExitCode.auth
       ? `traceroot at ${host} rejected the API key`
       : `couldn't check the API key with traceroot at ${host}`;
-  return new CliError(
+  return new KeyCheckFailed(
     `${clean(what)}, so the evaluation didn't run: ${clean(error.message)}`,
     error.exitCode,
   );
 }
+
+/** A key check whose reply couldn't be used, said without the reply's text. */
+function unreadableReply(host: string, why: string, exitCode: number): KeyCheckFailed {
+  return new KeyCheckFailed(
+    clean(
+      `couldn't check the API key with traceroot at ${host}, so the evaluation didn't run: ${why}`,
+    ),
+    exitCode,
+  );
+}
+
+/** Whether a key check's reply names the project the key belongs to. */
+function namesProject(who: unknown): who is Whoami {
+  if (typeof who !== "object" || who === null) {
+    return false;
+  }
+  const id = (who as { project_id?: unknown }).project_id;
+  return typeof id === "string" && id !== "";
+}
+
+/**
+ * A key check that failed, whose message quotes what TraceRoot answered: the job summary leaves it
+ * out, as it leaves out a runner's message.
+ */
+class KeyCheckFailed extends CliError {}
 
 /**
  * Finds the runner for the file. The lookup's Python version probe gets a local run's
@@ -926,7 +1100,20 @@ function failureOf(
           kind: "crashed",
           message: crashMessage(outcome.exitStatus),
         };
-  return { failure, error: harness(cleanLines(failure.message)) };
+  return { failure, error: new RunnerFailed(cleanLines(failure.message), failure.kind) };
+}
+
+/**
+ * A runner that failed, as the harness error that reports it, with the failure's kind: the job
+ * summary names a runner's failure by its kind only.
+ */
+class RunnerFailed extends CliError {
+  constructor(
+    message: string,
+    readonly kind: string,
+  ) {
+    super(message, EVALS_RUN_EXIT_CODES.harness);
+  }
 }
 
 /**
@@ -1016,7 +1203,7 @@ function notADataset(file: string, language: StackLanguage, finished: string[]):
     finished.length === 0
       ? "No case ran."
       : `None of that evaluation's cases ran. ${finished.join(" ")}`;
-  const found = `${file} gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, which the runner publishes before the run if traceroot doesn't have it yet. ${ran}`;
+  const found = `${file} gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, whose new and changed cases the runner publishes before the run. ${ran}`;
   const example =
     language === "python"
       ? '`cases = Dataset("cases")`, then `cases.add(input, expected=...)` for each case'

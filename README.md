@@ -198,7 +198,7 @@ project-scoped and need none of this.
 | `evals list` | List the project's evaluations, newest first: how many runs each has and how its latest one ended. The `EVALUATION ID` column is what `evals runs list --evaluation-id` takes. `--limit <n>`, `--cursor <cursor>`, `--name <substring>` |
 | `evals runs list` | List evaluation runs, newest first, with the id each is read by. The row is identity and outcome only — counts and scores come from `evals runs get`. `--limit <n>`, `--cursor <cursor>`, `--evaluation-id <id>`, `--status <status>` |
 | `evals runs get <run-id>` | Show one run: the dataset version it pinned, how its cases came out, its per-scorer means and per-case cost and duration, the run's task, scorer and total cost, and a link to open it. |
-| `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's local run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--gate`, accept the run only if every check passes against a reviewed baseline run file, as a required CI check. With `--upload`, also send the run and its traces to traceroot. `--baseline <run id, path or latest>`, `--gate`, `--upload`, `--verbose` |
+| `evals run <file>` | Run an evaluation file on this machine with the project's own SDK, save the run, and print each evaluation's local run id and score means. With `--baseline`, compare the new run with an earlier one and exit 18 if a case regressed. With `--gate`, accept the run only if every check passes against a reviewed baseline run file, as a required CI check. With `--upload`, also send the run and its traces to traceroot. With `--summary-file`, also append a Markdown summary for a CI job. `--baseline <run id, path or latest>`, `--gate`, `--upload`, `--summary-file <path>`, `--verbose` |
 | `skills list` | List first-party traceroot skills and install status across supported agents. |
 | `skills install [skill]` | Install an official skill into an agent's skill directory. Prompts for missing skill/agent in an interactive terminal. `--agent <agent>`, `--force`, `--dry-run` |
 | `instrument` | Generate an agent-ready prompt to add traceroot tracing to this repo. Prompts for missing agent/output path in an interactive terminal. `--agent <agent>`, `--print`, `--output <path>`, `--force` |
@@ -490,11 +490,14 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
 - **The key is checked before the runner starts.** A key traceroot rejects exits
   `3`, and a host it can't reach exits `5`, before any case runs. A check that
   fails another way exits with the shared code for its HTTP status, such as `4`
-  for a 404 or `1` for a server error, and nothing runs either way.
+  for a 404 or `1` for a server error. A reply that isn't JSON or names no
+  project exits `1`, and one cut off before its end exits `5`. Nothing runs
+  either way.
 - **The cases have to be a `Dataset`.** traceroot records an uploaded run against
-  a dataset, and the runner publishes a `Dataset` traceroot doesn't have yet
-  before the run. An evaluation whose cases are a plain list exits `17` before
-  any of its cases run.
+  a dataset. Before the run, the runner publishes the `Dataset`'s new and changed
+  cases to the project's dataset with the same key; a case removed from the file
+  stays there. An evaluation whose cases are a plain list exits `17` before any
+  of its cases run.
 - **An evaluation whose upload fails before its cases ran saves no run here
   either.** The command exits `17` with the runner's message; rerun without
   `--upload` to check the evaluation locally. When every case ran and only
@@ -593,7 +596,8 @@ found none), the baseline, a `verdict`
 with `newly_failing` (each with its `reason`), `newly_errored`, `changed`,
 `not_comparable_reason` and `payloads`, and `failure`. `failure` is null unless
 the runner failed after some evaluations finished; then it holds the failure's
-`kind` (the runner's own, or `crashed`) and `message`, the text of the `error:`
+`kind` (the runner's own, `crashed`, or `summary_file` for a `--summary-file`
+that couldn't be written) and `message`, the text of the `error:`
 line human mode prints, plus `local_run_id` when the evaluation that failed kept
 its run, and `outcome` is `failed`, or `regressed` when one of the evaluations
 that finished regressed. Under `--gate` the document also has `gate` (see
@@ -696,7 +700,8 @@ that recorded each run. Under `--json`, `gate` holds the `decision` (`pass`,
 `failed`, a `code` and a `message`), the `failing` checks (each with its
 `case_id`, `scorer`, `metric`, `reason`, `value` and `error`), the `notes`, and
 the `baseline` and `candidate` runs, each with its own `local_run_id`, its
-`path` and its `sdk` (`language` and `version`). It's null for an interrupted
+`path` and its `sdk` (`language` and `version`), and the `required` checks: the
+baseline's metrics, which every case has to give. It's null for an interrupted
 run. `outcome` is `ok` only when the gate passed, `regressed` when it failed and
 `refused` when it couldn't judge the run. Only the exit code and `outcome` say
 whether the run is accepted: `gate.decision` is the quality verdict, and can be
@@ -725,6 +730,87 @@ that isn't a `.json` run file (`2`), or nothing at the path (`4`).
 `18` outranks `17`, which outranks `2`, and every reason is still reported.
 Cancellation exits `130`, `143` or `129`, as without `--gate`.
 
+`.github/workflows/evals-gate-example.yml` runs the gate as a check a repository
+can require on the two example projects in `tests/smoke/evals/gate`, one job per
+language, on pull requests (opened, synchronized, reopened or edited, which
+includes a change of base branch) and in merge queues. It reads the baseline
+pair from a checkout of the base commit, gates a change that replaces the pair
+against its own new pair, appends each job's summary with `--summary-file
+"$GITHUB_STEP_SUMMARY"`, and keeps both runs as an artifact. Its header comment
+says what it protects against: every module the evaluation imports runs in the
+scoring process, so the control is an approving review on every pull request
+that covers what merges ("Dismiss stale pull request approvals when new commits
+are pushed" or "Require approval of the most recent reviewable push"), plus code
+owners for the evaluation, its data, the baseline pairs and the dependency
+manifests, lockfiles and environment folders; and a passed check stays green
+when the base moves on, so turn on "Require branches to be up to date before
+merging" or use a merge queue.
+
+### A summary for the CI job
+
+`--summary-file <path>` appends a Markdown summary of the run to a file, apart
+from what the command prints. GitHub Actions shows what a step appends to
+`$GITHUB_STEP_SUMMARY` on the run's page:
+
+```sh
+traceroot evals run evals/triage_eval.py --gate --baseline evals/baselines/triage.json \
+  --summary-file "$GITHUB_STEP_SUMMARY"
+```
+
+- **It appends**, after a blank line, so a job that runs two evaluation files
+  keeps both summaries. It never creates a folder.
+- **Under `--gate`** it gives the decision, both runs side by side (run id, run
+  file, evaluation, the SDK and version that recorded each, cases, and where
+  traceroot shows each), the required checks, the failing checks case by case,
+  the reasons for a failure or a refusal, and the notes, an SDK mismatch among
+  them. Without `--gate` it lists each evaluation and the comparison with
+  `--baseline`, when one was given, naming the run `--baseline latest` picked,
+  or why it picked none.
+- **What stopped the run is kept apart** from what the checks came to: a runner
+  failure, named by its kind, an interrupt, and anything that kept a run from
+  traceroot, such as a run saved on this machine because traceroot didn't
+  confirm completing the run it registered, whose results may already be there.
+- **Links come only from the run files.** A run that wasn't uploaded, or that
+  traceroot gave no link, says so; a link is never built from an id, and one
+  that isn't `http` or `https` is left out.
+- **It leaves out what a run may hold that the job's readers shouldn't see**:
+  case inputs, outputs and expected values, the API key, and the message of
+  any error a task, a scorer, the eval runner or traceroot raised, which can
+  quote a dataset row or a response body. It names a runner's failure by its
+  kind (`import_error`, `harness_error`, `crashed`) and leaves the message to
+  the job log and the `--json` document's `failure`, and the case file has
+  what each case raised.
+- **Every value from a run prints as code**, such as `` `tc_password` ``, so
+  none of it reads as Markdown, HTML, a link or a mention, and `|` can't end a
+  table cell. A control, bidirectional or zero-width character prints as its
+  `\u` escape, and so does each backtick in a run of more than twenty.
+- **Every list is capped**: ten failing checks, ten evaluations, and ten lines of
+  each kind under "Execution and upload", then how many more; twenty reasons
+  or notes. So the summary stays far below GitHub's 1 MiB limit for a step.
+- **A run that stops before there is a run to judge** appends a short summary:
+  the error's first line for a wrong argument, a missing baseline or a missing
+  API key, and only the kind of failure otherwise. A gate refused before the
+  run, of its baseline or its SDK, appends the gate's summary with each reason.
+  Either way, a field that makes the baseline unreadable is named without its
+  value. An error in how the command is written, such as an unknown option,
+  appends nothing.
+- **The path is a regular file**, or one to create. A FIFO, a folder or a device
+  is refused and left alone, and so is the file the command's own stdout or
+  stderr goes to, by its name or as `/dev/stdout`. `/dev/null` is accepted, and
+  keeps nothing.
+- **A summary that can't be written exits `17`**, with `error: couldn't write
+  the summary …` on stderr, under `--json` too. `outcome` is then `failed`, or
+  stays `not_uploaded`, and unless the runner failed too, `failure` has `kind`
+  `summary_file`. That holds for a gate refused before the evaluation ran as for
+  one refused after it: `gate.decision` stays `refused`, with its reasons. A run
+  that was made is still saved. Under `--json` the document has `summary_file`:
+  its `path`, and the `error`, null when the summary was written.
+- **Three things keep their own exit code** when the summary can't be written,
+  with the same line on stderr: a check that failed (`18`, `outcome`
+  `regressed`), an interrupted run, and an error before there was a run to
+  judge, such as a wrong argument (`2`), a missing baseline file (`4`) or a key
+  check that failed.
+
 ### Exit codes
 
 Every command exits with a class-specific code so scripts can branch on the kind
@@ -749,7 +835,8 @@ exception: once its runner has run, its document goes to stdout even when it
 exits `2`, `17` or `18`, or `130`, `143` or `129` after an interrupt, because the
 caller needs the new run's id either way.
 When it stops before the runner starts, or the runner fails before any evaluation
-finishes, it uses the envelope like any other command.
+finishes, it uses the envelope like any other command, unless `--gate` refused
+the baseline or the SDK: that prints the document too.
 
 The six classes above belong to the whole CLI and mean the same thing whichever
 command handed them back, which is why every number below `10` stays reserved for

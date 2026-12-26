@@ -276,6 +276,11 @@ export interface Gate {
   reasons: GateReason[];
   /** Sorted by case id, then scorer, then metric. */
   failing: FailingCheck[];
+  /**
+   * The required checks, the baseline's metrics in name order: each case has to give each one.
+   * Empty when the baseline's metrics couldn't be read.
+   */
+  required: string[];
   notes: GateNote[];
   /** null for a baseline refused before the evaluation ran because its file isn't a run file. */
   baseline: GateRun | null;
@@ -352,6 +357,7 @@ export function judgeGate(baseline: GateBaseline, candidate: GateCandidate): Gat
     decision: findings.decision(),
     reasons: findings.reasons,
     failing,
+    required: before === null ? [] : [...before.required.keys()],
     notes,
     baseline: gateRun(baseline.run, baseline.path),
     candidate: gateRun(candidate.run, candidate.path),
@@ -368,6 +374,7 @@ export function refusedGate(baseline: GateBaseline | null, reasons: GateReason[]
     decision: "refused",
     reasons,
     failing: [],
+    required: [],
     notes: [],
     baseline: baseline === null ? null : gateRun(baseline.run, baseline.path),
     candidate: null,
