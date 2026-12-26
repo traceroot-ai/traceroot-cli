@@ -1,33 +1,50 @@
 /**
- * `traceroot evals run <file> [--baseline <run id or path>] [--gate] [--upload]`: runs one
- * evaluation file on this machine through its SDK's own eval runner and, given a baseline run, says
- * whether a case newly fails or newly errors. With `--gate`, it is instead a strict acceptance
- * check against one reviewed baseline run file (src/eval/gate.ts). With `--upload`, the runner also
- * sends the run and its traces to TraceRoot.
+ * `traceroot evals run <file> [--baseline <run id, path or latest>] [--gate] [--upload]
+ * [--verbose]`: runs one evaluation file on this machine through its SDK's own eval runner and,
+ * given a baseline run, says whether a case newly fails or newly errors. With `--gate`, it is
+ * instead a strict acceptance check against one reviewed baseline run file (src/eval/gate.ts). With
+ * `--upload`, the runner also sends the run and its traces to TraceRoot. With `--verbose`, the
+ * summary's regression check tables every score's mean, unchanged ones too.
  *
  * The pieces live in src/eval: the lookup finds the runner, `runEvalRunner` runs it, without
- * credentials unless the run is uploaded, and reads its outcome, `compareRuns` compares the run it
- * saved with the baseline, and the report prints what the run came to. This module puts them in
- * order, builds the report from what they found, and picks the exit code:
+ * credentials unless the run is uploaded, and reads its outcome, `latestRuns` finds the latest
+ * earlier run for `--baseline latest`, `compareRuns` compares the run it saved with the baseline,
+ * and the report prints what the run came to. This module puts them in order, builds the report
+ * from what they found, and picks the exit code:
  * 1. the file, before anything else;
  * 2. the baseline, read and checked before the runner starts, so a typo doesn't cost a full run;
  *    under `--gate`, everything a gate baseline must be is checked here too;
  * 3. with `--upload`, the API key, checked with TraceRoot before the runner starts for the same
  *    reason;
- * 4. the lookup, then under `--gate` whether the SDK records what the gate reads, and the run;
- * 5. the comparison, and under `--gate` the gate's decision.
+ * 4. the lookup, then under `--gate` whether the SDK records what the gate reads, then with
+ *    `--baseline latest`, the list of the runs saved so far, then the run;
+ * 5. with `--baseline latest`, the baseline, picked from that list for the evaluation that ran,
+ *    then the comparison, and under `--gate` the gate's decision. `--gate` never takes `latest`;
+ * 6. for an uploaded run, one read of the cost TraceRoot priced it at and its run number, after the
+ *    runner has exited and the report is built, bounded at 3 seconds, and cut short by Ctrl+C (see
+ *    {@link readUploaded}). The command then exits as soon as its output is written, since a read
+ *    cut off while it connects would keep the process open for seconds more.
  *
  * Everything that comes from the run or the lookup is printed through `clean()`, so an escape
  * sequence in an evaluation name, a case id or a runner's message can't act on the terminal.
+ *
+ * While the runner runs, a terminal gets a progress line at the bottom of stderr (see
+ * {@link showsProgress}). Everything else gets the runner's output as it always has, but for the
+ * SDK's own Git notice, which is reworded and fitted to the terminal (see eval/notices.ts).
+ *
+ * Human output is fitted to the terminal it prints to: prose wraps at word boundaries, a table
+ * that doesn't fit is stacked, and a command, a link or a path is never broken (see
+ * render/wrap.ts). A pipe or a file gets every line whole.
  */
 
 import { existsSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import type { Command } from "commander";
 import { type Whoami, createApiClient } from "../api/client.js";
-import type { AuthSource, ResolvedField } from "../config/resolve.js";
+import type { AuthSource, ResolvedCredential, ResolvedField } from "../config/resolve.js";
 import type { RunOutcome } from "../eval/events.js";
 import { EVALS_RUN_EXIT_CODES, INTERRUPTED_EXIT_CODES } from "../eval/exit-codes.js";
+import { type LatestRun, type RunSnapshot, latestRuns, snapshotRuns } from "../eval/latest.js";
 import { type EvalRunner, findEvalRunner } from "../eval/lookup.js";
 import {
   type Gate,
@@ -39,25 +56,34 @@ import {
   meetsGateFloor,
   refusedGate,
 } from "../eval/gate.js";
-import type { EvaluationCompletedEvent } from "../eval/protocol.js";
+import { type PricedUsage, readUploadedRuns } from "../eval/priced-cost.js";
+import { countsCasesItRuns } from "../eval/progress.js";
+import type { EvaluationCompletedEvent, Payloads } from "../eval/protocol.js";
 import {
   type Baseline,
   type Failure,
+  LATEST_BASELINE,
+  LATEST_FLAG,
+  RUN_ID_FLAG,
   type Report,
   SDK_NAMES,
   type SavedEvaluation,
   type Upload,
+  displayPath,
   keptRun,
   notCompleted,
   notUploaded,
   renderSummary,
   toDocument,
+  uploadedRuns,
 } from "../eval/report.js";
-import { runEvalRunner, runnerEnv } from "../eval/spawn.js";
 import { appendSummaryFile, markdownSummary, preflightSummary } from "../eval/job-summary.js";
+import { INTERRUPT_SIGNALS, runEvalRunner, runnerEnv } from "../eval/spawn.js";
 import {
+  type RunLoad,
   type SavedRun,
   type Verdict,
+  canCatchRegression,
   compareRuns,
   loadRun,
   partialRunReason,
@@ -67,14 +93,17 @@ import {
   ExitCode,
   type Writers,
   defaultWriters,
+  exitOnceWritten,
   logProgress,
   reportError,
   writeJson,
 } from "../output.js";
 import { clean } from "../registry/enhancers/eval-reads.js";
 import { onceOption } from "../registry/flags.js";
+import { terminalColumns, wrapLine } from "../render/wrap.js";
 import { cliCommand, shellWord } from "../setup/invocation.js";
 import { type Secret, makeSecret, redact } from "../setup/secret.js";
+import { canRedraw } from "../setup/tty.js";
 import type { StackLanguage } from "../setup/types.js";
 import { DEFAULT_HOST } from "./constants.js";
 import { apiKeyFromCommand, contextFromCommand } from "./shared.js";
@@ -97,7 +126,10 @@ const NO_SYNCED_DATASET = "no synced dataset";
 export interface EvalsRunOptions {
   /** The evaluation file, as given. */
   file: string;
-  /** `--baseline`: a run id, or the path of a run file; under `--gate`, only the path. */
+  /**
+   * `--baseline`: a run id, the path of a run file, or {@link LATEST_BASELINE}; under `--gate`, only
+   * the path.
+   */
   baseline?: string;
   /** `--gate`: accept the run only as the gate does (src/eval/gate.ts). */
   gate?: boolean;
@@ -106,11 +138,18 @@ export interface EvalsRunOptions {
   json: boolean;
   /** `--upload`: what the run is uploaded with. null keeps the run on this machine. */
   upload: UploadAccess | null;
+  /**
+   * `--verbose`: the summary's regression check tables every score's mean, unchanged ones too. It
+   * changes nothing else: not the verdict, the exit code or the `--json` document.
+   */
+  verbose?: boolean;
   /** Where the runner runs, and so where it saves its run. Relative paths resolve against it. */
   cwd: string;
   /** The CLI's environment, which the runner's is built from. */
   env: NodeJS.ProcessEnv;
   writers: Writers;
+  /** The clock the run is timed with, in milliseconds; injected so tests are deterministic. */
+  now?: () => number;
 }
 
 /** What `--upload` resolved, before TraceRoot has seen the key. */
@@ -126,6 +165,11 @@ export interface UploadAccess {
    * (see {@link readFlags}).
    */
   readFlags: string[];
+  /**
+   * Whether the command that opens an uploaded run must name the project: it must when the CLI
+   * here would read the run under a login (see {@link readNeedsProject}).
+   */
+  readNeedsProject: boolean;
 }
 
 /** An evaluation whose saved run was read. */
@@ -139,20 +183,30 @@ const HELP = [
   "",
   "Without --upload, the runner gets no API key and runs with tracing off. Either",
   `way the run is saved under ${join(RUNS_DIR, "<run id>")}.json; evals runs reads`,
-  "runs recorded on TraceRoot.",
+  "runs recorded on traceroot.",
   "",
-  "--upload also sends the run and its traces to TraceRoot. That takes a project",
+  "--baseline latest compares with the evaluation's latest earlier complete run",
+  "saved here, picked once the run has finished. It goes by the evaluation's name:",
+  "a run of any file with an evaluation of that name counts. A run id gives a",
+  "comparison that can be repeated, as in CI.",
+  "",
+  "The regression check shows only the scores that changed when it passes, and",
+  "every score when it fails or with --verbose.",
+  "",
+  "--upload also sends the run and its traces to traceroot. That takes a project",
   "API key, from --api-key, --env-file, TRACEROOT_API_KEY, the config file",
   "traceroot login --api-key writes, or ./.env: a browser login can't upload. The",
   "evaluation's cases have to be a Dataset, which the runner publishes first if",
-  "TraceRoot doesn't have it. --baseline still compares the runs saved here.",
+  "traceroot doesn't have it. --baseline still compares the runs saved here.",
   "",
   "Exit codes:",
   "  0    nothing newly fails or newly errors, or no baseline was given",
-  "  2    invalid arguments, or a baseline the new run can't be compared with",
-  "  3    --upload: no project API key, or TraceRoot rejected it",
-  "  4    the baseline run doesn't exist",
-  "  5    --upload: TraceRoot can't be reached",
+  "  2    invalid arguments, a baseline the new run can't be compared with, or",
+  "       --baseline latest after several evaluations finished",
+  "  3    --upload: no project API key, or traceroot rejected it",
+  "  4    the baseline run doesn't exist, or --baseline latest found no earlier",
+  "       complete run",
+  "  5    --upload: traceroot can't be reached",
   `  ${EVALS_RUN_EXIT_CODES.harness}   harness: the evaluation couldn't run, or with --upload, wasn't uploaded`,
   `  ${EVALS_RUN_EXIT_CODES.regressed}   regressed: a case newly fails or newly errors`,
   `  ${INTERRUPTED_EXIT_CODES.SIGINT}  Ctrl+C (${INTERRUPTED_EXIT_CODES.SIGTERM} for SIGTERM, ${INTERRUPTED_EXIT_CODES.SIGHUP} for SIGHUP)`,
@@ -182,7 +236,7 @@ const HELP = [
   "       old, or a baseline or new run the gate can't judge, such as one whose",
   "       checks or scorer policy changed; there is no quality verdict",
   "  4    no baseline run file at that path; with --upload, also a 404 from",
-  "       TraceRoot",
+  "       traceroot",
   `  ${EVALS_RUN_EXIT_CODES.harness}   the evaluation couldn't run, or with --upload wasn't uploaded in full`,
   `  ${EVALS_RUN_EXIT_CODES.regressed}   a required check fails, errors or is missing`,
   `${EVALS_RUN_EXIT_CODES.regressed} outranks ${EVALS_RUN_EXIT_CODES.harness}, which outranks 2; each reason is printed.`,
@@ -194,7 +248,7 @@ const HELP = [
   "--summary-file appends a Markdown summary of the run to the file, for a CI job's",
   'summary page: in GitHub Actions, pass "$GITHUB_STEP_SUMMARY". It leaves out case',
   "payloads, the API key, and the message of any error a task, a scorer, the eval",
-  "runner or TraceRoot raised: it names a failure's kind, and the job log or the",
+  "runner or traceroot raised: it names a failure's kind, and the job log or the",
   "--json document has its message. Values from the run print as code. A run that",
   "stops before there is a run to judge appends a short one, or for a gate refused",
   "before the run, the refusal's reasons. The file is a regular one that the",
@@ -216,38 +270,50 @@ export function registerEvalsRun(evals: Command): void {
     .argument("<file>", "evaluation file: .py, .ts, .js or .mjs")
     .option(
       "--baseline <run>",
-      "run id or run file to compare the new run with",
+      "run id, run file, or latest, to compare the new run with",
       onceOption("--baseline"),
     )
     .option(
       "--gate",
       "accept the run only if every check passes against the reviewed baseline run file --baseline gives",
     )
-    .option("--upload", "also upload the run and its traces to TraceRoot, with a project API key")
+    .option("--upload", "also upload the run and its traces to traceroot, with a project API key")
     .option(
       "--summary-file <path>",
       'append a Markdown summary of the run to the file, such as "$GITHUB_STEP_SUMMARY"',
       onceOption("--summary-file"),
     )
+    .option("--verbose", "show every score in the regression check, even unchanged ones")
     .allowExcessArguments(false)
     .addHelpText("after", HELP)
     .action(
       async (
         file: string,
-        opts: { baseline?: string; gate?: boolean; upload?: boolean; summaryFile?: string },
+        opts: {
+          baseline?: string;
+          gate?: boolean;
+          upload?: boolean;
+          summaryFile?: string;
+          verbose?: boolean;
+        },
         command: Command,
       ) => {
-        process.exitCode = await runEvalsRun({
+        const code = await runEvalsRun({
           file,
           baseline: opts.baseline,
           gate: opts.gate === true,
           summaryFile: opts.summaryFile,
           json: command.optsWithGlobals().json === true,
           upload: opts.upload === true ? uploadAccess(command) : null,
+          verbose: opts.verbose === true,
           cwd: process.cwd(),
           env: process.env,
           writers: defaultWriters,
         });
+        process.exitCode = code;
+        if (opts.upload === true) {
+          exitOnceWritten(code);
+        }
       },
     );
 }
@@ -260,30 +326,71 @@ function uploadAccess(command: Command): UploadAccess {
   const context = contextFromCommand(command);
   const key = apiKeyFromCommand(command);
   const host = context.auth.hostUrl;
+  const repeatsEnvFile = key.source === "env-file" || host.source === "env-file";
+  const envFile = command.optsWithGlobals().envFile as string | undefined;
+  // The command that opens the run reads nothing from an env file it doesn't repeat, not even a
+  // login that outranks what's set here.
+  const { credential } = repeatsEnvFile
+    ? context.auth
+    : contextFromCommand(command, { loadEnvFile: () => ({}) }).auth;
   return {
     apiKey: key.value,
     host: host.value ?? DEFAULT_HOST,
     timeoutMs: context.timeoutMs,
-    readFlags: readFlags(key.source, host, command.optsWithGlobals().envFile as string | undefined),
+    readFlags: readFlags(
+      key.source,
+      host,
+      repeatsEnvFile ? envFile : undefined,
+      readsWithAnotherKey(credential, key),
+    ),
+    readNeedsProject: readNeedsProject(credential, key),
   };
+}
+
+/**
+ * Whether the command that opens an uploaded run must name the project: it must when the CLI here
+ * would read the run under a browser login or a session in `TRACEROOT_TOKEN`, which outranks
+ * `TRACEROOT_API_KEY`, the config file's key and `./.env`'s; a read under a login needs a project.
+ * A read under the upload key needs none, and neither does one under another API key, which
+ * `TRACEROOT_TOKEN` can hold: the command then asks for the upload key
+ * ({@link readsWithAnotherKey}).
+ */
+function readNeedsProject(credential: ResolvedCredential, uploadKey: ResolvedField): boolean {
+  return credential.value !== uploadKey.value && credential.kind !== "api-key";
+}
+
+/**
+ * Whether the CLI here would read the run with an API key other than the upload key, as when
+ * `TRACEROOT_TOKEN` holds one. Such a key reads its own project whatever `--project` says, so the
+ * command that opens the run has to ask for the upload key.
+ */
+function readsWithAnotherKey(credential: ResolvedCredential, uploadKey: ResolvedField): boolean {
+  return credential.kind === "api-key" && credential.value !== uploadKey.value;
 }
 
 /**
  * The flags a later command needs to read an uploaded run from the same host with the same key.
  * Only a flag holds for this command alone, so only the flags that gave the key or the host are
- * repeated: `--host` and `--env-file` as given, and `--api-key <key>` for a key given with
+ * repeated: `--host` and `envFile` as given, and `--api-key <key>` for a key given with
  * `--api-key`, which is never printed. A key or host from the environment, the config file or
- * `./.env` reaches the later command the same way.
+ * `./.env` reaches the later command the same way, unless another key outranks it there
+ * ({@link readsWithAnotherKey}), which `--api-key <key>` settles too. Whether it also needs
+ * `--project` depends on the credential, not on these flags (see {@link readNeedsProject}).
  */
-function readFlags(key: AuthSource, host: ResolvedField, envFile: string | undefined): string[] {
+function readFlags(
+  key: AuthSource,
+  host: ResolvedField,
+  envFile: string | undefined,
+  anotherKey: boolean,
+): string[] {
   const flags: string[] = [];
   if (host.source === "flag" && host.value !== undefined) {
     flags.push(`--host ${shellWord(host.value)}`);
   }
-  if ((key === "env-file" || host.source === "env-file") && envFile !== undefined) {
+  if (envFile !== undefined) {
     flags.push(`--env-file ${shellWord(envFile)}`);
   }
-  if (key === "flag") {
+  if (key === "flag" || anotherKey) {
     flags.push("--api-key <key>");
   }
   return flags;
@@ -291,8 +398,9 @@ function readFlags(key: AuthSource, host: ResolvedField, envFile: string | undef
 
 /**
  * Runs the command, prints what the run came to, and returns the exit code: 0, 18, 2 for runs that
- * can't be compared, 17 for a runner that failed after some evaluations finished or for an uploaded
- * run with an evaluation that wasn't uploaded, or the interrupting signal's status.
+ * can't be compared, 4 when `--baseline latest` found no earlier run, 17 for a runner that failed
+ * after some evaluations finished or for an uploaded run with an evaluation that wasn't uploaded,
+ * or the interrupting signal's status.
  *
  * The evaluations that finished before a runner failed are compared and printed as for a completed
  * run, and the failure is reported after them: in the `--json` document's `failure`, or as the
@@ -437,9 +545,9 @@ function uploadSecrets(upload: UploadAccess | null): Secret[] {
 /**
  * `text` scrubbed of each secret ({@link redact}), and of a start of one that runs into a `...`
  * clip marker. A message that quotes a value cuts it short, with `...`, before this sees it, as the
- * run-file error and the gate's reasons do, so the key there can be whole but for its last
- * characters, which a scrub of the whole key misses. A start shorter than 8 characters is left, as
- * {@link redact} leaves a key that short.
+ * run-file error, the reason `--baseline latest` gives for a run it can't read and the gate's
+ * reasons do, so the key there can be whole but for its last characters, which a scrub of the whole
+ * key misses. A start shorter than 8 characters is left, as {@link redact} leaves a key that short.
  */
 function withoutKeys(text: string, secrets: readonly Secret[]): string {
   let out = redact(text, secrets);
@@ -463,9 +571,11 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
   // The gate quotes names, values and errors from both runs in its reasons, cut short past a width,
   // so it reads them scrubbed of the upload key: a key cut short there can't be scrubbed after.
   const secrets = uploadSecrets(options.upload);
+  // `--gate` never takes `latest`: its baseline is the reviewed run file `readGateBaseline` reads.
+  const latest = !gated && options.baseline === LATEST_BASELINE;
   const baseline = gated
     ? readGateBaseline(options.baseline, cwd, file, secrets)
-    : options.baseline === undefined
+    : options.baseline === undefined || latest
       ? null
       : readBaseline(options.baseline, cwd);
   const upload = options.upload === null ? null : await checkUpload(options.upload, env, writers);
@@ -474,16 +584,25 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
   if (gated && baseline !== null) {
     requireGateCapableSdk(runner, { file, baseline, upload, secrets });
   }
-  // Which interpreter a Python file runs under is the one thing a venv mix-up hides.
-  const under = runner.language === "python" ? ` (${clean(runner.argv[0])})` : "";
-  const running = `Running ${clean(options.file)} with ${SDK_NAMES[runner.language]} ${clean(runner.sdkVersion)}${under}`;
-  logProgress(withoutKeys(running, secrets), writers);
+  // Listed before the runner starts, so the run it makes is never among them.
+  const earlier = latest ? snapshotRuns(join(cwd, RUNS_DIR)) : null;
+  const running = runningLine(options.file, runner, cwd);
+  logWrapped(
+    withoutKeys(running.text, secrets),
+    writers,
+    running.paths.map((path) => withoutKeys(path, secrets)),
+  );
+  const now = options.now ?? (() => performance.now());
+  const started = now();
   const outcome = await runEvalRunner({
     argv: runner.argv,
     cwd,
     env,
     upload: upload?.target,
     output: writers.err,
+    progress: showsProgress(options)
+      ? { exactCount: countsCasesItRuns(runner.language) }
+      : undefined,
     // A CLI that exits while the runner runs, as when a reader closes its output, cuts the run short.
     earlyExitCode: EVALS_RUN_EXIT_CODES.harness,
   });
@@ -494,10 +613,16 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
     runner,
     runs: [],
     baseline,
+    baselineAsked: options.baseline !== undefined,
     upload,
     verdict: null,
     signal: null,
     failure: null,
+    elapsedMs: now() - started,
+    priced: null,
+    runNumbers: null,
+    latest: null,
+    unreadable: [],
     ...(gated ? { gate: null } : {}),
   };
   let failed: CliError | null = null;
@@ -517,7 +642,7 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
       }
       report.failure = failure;
       failed = error;
-      compareFinished(report, outcome.evaluations, cwd, secrets);
+      compareFinished(report, outcome.evaluations, cwd, earlier, secrets);
       // A regression in what finished outranks the failure.
       report.outcome = report.outcome === "regressed" ? "regressed" : "failed";
       break;
@@ -530,7 +655,7 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
       report.runs = outcome.evaluations.map((event) => readSaved(event, cwd));
       break;
     case "completed":
-      compareFinished(report, outcome.evaluations, cwd, secrets);
+      compareFinished(report, outcome.evaluations, cwd, earlier, secrets);
       // A regression is the one finding that outranks an evaluation that wasn't uploaded. Under
       // --gate, an upload that may be missing results, or whose close TraceRoot didn't confirm,
       // isn't a complete upload either.
@@ -544,6 +669,7 @@ async function runAndReport(options: EvalsRunOptions): Promise<number> {
       break;
   }
 
+  Object.assign(report, await readUploaded(report));
   const printed = withoutUploadKey(report, secrets);
   const { exitCode, unwritten } = summarize(printed, exitCodeOf(report), options);
   print(printed, options);
@@ -567,6 +693,8 @@ function exitCodeOf(report: Report): number {
     case "not_uploaded":
       return EVALS_RUN_EXIT_CODES.harness;
     case "not_comparable":
+      // `--baseline latest` that found no earlier run exits as a run id with no run does.
+      return report.latest?.run === null ? ExitCode.notFound : ExitCode.usage;
     case "refused":
       return ExitCode.usage;
     default:
@@ -591,6 +719,52 @@ function partlyUploaded(runs: SavedEvaluation[]): boolean {
       run !== null &&
       (run.file.upload_results.failed > 0 || !run.file.upload_results.close_confirmed),
   );
+}
+
+/**
+ * What runs: the file, the SDK and the interpreter's version. A Python file's interpreter is named
+ * too, relative to the working directory when it is under it, since which venv a file runs under
+ * is the one thing a venv mix-up hides; `--json` has its full path (`runtime.executable`). With the
+ * line come the paths in it, which it never wraps inside, so one with a space in it copies whole.
+ */
+export function runningLine(
+  file: string,
+  runner: EvalRunner,
+  cwd: string,
+): { text: string; paths: string[] } {
+  const { runtime } = runner;
+  const paths = [clean(file)];
+  if (runner.language === "python") {
+    paths.push(clean(displayPath(runtime.executable, cwd)));
+  }
+  const [shown, interpreter] = paths;
+  const under = interpreter === undefined ? "" : ` (${interpreter})`;
+  return {
+    text: `Running ${shown} with ${SDK_NAMES[runner.language]} ${clean(runner.sdkVersion)} on ${runtime.name} ${clean(runtime.version)}${under}`,
+    paths,
+  };
+}
+
+/**
+ * A progress message on stderr, wrapped to the terminal at word boundaries and never inside one of
+ * `whole`.
+ */
+function logWrapped(text: string, writers: Writers, whole: readonly string[] = []): void {
+  for (const piece of wrapLine(text, terminalColumns(writers.err), whole)) {
+    logProgress(piece, writers);
+  }
+}
+
+/**
+ * Whether the run shows a progress line: only on a stderr that is a terminal that can redraw, so
+ * not under a non-empty `NO_COLOR` or `TERM=dumb`, and not in CI, where a terminal is read as a
+ * log afterwards. Under `--json` stderr can still be a terminal, but whatever reads that output
+ * reads it as text, so it gets none either.
+ */
+function showsProgress(options: EvalsRunOptions): boolean {
+  const { CI } = options.env;
+  const inCi = CI !== undefined && CI !== "" && CI !== "false";
+  return !options.json && !inCi && canRedraw(options.writers.err, options.env);
 }
 
 /** Rejects an evaluation file that isn't there, before anything else runs. */
@@ -666,7 +840,7 @@ function readGateBaseline(
       ExitCode.usage,
     );
   }
-  if (ref.trim() === "latest") {
+  if (ref.trim() === LATEST_BASELINE) {
     throw new CliError(
       "`--gate` never picks the latest run: give `--baseline` the path of the reviewed baseline's run file, <run id>.json",
       ExitCode.usage,
@@ -759,9 +933,16 @@ function refusedBeforeRun(message: string, refusal: Refusal): RefusedBeforeRun {
     runs: [],
     baseline: refusal.baseline,
     upload: refusal.upload ?? null,
+    // Only a refusal of a `--baseline` that was given, before anything ran or was read.
+    baselineAsked: true,
     verdict: null,
     signal: null,
     failure: null,
+    elapsedMs: null,
+    priced: null,
+    runNumbers: null,
+    latest: null,
+    unreadable: [],
     gate: refusedGate(refusal.baseline, refusal.reasons),
   };
   return new RefusedBeforeRun(message, withoutUploadKey(report, refusal.secrets));
@@ -801,7 +982,7 @@ async function checkUpload(
   } catch (error) {
     throw keyCheckFailure(error, access.host);
   }
-  logProgress(
+  logWrapped(
     `Uploading to project ${clean(who.project_name ?? who.project_id)} at ${clean(access.host)}`,
     writers,
   );
@@ -809,6 +990,7 @@ async function checkUpload(
     target: { host: access.host, apiKey: makeSecret(access.apiKey) },
     projectId: who.project_id,
     readFlags: access.readFlags,
+    readNeedsProject: access.readNeedsProject,
   };
 }
 
@@ -821,7 +1003,7 @@ function keyCheckFailure(error: unknown, host: string): unknown {
   if (error instanceof SyntaxError) {
     return new KeyCheckFailed(
       clean(
-        `couldn't check the API key with TraceRoot at ${host}, so the evaluation didn't run: its reply wasn't JSON; check that the host is TraceRoot's`,
+        `couldn't check the API key with traceroot at ${host}, so the evaluation didn't run: its reply wasn't JSON; check that the host is traceroot's`,
       ),
       ExitCode.internal,
     );
@@ -831,8 +1013,8 @@ function keyCheckFailure(error: unknown, host: string): unknown {
   }
   const what =
     error.exitCode === ExitCode.auth
-      ? `TraceRoot at ${host} rejected the API key`
-      : `couldn't check the API key with TraceRoot at ${host}`;
+      ? `traceroot at ${host} rejected the API key`
+      : `couldn't check the API key with traceroot at ${host}`;
   return new KeyCheckFailed(
     `${clean(what)}, so the evaluation didn't run: ${clean(error.message)}`,
     error.exitCode,
@@ -978,7 +1160,7 @@ function finishedBefore(event: EvaluationCompletedEvent): string {
   if (event.run_id === null) {
     return `${saved} but not uploaded.`;
   }
-  return `${saved} and uploaded to TraceRoot as ${event.run_id}.`;
+  return `${saved} and uploaded to traceroot as ${event.run_id}.`;
 }
 
 /**
@@ -992,7 +1174,7 @@ function notADataset(file: string, language: StackLanguage, finished: string[]):
     finished.length === 0
       ? "No case ran."
       : `None of that evaluation's cases ran. ${finished.join(" ")}`;
-  const found = `${file} gives an evaluation its cases as a plain list, which can't be uploaded: TraceRoot records an uploaded run against a Dataset, which the runner publishes before the run if TraceRoot doesn't have it yet. ${ran}`;
+  const found = `${file} gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, which the runner publishes before the run if traceroot doesn't have it yet. ${ran}`;
   const example =
     language === "python"
       ? '`cases = Dataset("cases")`, then `cases.add(input, expected=...)` for each case'
@@ -1043,27 +1225,36 @@ function requireSaved(event: EvaluationCompletedEvent, cwd: string): ReadEvaluat
 
 /**
  * Reads the runs the finished evaluations saved into the report and, given a baseline, compares it
- * with the new run of its evaluation. Set the report's `failure` first: it changes what the
- * comparison says when the baseline's evaluation didn't finish. Under `--gate`, the gate judges the
- * new run too, and its decision stands for the verdict's outcome. The gate quotes both runs in its
- * reasons, cut short past a width, where a cut key can't be scrubbed after, so it judges copies of
- * both scrubbed of `secrets`, the upload key.
+ * with the new run of its evaluation. With `--baseline latest`, `earlier` lists the run files saved
+ * before the runner started, and the baseline is picked from them first (see
+ * {@link compareWithLatest}). Set the report's `failure` first: it changes what the comparison says
+ * when the baseline's evaluation didn't finish. Under `--gate`, the gate judges the new run too,
+ * and its decision stands for the verdict's outcome. The gate quotes both runs in its reasons, cut
+ * short past a width, where a cut key can't be scrubbed after, so it judges copies of both scrubbed
+ * of `secrets`, the upload key.
  */
 function compareFinished(
   report: Report,
   evaluations: EvaluationCompletedEvent[],
   cwd: string,
+  earlier: RunSnapshot | null,
   secrets: readonly Secret[],
 ): void {
   const runs = evaluations.map((event) => requireSaved(event, cwd));
   report.runs = runs;
-  if (report.baseline !== null) {
+  if (earlier !== null) {
+    report.verdict = compareWithLatest(report, runs, earlier);
+  } else if (report.baseline !== null) {
     report.verdict = compareWithBaseline(report.baseline, runs, report.failure !== null);
+  }
+  if (report.verdict !== null) {
     report.outcome = report.verdict.outcome;
-    if (report.gate !== undefined) {
-      report.gate = gateOf(scrubbed(report.baseline, secrets), scrubbed(runs, secrets));
-      report.outcome = GATE_OUTCOMES[report.gate.decision];
-    }
+  }
+  // `earlier` is null under `--gate`: the gate judges against the run file `--baseline` gave,
+  // never a run `--baseline latest` picked.
+  if (report.gate !== undefined && earlier === null && report.baseline !== null) {
+    report.gate = gateOf(scrubbed(report.baseline, secrets), scrubbed(runs, secrets));
+    report.outcome = GATE_OUTCOMES[report.gate.decision];
   }
 }
 
@@ -1091,6 +1282,82 @@ function gateOf(baseline: Baseline, runs: ReadEvaluation[]): Gate {
 }
 
 /**
+ * Picks the baseline for `--baseline latest` and compares the new run with it, as
+ * {@link compareWithBaseline} compares a run given by id. The baseline is one evaluation's run, so
+ * when several finished none is picked, and the reason names each one's latest earlier run, or
+ * says it has none, to give by id instead. The runs this run saved are never picked, even if one
+ * was listed in `earlier`. Only the run picked has its case lines read, and when it or they can't
+ * be read, nothing is compared: the run is never swapped for an older one. Nor is a run in which
+ * every case errored and nothing passed, which any run would pass against: nothing counts as
+ * compared with it ({@link canCatchRegression}). The run picked goes into the report's `baseline`
+ * once it is read, and what the search found into its `latest`.
+ */
+function compareWithLatest(report: Report, runs: ReadEvaluation[], earlier: RunSnapshot): Verdict {
+  const names = [...new Set(runs.map(({ event }) => event.name))];
+  const made = new Set(runs.map(({ event }) => event.local_run_id));
+  const found = latestRuns(earlier, names, made);
+  const [only] = found;
+  report.unreadable = only?.unreadable ?? [];
+  if (runs.length !== 1 || only === undefined) {
+    return notComparable(severalReason(runs, found), "complete");
+  }
+  report.latest = only;
+  if (only.run === null) {
+    return notComparable(
+      `no earlier complete run of ${JSON.stringify(only.evaluation)} is saved in ${RUNS_DIR}`,
+      "complete",
+    );
+  }
+  const picked = only.run;
+  // A run file that names the evaluation but doesn't parse was picked without being read further.
+  const load: RunLoad =
+    picked.file === null
+      ? { ok: false, reason: "invalid", message: picked.problem }
+      : loadRun(picked.path);
+  if (!load.ok) {
+    // The run file's payloads, as compareWithBaseline gives the baseline run file's; "complete"
+    // when the run file doesn't parse.
+    return notComparable(
+      `the latest earlier run of ${JSON.stringify(only.evaluation)}, ${picked.id}, can't be read: ${load.message}`,
+      picked.file?.artifact.payloads ?? "complete",
+    );
+  }
+  report.baseline = { id: picked.id, path: picked.path, run: load.run };
+  const verdict = compareWithBaseline(report.baseline, runs, report.failure !== null);
+  const { cases } = load.run;
+  // The summary never offers such a run as a baseline, so `latest` doesn't pass a run against one.
+  // A run with no cases is left to the comparison.
+  if (verdict.outcome !== "not_comparable" && cases.length > 0 && !canCatchRegression(cases)) {
+    return notComparable(
+      "every case errored there and no case and scorer pair passed, so no regression could show",
+      load.run.file.artifact.payloads,
+    );
+  }
+  return verdict;
+}
+
+/**
+ * Why `--baseline latest` picked no run when several evaluations finished: it compares one
+ * evaluation's run. Names each evaluation with its latest earlier complete run, or says it has
+ * none, so the run to compare with can be given by id. A latest run whose run file doesn't parse
+ * is named as one that can't be read.
+ */
+function severalReason(runs: ReadEvaluation[], found: LatestRun[]): string {
+  const each = runs.map(({ event }) => {
+    const run = found.find(({ evaluation }) => evaluation === event.name)?.run ?? null;
+    let latest = "no earlier complete run";
+    if (run !== null) {
+      latest =
+        run.file === null
+          ? `latest earlier run can't be read: ${run.id}`
+          : `latest earlier complete run: ${run.id}`;
+    }
+    return `${JSON.stringify(event.name)} (${latest})`;
+  });
+  return `${LATEST_FLAG} compares one evaluation, and ${runs.length} finished: ${each.join(", ")}; give the run to compare with as ${RUN_ID_FLAG}`;
+}
+
+/**
  * Compares the baseline with the new run of the same evaluation. A file can define several
  * evaluations, and the runner runs them all, unless it `stopped` partway, after a failure.
  */
@@ -1105,16 +1372,23 @@ function compareWithBaseline(
   if (match !== undefined && matches.length === 1) {
     return compareRuns(baseline.run, match.run);
   }
+  return notComparable(
+    matches.length === 0
+      ? noNewRunReason(name, runs, stopped)
+      : `the file ran ${matches.length} evaluations named ${JSON.stringify(name)}, so which one to compare with the baseline run is ambiguous`,
+    baseline.run.file.artifact.payloads,
+  );
+}
+
+/** A verdict that compared nothing, for `reason`. */
+function notComparable(reason: string, payloads: Payloads): Verdict {
   return {
     outcome: "not_comparable",
     newly_failing: [],
     newly_errored: [],
     changed: [],
-    not_comparable_reason:
-      matches.length === 0
-        ? noNewRunReason(name, runs, stopped)
-        : `the file ran ${matches.length} evaluations named ${JSON.stringify(name)}, so which one to compare with the baseline run is ambiguous`,
-    payloads: baseline.run.file.artifact.payloads,
+    not_comparable_reason: reason,
+    payloads,
   };
 }
 
@@ -1130,25 +1404,84 @@ function noNewRunReason(name: string, runs: ReadEvaluation[], stopped: boolean):
   return `the file ran no evaluation named ${JSON.stringify(name)}, which the baseline run is of; it ran ${ran === "" ? "none" : ran}`;
 }
 
+/**
+ * Reads the cost TraceRoot priced each uploaded run at, and its run number, once, for the summary
+ * to print. Called only once the runner has exited and the report is built, so the runner's signal
+ * handling, its drain and save deadlines are over: the read is bounded on its own, by
+ * `PRICED_READ_TIMEOUT_MS` in eval/priced-cost.ts, and it never throws, so it can't change the
+ * outcome or the exit code.
+ *
+ * SIGINT, SIGTERM or SIGHUP during the read ends it at once. The run has already finished, so the
+ * signal only skips the wait: the runs it hadn't read print as not read, and the exit
+ * code stays the run's. The listeners are there only while the read is, so a signal after it acts
+ * as it always has.
+ *
+ * A run is read only when it was uploaded, has a TraceRoot run id, and its saved file doesn't say
+ * TraceRoot never confirmed closing it; nothing is read for an interrupted run, nor for a run kept
+ * after TraceRoot didn't confirm completing it, which the summary doesn't show as uploaded
+ * ({@link uploadedRuns}). It returns the report's `priced` and `runNumbers`, both null when no run
+ * is read.
+ */
+async function readUploaded(report: Report): Promise<Pick<Report, "priced" | "runNumbers">> {
+  const none = { priced: null, runNumbers: null };
+  const { upload } = report;
+  if (upload === null || report.outcome === "interrupted" || report.signal !== null) {
+    return none;
+  }
+  const ids = uploadedRuns(report).flatMap(({ event, run }) =>
+    event.run_id !== null && run?.file.upload_results.close_confirmed !== false
+      ? [event.run_id]
+      : [],
+  );
+  if (ids.length === 0) {
+    return none;
+  }
+  const skip = new AbortController();
+  const onSignal = (): void => skip.abort();
+  for (const signal of INTERRUPT_SIGNALS) {
+    process.on(signal, onSignal);
+  }
+  try {
+    const reads = await readUploadedRuns(upload.target, ids, { signal: skip.signal });
+    const priced = new Map<string, PricedUsage | null>();
+    const runNumbers = new Map<string, number>();
+    for (const [id, { usage, runNumber }] of reads) {
+      priced.set(id, usage);
+      if (runNumber !== null) {
+        runNumbers.set(id, runNumber);
+      }
+    }
+    return { priced, runNumbers };
+  } finally {
+    for (const signal of INTERRUPT_SIGNALS) {
+      process.off(signal, onSignal);
+    }
+  }
+}
+
 function print(report: Report, options: EvalsRunOptions): void {
   if (options.json) {
     writeJson(toDocument(report), options.writers);
   } else {
-    renderSummary(report, options.writers, { env: options.env, cwd: options.cwd });
+    renderSummary(report, options.writers, {
+      env: options.env,
+      cwd: options.cwd,
+      verbose: options.verbose === true,
+    });
   }
 }
 
 /**
  * The report as it is printed, with every string the run or the project gave it scrubbed of
- * `secrets`, the upload key: in its runs, the baseline, the verdict, the failure, the gate and the
- * installed SDK's version. A task or scorer that calls a service with the key can raise an error
- * that quotes it, as one quoting a request's Authorization header does, and the summary and the
- * `--json` document print errors, case ids, names and reasons from the run. The runner's own output
- * is scrubbed as it is written ({@link runEvalRunner}); this does the same for what the run saved.
- * It runs before anything is formatted, so a value the summary clips can't keep part of the key
- * either. The verdict was made from the run as saved. The gate quotes the runs in its reasons as it
- * judges them, cut short past a width, so it judged copies scrubbed already
- * ({@link compareFinished}).
+ * `secrets`, the upload key: in its runs, the baseline, the verdict, the failure, the gate, what
+ * `--baseline latest` found and the installed SDK's version. A task or scorer that calls a service
+ * with the key can raise an error that quotes it, as one quoting a request's Authorization header
+ * does, and the summary and the `--json` document print errors, case ids, names and reasons from
+ * the run. The runner's own output is scrubbed as it is written ({@link runEvalRunner}); this does
+ * the same for what the run saved. It runs before anything is formatted, so a value the summary
+ * clips can't keep part of the key either. The verdict was made from the run as saved. The gate
+ * quotes the runs in its reasons as it judges them, cut short past a width, so it judged copies
+ * scrubbed already ({@link compareFinished}).
  */
 function withoutUploadKey(report: Report, secrets: readonly Secret[]): Report {
   return {
@@ -1156,8 +1489,13 @@ function withoutUploadKey(report: Report, secrets: readonly Secret[]): Report {
     runner: scrubbed(report.runner, secrets),
     runs: scrubbed(report.runs, secrets),
     baseline: scrubbed(report.baseline, secrets),
+    // The reason `--baseline latest` gives for a run it can't read is the run-file error, which can
+    // have cut the key short; every string is scrubbed of a cut key too ({@link withoutKeys}).
     verdict: scrubbed(report.verdict, secrets),
     failure: scrubbed(report.failure, secrets),
+    latest: scrubbed(report.latest, secrets),
+    // A saved run file's name can hold it too.
+    unreadable: scrubbed(report.unreadable, secrets),
     ...(report.gate === undefined ? {} : { gate: scrubbed(report.gate, secrets) }),
   };
 }

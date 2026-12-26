@@ -64,13 +64,24 @@ function gated(
   return {
     outcome: outcomes[gate.decision],
     file: `${CWD}/evals/routing_eval.py`,
-    runner: { language: "python", sdkVersion: "0.5.3", argv: ["python"] },
+    runner: {
+      language: "python",
+      sdkVersion: "0.5.3",
+      argv: ["python"],
+      runtime: { name: "Python", version: "3.12.13", executable: `${CWD}/.venv/bin/python` },
+    },
     runs: [saved],
     baseline: { id: "routing", path: BASELINE_PATH, run: savedRun(baseline) },
+    baselineAsked: true,
     upload: null,
     verdict: null,
     signal: null,
     failure: null,
+    elapsedMs: null,
+    priced: null,
+    runNumbers: null,
+    latest: null,
+    unreadable: [],
     gate,
     ...changes,
   };
@@ -84,6 +95,7 @@ const upload = {
   target: { host: "https://api.example", apiKey: makeSecret(KEY) },
   projectId: "prj_1",
   readFlags: [],
+  readNeedsProject: false,
 };
 
 describe("markdownSummary under --gate", () => {
@@ -105,7 +117,7 @@ describe("markdownSummary under --gate", () => {
         "| Evaluation | `routing` | `routing` |",
         "| SDK | traceroot `0.5.3` | traceroot `0.5.3` |",
         "| Cases | 3 | 3 |",
-        "| On TraceRoot | not uploaded | not uploaded |",
+        "| On traceroot | not uploaded | not uploaded |",
         "",
         "4 required checks on each case: `args_valid`, `quality`, `route_ok`, `tool_called`.",
         "",
@@ -343,7 +355,7 @@ describe("markdownSummary's links", () => {
     const text = summary(gated(baseline, current, { upload }), 0);
 
     expect(text).toContain(
-      "| On TraceRoot | [open in TraceRoot](https://app.example/projects/p/evaluations/evr_base?tab=%28cases%29) | uploaded as `evr_new`; TraceRoot gave no link |",
+      "| On traceroot | [open in traceroot](https://app.example/projects/p/evaluations/evr_base?tab=%28cases%29) | uploaded as `evr_new`; traceroot gave no link |",
     );
   });
 
@@ -354,7 +366,7 @@ describe("markdownSummary's links", () => {
     const text = summary(gated(baseline, syntheticRun("python")), 0);
 
     expect(text).toContain(
-      "| On TraceRoot | uploaded as `evr_base`; its link isn't http or https, so it's left out | not uploaded |",
+      "| On traceroot | uploaded as `evr_base`; its link isn't http or https, so it's left out | not uploaded |",
     );
     expect(text).not.toContain("javascript");
   });
@@ -367,7 +379,7 @@ describe("markdownSummary's links", () => {
     const text = summary(gated(baseline, syntheticRun("python")), 0);
 
     expect(text).toContain(
-      "| On TraceRoot | registered as `evr_base`; TraceRoot didn't confirm completing it | not uploaded |",
+      "| On traceroot | registered as `evr_base`; traceroot didn't confirm completing it | not uploaded |",
     );
     expect(text).not.toContain("app.example");
   });
@@ -392,14 +404,14 @@ describe("markdownSummary's links", () => {
       "**Passed:** every required check passes against the reviewed baseline.",
     );
     expect(text).toContain(
-      "| On TraceRoot | not uploaded | saved here; TraceRoot didn't confirm completing it |",
+      "| On traceroot | not uploaded | saved here; traceroot didn't confirm completing it |",
     );
     expect(text).toContain(
       [
         "#### Execution and upload",
         "",
         "- Error: the eval runner failed with `harness_error`. Its message is left out here: the job log has it, or with `--json`, the document's `failure` (`gate.json` in the example workflow).",
-        "- `routing` was saved on this machine. TraceRoot didn't confirm completing the run it registered as `evr_stub_1`: its results may already be there, shown as running (or completed, if only the reply was lost).",
+        "- `routing` was saved on this machine. traceroot didn't confirm completing the run it registered as `evr_stub_1`: its results may already be there, shown as running (or completed, if only the reply was lost).",
         "",
       ].join("\n"),
     );
@@ -429,7 +441,12 @@ describe("markdownSummary without --gate", () => {
       baseline: null,
       gate: undefined,
       outcome: "ok",
-      runner: { language: "typescript", sdkVersion: "0.8.4", argv: ["node"] },
+      runner: {
+        language: "typescript",
+        sdkVersion: "0.8.4",
+        argv: ["node"],
+        runtime: { name: "Node.js", version: "24.11.0", executable: "/usr/local/bin/node" },
+      },
     };
 
     const text = summary(report, 0);
@@ -440,7 +457,7 @@ describe("markdownSummary without --gate", () => {
         "",
         "`evals/routing_eval.py` exited 0.",
         "",
-        "| Evaluation | Run | Cases | Errored | On TraceRoot |",
+        "| Evaluation | Run | Cases | Errored | On traceroot |",
         "| --- | --- | --- | --- | --- |",
         "| `routing` | `run_second` | 3 | 0 | not uploaded |",
         "",
@@ -448,6 +465,61 @@ describe("markdownSummary without --gate", () => {
         "",
       ].join("\n"),
     );
+  });
+});
+
+describe("markdownSummary with --baseline latest", () => {
+  /** A report without --gate whose comparison with the latest earlier run came to `verdict`. */
+  function latestReport(changes: Partial<Report>): Report {
+    return {
+      ...gated(syntheticRun("python"), syntheticRun("python")),
+      gate: undefined,
+      ...changes,
+    };
+  }
+
+  it("names the run it picked as the latest earlier run", () => {
+    const report = latestReport({
+      outcome: "ok",
+      baseline: { id: "run_first", path: BASELINE_PATH, run: savedRun(syntheticRun("python")) },
+      latest: { evaluation: "routing", run: null, partial: [], untimed: [], unreadable: [] },
+      verdict: {
+        outcome: "ok",
+        newly_failing: [],
+        newly_errored: [],
+        changed: [],
+        not_comparable_reason: null,
+        payloads: "complete",
+      },
+    });
+
+    expect(summary(report, 0)).toContain(
+      "No regression against baseline `run_first`, the latest earlier run: nothing newly fails or newly errors.\n",
+    );
+  });
+
+  it("says why no run was compared, without a value the reason quotes from a run file", () => {
+    const reason = `the latest earlier run of "routing", run_first, can't be read: ${CWD}/.traceroot/eval/runs/run_first.json: "cases[0].input" should be an object, found "PAYLOAD-ROW"`;
+    const report = latestReport({
+      outcome: "not_comparable",
+      baseline: null,
+      verdict: {
+        outcome: "not_comparable",
+        newly_failing: [],
+        newly_errored: [],
+        changed: [],
+        not_comparable_reason: reason,
+        payloads: "complete",
+      },
+    });
+
+    const text = summary(report, 2);
+
+    expect(text).toContain(
+      `Not compared with the latest earlier run: \`the latest earlier run of "routing", run_first, can't be read: ${CWD}/.traceroot/eval/runs/run_first.json: "cases[0].input" should be an object\`\n`,
+    );
+    expect(text).not.toContain("PAYLOAD-ROW");
+    expect(text).not.toContain("No baseline was given");
   });
 });
 
@@ -473,9 +545,9 @@ describe("markdownSummary's size", () => {
     const text = summary(report, 17);
 
     expect(Buffer.byteLength(text)).toBeLessThan(16 * 1024);
-    expect(text.match(/finished without a TraceRoot run id/g)).toHaveLength(10);
+    expect(text.match(/finished without a traceroot run id/g)).toHaveLength(10);
     expect(text).toContain(
-      "- and 1390 more evaluations without a TraceRoot run id; the `--json` document lists every one.\n",
+      "- and 1390 more evaluations without a traceroot run id; the `--json` document lists every one.\n",
     );
     expect(text).toContain("_and 1390 more evaluations; the `--json` document lists every one._");
   });
@@ -536,17 +608,17 @@ describe("preflightSummary", () => {
 
 describe("preflightSummary for TraceRoot's key check", () => {
   it.each([
-    { exitCode: 3, says: "TraceRoot rejected the API key" },
-    { exitCode: 4, says: "the API key couldn't be checked with TraceRoot" },
+    { exitCode: 3, says: "traceroot rejected the API key" },
+    { exitCode: 4, says: "the API key couldn't be checked with traceroot" },
     // As when TraceRoot can't be reached, and so gave no answer.
-    { exitCode: 5, says: "the API key couldn't be checked with TraceRoot" },
+    { exitCode: 5, says: "the API key couldn't be checked with traceroot" },
   ])("leaves out what TraceRoot answered, exit $exitCode", ({ exitCode, says }) => {
     const text = preflightSummary({
       file: "evals/x_eval.py",
       gated: true,
       exitCode,
       message:
-        "couldn't check the API key with TraceRoot at http://h, so the evaluation didn't run: no route for PAYLOAD-ECHO",
+        "couldn't check the API key with traceroot at http://h, so the evaluation didn't run: no route for PAYLOAD-ECHO",
       kind: null,
       fromTraceRoot: true,
     });

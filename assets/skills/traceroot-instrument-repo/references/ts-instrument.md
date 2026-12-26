@@ -28,7 +28,6 @@ import { config } from 'dotenv';
 import { TraceRoot } from '@traceroot-ai/traceroot';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
-import * as lcCallbackManager from '@langchain/core/callbacks/manager';
 ```
 
 Insert initialization in the startup path the application already runs, before its first instrumented call. For a framework-managed service, use its startup hook. Reuse the app's environment loader if it already supplies the key. Otherwise, when setup selected a file, resolve its path from the running entry module. This ES module example assumes setup selected `.env.local` beside that module.
@@ -39,7 +38,6 @@ TraceRoot.initialize({
   instrumentModules: {
     openAI: OpenAI,
     anthropic: Anthropic,
-    langchain: lcCallbackManager,
   },
 });
 ```
@@ -58,7 +56,7 @@ Other supported `instrumentModules` keys: `claudeAgentSDK`, `bedrock`, `openaiAg
 
 ### Vercel AI SDK
 
-AI SDK 7 does not emit OpenTelemetry spans on its own. `experimental_telemetry: { isEnabled: true }` only notifies telemetry integrations, and none are registered until you add `@ai-sdk/otel`. Install that package at the same patch as `ai` (`ai@7.0.169` with `@ai-sdk/otel@1.0.169`). A mismatched pair fails to compile, because `OpenTelemetry` implements the `Telemetry` type from `ai`.
+AI SDK 7 does not emit OpenTelemetry spans on its own. `experimental_telemetry: { isEnabled: true }` only notifies telemetry integrations, and none are registered until you add `@ai-sdk/otel`. Choose an `@ai-sdk/otel` release whose declared `ai` dependency matches the project's installed version. Compare `npm ls ai` with `npm view @ai-sdk/otel@<version> dependencies.ai` before installing. A mismatched pair fails to compile, because `OpenTelemetry` implements the `Telemetry` type from `ai`.
 
 Register it after `TraceRoot.initialize()`, so the spans use the provider traceroot set up:
 
@@ -80,7 +78,7 @@ The TS runtime supports fewer frameworks than Python (many agent frameworks are 
 
 ### LangChain note
 
-Pass the callbacks manager module as the `langchain` entry of the same `instrumentModules` object, as shown above. The SDK skips a second `initialize()` call.
+For LangChain, add `import * as lcCallbackManager from '@langchain/core/callbacks/manager'` and use `instrumentModules: { langchain: lcCallbackManager }` in the same initialization. Avoid enabling the provider module for calls already traced by the framework. In mixed services, observe uncovered direct calls separately and verify one LLM span per call.
 
 ## Add manual spans with `observe()`
 
@@ -130,6 +128,9 @@ for await (const chunk of answer) {
 | `type` | `string` | `'span'` | `'span'`, `'tool'`, `'agent'`, or `'llm'` |
 | `metadata` | `object` | — | Static metadata to attach |
 | `tags` | `string[]` | — | Tags for filtering |
+| `captureInput`, `captureOutput` | `boolean` | `true` | Keep both enabled for ordinary arguments and return values. |
+
+For a diagnostic first trace, keep `captureInput: true` and `captureOutput: true`. In AI SDK telemetry keep `recordInputs: true` and `recordOutputs: true` so the request, prompt, model response, tool inputs and outputs remain visible. Exclude credentials and secrets (API keys, tokens, passwords and authorization headers) and fields the application explicitly marks as restricted PII. Filter these fields from explicit `updateCurrentSpan` calls and use `TraceRoot.initialize({ redact })` for provider spans. If selective redaction is impossible, disable only the affected input or output on that operation.
 
 ## Set user and session context
 
@@ -171,13 +172,47 @@ updateCurrentTrace({
 });
 ```
 
-## Flush before exit
+## Child processes
 
-Scripts, CLIs, and short-lived functions call flush before they return. A long-running server calls it from the SIGTERM and SIGINT handler, then exits. The SDK's `beforeExit` hook does not run on SIGTERM, and the flush inside it is not awaited, so the process can die mid-export.
+Use W3C Trace Context for trusted workers. Install compatible `@opentelemetry/api` and `@opentelemetry/core` dependencies. In the active spawning span, inject a fresh carrier. Pass it separately from captured data, for example as `TRACE_CONTEXT: JSON.stringify(carrier)` in the child environment for that launch only.
 
 ```typescript
-await runMyScript();
-await TraceRoot.flush(); // export all buffered spans before exit
+import { context, defaultTextMapSetter } from '@opentelemetry/api';
+import { W3CTraceContextPropagator } from '@opentelemetry/core';
+
+const carrier: Record<string, string> = {};
+new W3CTraceContextPropagator().inject(context.active(), carrier, defaultTextMapSetter);
+```
+
+In the child, initialize TraceRoot once. Decode the carrier into a string map, falling back to an empty map for missing or invalid input. Await the observed work before flushing. Keep stdout available for application data.
+
+```typescript
+import { context, defaultTextMapGetter, ROOT_CONTEXT } from '@opentelemetry/api';
+import { W3CTraceContextPropagator } from '@opentelemetry/core';
+import { TraceRoot } from '@traceroot-ai/traceroot';
+
+async function runChild<T>(carrier: Record<string, string>, observedWork: () => Promise<T>) {
+  const parent = new W3CTraceContextPropagator().extract(ROOT_CONTEXT, carrier, defaultTextMapGetter);
+  try {
+    return await context.with(parent, observedWork);
+  } finally {
+    await TraceRoot.flush().catch(() => console.warn('TraceRoot flush failed.'));
+  }
+}
+```
+
+Verify the exported child's parent ID equals the spawning span ID after the child exits.
+
+## Flush before exit
+
+Put the flush in a `finally` block around a script's work or a serverless handler's invocation so it also runs when the application throws. Catch a rejected flush inside that block to preserve the application's result or original error. In a long-running server, await the guarded flush in the existing graceful shutdown hook after in-flight work drains.
+
+```typescript
+try {
+  await runMyScript();
+} finally {
+  await TraceRoot.flush().catch(() => console.warn('TraceRoot flush failed. Check the exporter logs and the configured tracing endpoint.'));
+}
 ```
 
 > Use `flush()`, not `shutdown()`. `flush()` exports what is buffered and leaves tracing running; `shutdown()` tears the provider down and disables the global OpenTelemetry API, so in a reused serverless container later invocations lose spans — and spans started with `startSpan()` never recover.

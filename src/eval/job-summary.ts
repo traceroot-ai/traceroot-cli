@@ -37,7 +37,7 @@ import {
   unansweredRegistration,
   uploadedRunUrl,
 } from "./report.js";
-import type { SavedRun } from "./verdict.js";
+import type { SavedRun, Verdict } from "./verdict.js";
 
 /** How many characters of one value from a run the summary prints. */
 const TEXT_WIDTH = 200;
@@ -124,8 +124,8 @@ function preflightFailure(input: {
     return "the command failed";
   }
   return input.exitCode === ExitCode.auth
-    ? "TraceRoot rejected the API key"
-    : "the API key couldn't be checked with TraceRoot";
+    ? "traceroot rejected the API key"
+    : "the API key couldn't be checked with traceroot";
 }
 
 /** An eval runner's failure, named by its kind only. */
@@ -253,7 +253,7 @@ function gateLines(report: Report, gate: Gate | null, context: MarkdownContext):
       candidate === null ? "—" : String(candidate.event.counts.cases),
     ),
     row(
-      "On TraceRoot",
+      "On traceroot",
       baseline === null ? "—" : baselineLink(baseline.run),
       candidate === null ? "—" : runLink(candidate, report),
     ),
@@ -382,7 +382,7 @@ function runLines(report: Report): string[] {
   const listed = report.runs.slice(0, LISTED_ERRORS);
   const more = report.runs.length - listed.length;
   return [
-    "| Evaluation | Run | Cases | Errored | On TraceRoot |",
+    "| Evaluation | Run | Cases | Errored | On traceroot |",
     "| --- | --- | --- | --- | --- |",
     ...listed.map((saved) =>
       row(
@@ -400,24 +400,27 @@ function runLines(report: Report): string[] {
   ];
 }
 
-/** The comparison with a baseline, without `--gate`. */
+/**
+ * The comparison with a baseline, without `--gate`. A baseline `--baseline latest` picked is named
+ * as the latest earlier run, and one it couldn't pick, or read, gives the reason.
+ */
 function verdictLines(report: Report): string[] {
   const { baseline, verdict } = report;
   if (report.outcome === "interrupted") {
     return [];
   }
   if (baseline === null) {
-    return ["No baseline was given, so regressions weren't checked.", ""];
+    // A verdict without a baseline is `--baseline latest` that picked no run, or one it can't read.
+    return verdict === null
+      ? ["No baseline was given, so regressions weren't checked.", ""]
+      : [`Not compared with the latest earlier run: ${notComparableReason(verdict)}`, ""];
   }
   if (verdict === null) {
     return [];
   }
-  const against = `baseline ${md(baseline.id)}`;
+  const against = `baseline ${md(baseline.id)}${report.latest === null ? "" : ", the latest earlier run"}`;
   if (verdict.outcome === "not_comparable") {
-    return [
-      `Not compared with ${against}: ${md(verdict.not_comparable_reason ?? "", TEXT_WIDTH * 2)}`,
-      "",
-    ];
+    return [`Not compared with ${against}: ${notComparableReason(verdict)}`, ""];
   }
   if (verdict.outcome === "ok") {
     return [`No regression against ${against}: nothing newly fails or newly errors.`, ""];
@@ -440,6 +443,14 @@ function verdictLines(report: Report): string[] {
           "",
         ]),
   ];
+}
+
+/**
+ * Why the run wasn't compared. The reason for a latest earlier run that can't be read quotes the
+ * field that is wrong, which can be a case's payload, so the summary only names the field.
+ */
+function notComparableReason(verdict: Verdict): string {
+  return md(withoutFoundValue(verdict.not_comparable_reason ?? ""), TEXT_WIDTH * 2);
 }
 
 function pairResult(reason: string, value: unknown): string {
@@ -492,7 +503,7 @@ function executionLines(report: Report): string[] {
           .filter((saved) => unansweredRegistration(saved, report))
           .map(
             (saved) =>
-              `- TraceRoot didn't confirm registering the run of ${md(saved.event.name)}, so a run may exist there that was never closed.`,
+              `- traceroot didn't confirm registering the run of ${md(saved.event.name)}, so a run may exist there that was never closed.`,
           ),
         "unanswered registrations",
       ),
@@ -507,7 +518,7 @@ function executionLines(report: Report): string[] {
           const missing = results === undefined ? 0 : results.failed + results.unconfirmed;
           return missing > 0
             ? [
-                `- TraceRoot may be missing ${missing} ${missing === 1 ? "result" : "results"} of ${md(event.name)}.`,
+                `- traceroot may be missing ${missing} ${missing === 1 ? "result" : "results"} of ${md(event.name)}.`,
               ]
             : [];
         }),
@@ -518,9 +529,9 @@ function executionLines(report: Report): string[] {
           .filter(({ run }) => run?.file.upload_results.close_confirmed === false)
           .map(
             ({ event }) =>
-              `- TraceRoot didn't confirm closing the run of ${md(event.name)}, so it may still show as running there.`,
+              `- traceroot didn't confirm closing the run of ${md(event.name)}, so it may still show as running there.`,
           ),
-        "runs whose close TraceRoot didn't confirm",
+        "runs whose close traceroot didn't confirm",
       ),
     );
     if (report.outcome !== "interrupted") {
@@ -530,9 +541,9 @@ function executionLines(report: Report): string[] {
             .filter((saved) => !kept.includes(saved) && !unansweredRegistration(saved, report))
             .map(
               (saved) =>
-                `- ${md(saved.event.name)} finished without a TraceRoot run id, so it wasn't uploaded.`,
+                `- ${md(saved.event.name)} finished without a traceroot run id, so it wasn't uploaded.`,
             ),
-          "evaluations without a TraceRoot run id",
+          "evaluations without a traceroot run id",
         ),
       );
     }
@@ -557,7 +568,7 @@ function runLink(saved: SavedEvaluation, report: Report): string {
     return "not uploaded";
   }
   if (keptRun(saved, report.failure?.local_run_id)) {
-    return "saved here; TraceRoot didn't confirm completing it";
+    return "saved here; traceroot didn't confirm completing it";
   }
   if (saved.event.run_id === null) {
     return "not uploaded";
@@ -576,7 +587,7 @@ function baselineLink(run: SavedRun): string {
     return "not uploaded";
   }
   if (!results.close_confirmed) {
-    return `registered as ${md(id)}; TraceRoot didn't confirm completing it`;
+    return `registered as ${md(id)}; traceroot didn't confirm completing it`;
   }
   return link(url, id);
 }
@@ -585,7 +596,7 @@ function baselineLink(run: SavedRun): string {
 function link(url: string | null, id: string): string {
   const uploaded = `uploaded as ${md(id)}`;
   if (url === null) {
-    return `${uploaded}; TraceRoot gave no link`;
+    return `${uploaded}; traceroot gave no link`;
   }
   let parsed: URL;
   try {
@@ -601,7 +612,7 @@ function link(url: string | null, id: string): string {
     /[()[\]<>|\\` ]/g,
     (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
   );
-  return `[open in TraceRoot](${href})`;
+  return `[open in traceroot](${href})`;
 }
 
 /** Each item as a list entry, up to {@link LISTED_REASONS} of them. */

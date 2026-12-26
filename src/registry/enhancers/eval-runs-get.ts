@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import type { EvaluationRun } from "../../api/client.js";
+import { pricedCostLines } from "../../eval/priced-cost.js";
 import { type Writers, logProgress, writeJson } from "../../output.js";
 import { renderFields } from "../../render/fields.js";
 import { createStyler } from "../../render/style.js";
@@ -52,6 +53,9 @@ export function resultsLine(run: Run): string {
   return parts.join(" · ");
 }
 
+/** Where the run's fields start their values: two spaces after the longest label. */
+const VALUE_COLUMN = "Environment:  ".length;
+
 /** Rendering core, network-free. */
 export function renderRun(run: Run, writers: Writers): void {
   const styler = createStyler(writers.out);
@@ -60,16 +64,24 @@ export function renderRun(run: Run, writers: Writers): void {
   w(
     `${styler.bold(orDash(run.evaluation_name))} · run #${orDash(run.run_number)} · ${orDash(run.status)}`,
   );
-  renderFields(
-    [
-      ["Candidate", orDash(run.candidate_version)],
-      ["Environment", orDash(run.environment)],
-      ["Dataset ID", orDash(run.dataset_id)],
-      ["Version ID", orDash(run.dataset_version_id)],
-      ["Results", resultsLine(run)],
-    ],
-    writers,
-  );
+  const fields: [string, string][] = [
+    ["Candidate", orDash(run.candidate_version)],
+    ["Environment", orDash(run.environment)],
+    ["Dataset ID", orDash(run.dataset_id)],
+    ["Version ID", orDash(run.dataset_version_id)],
+    ["Results", resultsLine(run)],
+  ];
+  // Absent on an older server, which has no cost to report: print nothing then,
+  // never a cost of zero.
+  const [cost, ...notes] =
+    run.usage === null || run.usage === undefined ? [] : pricedCostLines(run.usage).map(clean);
+  if (cost !== undefined) {
+    fields.push(["Cost", cost]);
+  }
+  renderFields(fields, writers);
+  for (const note of notes) {
+    w(`${" ".repeat(VALUE_COLUMN)}${note}`);
+  }
   w("");
 
   renderMetrics(run, writers);
@@ -142,7 +154,7 @@ export const evalRunsGet: Enhancer = {
   description:
     "Read one evaluation run's summary: the dataset version it used, whether it is complete, " +
     "partial or still running, how many cases scored and how many errored or went unscored, " +
-    "its scores and per-case cost and duration, and its URL.",
+    "its scores and per-case cost and duration, the run's task, scorer and total cost, and its URL.",
   // Deliberately no flags. Without this override the factory derives flags from
   // the tool's input schema, and a contract that still carries `baseline` would
   // put `--baseline` back. Comparison is a separate operation, not a read option.

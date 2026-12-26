@@ -845,7 +845,7 @@ function checkIdentity(run: SavedRun, event: EvaluationCompletedEvent, findings:
   if (event.run_id !== expected) {
     findings.refuse(
       "identity",
-      `the runner reported the new run's TraceRoot run id as ${show(event.run_id)}, and its file implies ${show(expected)}`,
+      `the runner reported the new run's traceroot run id as ${show(event.run_id)}, and its file implies ${show(expected)}`,
     );
   }
   if (event.status !== file.status) {
