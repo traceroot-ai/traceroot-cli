@@ -982,6 +982,14 @@ async function checkUpload(
   } catch (error) {
     throw keyCheckFailure(error, access.host);
   }
+  // A reply that parses but names no project, such as JSON `null`, isn't traceroot's either.
+  if (!namesProject(who)) {
+    throw unreadableReply(
+      access.host,
+      "its reply didn't name a project; check that the host is traceroot's",
+      ExitCode.internal,
+    );
+  }
   logWrapped(
     `Uploading to project ${clean(who.project_name ?? who.project_id)} at ${clean(access.host)}`,
     writers,
@@ -996,17 +1004,19 @@ async function checkUpload(
 
 /**
  * A failed key check, said as what it stopped. A reply that isn't JSON, such as a sign-in page
- * answered with 200, is one too, without its text. Anything else that isn't a {@link CliError} is
- * kept.
+ * answered with 200, is one too, and so is one cut off before its end (a `TypeError` from reading
+ * the body), each without the reply's text. Anything else that isn't a {@link CliError} is kept.
  */
 function keyCheckFailure(error: unknown, host: string): unknown {
   if (error instanceof SyntaxError) {
-    return new KeyCheckFailed(
-      clean(
-        `couldn't check the API key with traceroot at ${host}, so the evaluation didn't run: its reply wasn't JSON; check that the host is traceroot's`,
-      ),
+    return unreadableReply(
+      host,
+      "its reply wasn't JSON; check that the host is traceroot's",
       ExitCode.internal,
     );
+  }
+  if (error instanceof TypeError) {
+    return unreadableReply(host, "its reply was cut off before its end", ExitCode.network);
   }
   if (!(error instanceof CliError)) {
     return error;
@@ -1019,6 +1029,25 @@ function keyCheckFailure(error: unknown, host: string): unknown {
     `${clean(what)}, so the evaluation didn't run: ${clean(error.message)}`,
     error.exitCode,
   );
+}
+
+/** A key check whose reply couldn't be used, said without the reply's text. */
+function unreadableReply(host: string, why: string, exitCode: number): KeyCheckFailed {
+  return new KeyCheckFailed(
+    clean(
+      `couldn't check the API key with traceroot at ${host}, so the evaluation didn't run: ${why}`,
+    ),
+    exitCode,
+  );
+}
+
+/** Whether a key check's reply names the project the key belongs to. */
+function namesProject(who: unknown): who is Whoami {
+  if (typeof who !== "object" || who === null) {
+    return false;
+  }
+  const id = (who as { project_id?: unknown }).project_id;
+  return typeof id === "string" && id !== "";
 }
 
 /**
@@ -1174,7 +1203,7 @@ function notADataset(file: string, language: StackLanguage, finished: string[]):
     finished.length === 0
       ? "No case ran."
       : `None of that evaluation's cases ran. ${finished.join(" ")}`;
-  const found = `${file} gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, which the runner publishes before the run if traceroot doesn't have it yet. ${ran}`;
+  const found = `${file} gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, whose new and changed cases the runner publishes before the run. ${ran}`;
   const example =
     language === "python"
       ? '`cases = Dataset("cases")`, then `cases.add(input, expected=...)` for each case'

@@ -2625,7 +2625,7 @@ describe("evals run --upload", () => {
       expect(human.status).toBe(17);
       expect(human.stdout).toBe("");
       expect(human.stderr).toContain(
-        `error: ${file} gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, which the runner publishes before the run if traceroot doesn't have it yet. No case ran.\n\nDefine the cases as a Dataset, as in ${scenario.example}`,
+        `error: ${file} gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, whose new and changed cases the runner publishes before the run. No case ran.\n\nDefine the cases as a Dataset, as in ${scenario.example}`,
       );
       expect(human.stderr).toContain(", or run without --upload.\n");
       expect(machine.status).toBe(17);
@@ -2687,7 +2687,7 @@ describe("evals run --upload", () => {
     expect(human.stdout).toContain("uppercase · local run run_first · completed\n");
     expect(human.stdout).toContain("Uploaded   traceroot run evr_stub_1\n");
     expect(openCommand(human.stdout)).toBe("traceroot evals runs get evr_stub_1");
-    const error = `x_eval.py gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, which the runner publishes before the run if traceroot doesn't have it yet. None of that evaluation's cases ran. "uppercase" finished before it, and was saved on this machine as run_first and uploaded to traceroot as evr_stub_1.\n\nDefine the cases as a Dataset, as in \`cases = Dataset("cases")\`, then \`cases.add(input, expected=...)\` for each case, or run without --upload.`;
+    const error = `x_eval.py gives an evaluation its cases as a plain list, which can't be uploaded: traceroot records an uploaded run against a Dataset, whose new and changed cases the runner publishes before the run. None of that evaluation's cases ran. "uppercase" finished before it, and was saved on this machine as run_first and uploaded to traceroot as evr_stub_1.\n\nDefine the cases as a Dataset, as in \`cases = Dataset("cases")\`, then \`cases.add(input, expected=...)\` for each case, or run without --upload.`;
     expect(human.stderr).toContain(`error: ${error}\n`);
     expect(human.stderr).not.toContain("No case ran");
     expect(machine.status).toBe(17);
@@ -2989,14 +2989,44 @@ describe("evals run --upload", () => {
     expect(runnerStarted()).toBe(false);
   });
 
+  const NOT_JSON = "its reply wasn't JSON; check that the host is traceroot's";
+  const NO_PROJECT = "its reply didn't name a project; check that the host is traceroot's";
   it.each([
-    { reply: "a sign-in page", type: "text/html", body: "<!DOCTYPE html><p>PAGE-TEXT sign in</p>" },
-    { reply: "an empty body", type: "application/json", body: "" },
+    {
+      reply: "a sign-in page",
+      type: "text/html",
+      body: "<!DOCTYPE html><p>PAGE-TEXT sign in</p>",
+      status: 1,
+      why: NOT_JSON,
+    },
+    { reply: "an empty body", type: "application/json", body: "", status: 1, why: NOT_JSON },
+    { reply: "JSON null", type: "application/json", body: "null", status: 1, why: NO_PROJECT },
+    {
+      reply: "an object naming no project",
+      type: "application/json",
+      body: '{"PAGE-TEXT":"sign in"}',
+      status: 1,
+      why: NO_PROJECT,
+    },
+    {
+      reply: "a body cut off before its end",
+      type: "application/json",
+      body: '{"project_id":"PAGE-TEXT',
+      cut: true,
+      status: 5,
+      why: "its reply was cut off before its end",
+    },
   ])(
     "writes the job summary when the key check gets $reply with status 200",
-    async ({ type, body }) => {
+    async ({ type, body, cut, status, why }) => {
       gatedProject();
       const page = createServer((_request, response) => {
+        if (cut) {
+          // Promises more than it sends, then drops the connection mid-body.
+          response.writeHead(200, { "content-type": type, "content-length": "1000" });
+          response.write(body, () => response.socket?.destroy());
+          return;
+        }
         response.writeHead(200, { "content-type": type });
         response.end(body);
       });
@@ -3011,14 +3041,21 @@ describe("evals run --upload", () => {
           "summary.md",
         );
 
-        expect(run.status).toBe(1);
+        expect(run.status).toBe(status);
         expect(run.stderr).toContain(
-          `error: couldn't check the API key with traceroot at ${host}, so the evaluation didn't run: its reply wasn't JSON; check that the host is traceroot's\n`,
+          `error: couldn't check the API key with traceroot at ${host}, so the evaluation didn't run: ${why}\n`,
         );
         expect(readFileSync(join(project, "summary.md"), "utf8")).toBe(
-          "### Evaluation run: not finished\n\n`x_eval.py` exited 1 before there was a run to judge: the API key couldn't be checked with traceroot; the message is left out here, and the job log has it\n",
+          `### Evaluation run: not finished\n\n\`x_eval.py\` exited ${status} before there was a run to judge: the API key couldn't be checked with traceroot; the message is left out here, and the job log has it\n`,
         );
-        for (const left of ["PAGE-TEXT", "DOCTYPE", "JSON input", "Unexpected"]) {
+        for (const left of [
+          "PAGE-TEXT",
+          "DOCTYPE",
+          "JSON input",
+          "Unexpected",
+          "terminated",
+          "Cannot read",
+        ]) {
           expect(run.stderr).not.toContain(left);
         }
         expect(runnerStarted()).toBe(false);

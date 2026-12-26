@@ -490,11 +490,14 @@ traceroot evals run evals/triage_eval.py --upload   # prints the run's link and 
 - **The key is checked before the runner starts.** A key traceroot rejects exits
   `3`, and a host it can't reach exits `5`, before any case runs. A check that
   fails another way exits with the shared code for its HTTP status, such as `4`
-  for a 404 or `1` for a server error, and nothing runs either way.
+  for a 404 or `1` for a server error. A reply that isn't JSON or names no
+  project exits `1`, and one cut off before its end exits `5`. Nothing runs
+  either way.
 - **The cases have to be a `Dataset`.** traceroot records an uploaded run against
-  a dataset, and the runner publishes a `Dataset` traceroot doesn't have yet
-  before the run. An evaluation whose cases are a plain list exits `17` before
-  any of its cases run.
+  a dataset. Before the run, the runner publishes the `Dataset`'s new and changed
+  cases to the project's dataset with the same key; a case removed from the file
+  stays there. An evaluation whose cases are a plain list exits `17` before any
+  of its cases run.
 - **An evaluation whose upload fails before its cases ran saves no run here
   either.** The command exits `17` with the runner's message; rerun without
   `--upload` to check the evaluation locally. When every case ran and only
