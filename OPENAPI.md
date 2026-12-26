@@ -6,10 +6,16 @@ build graph imports the backend.
 
 - Backend source: `backend/rest/openapi/public.json`
 - Backend commit: [`68dd3f4d27143d15c3ce1faddd144f58db262b40`](https://github.com/traceroot-ai/traceroot/commit/68dd3f4d27143d15c3ce1faddd144f58db262b40) (branch `main`, merge of #3797)
-- sha256(openapi.json): `ed3e30a54232b6d6da85eb6c71c7b4acd0312be6b6e8dd1baf556868c6791322`
+- sha256(openapi.json): `8ff3b6e0774df7ef134c6c095e27bf09f5196265182cec60af07dabd32f6d2a2`
 - Vendored on: 2026-12-11
 
 This snapshot includes the server-owned `integrations_url` for `GET /api/v1/public/whoami` from [backend PR #3797](https://github.com/traceroot-ai/traceroot/pull/3797).
+
+The evaluation run read's `usage` schemas are added to it from traceroot#3410 (branch
+`feat/eval-run-cost-totals`), which is not on backend `main` yet.
+
+Once traceroot#3410 merges, re-vendor from backend `main` (see Refresh) and update the backend
+commit and the description above.
 
 ## Refresh
 

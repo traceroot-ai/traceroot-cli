@@ -148,6 +148,7 @@ const runFile = {
   kind: "eval_run",
   local_run_id: "run_00000000000000000000000001",
   run_id: null,
+  created_at: "2000-01-01T00:00:00.000000+00:00",
   evaluation_name: "uppercase",
   status: "completed_with_errors",
   run_mode: "full",
@@ -166,6 +167,7 @@ describe("parseRunFile", () => {
   it("reads the fields the CLI uses and nothing else", () => {
     expect(parseRunFile(JSON.stringify(runFile, null, 2))).toEqual({
       evaluation_name: "uppercase",
+      created_at: "2000-01-01T00:00:00.000000+00:00",
       status: "completed_with_errors",
       run_mode: "full",
       is_final: true,
@@ -262,6 +264,17 @@ describe("parseRunFile", () => {
     });
   });
 
+  it("reads the run's own usage as a case line's is read, undefined when it records none", () => {
+    const usage = { task: { llm_calls: 0 }, scorers: { llm_calls: 0 } };
+    const read = (fields: object) => parseRunFile(JSON.stringify({ ...runFile, ...fields })).usage;
+
+    expect(read({})).toBeUndefined();
+    expect(read({ usage: null })).toBeNull();
+    expect(read({ usage })).toMatchObject(usage);
+    // Nothing fails to load for a value no released SDK writes.
+    expect(read({ usage: "12 calls" })).toBe("unreadable");
+  });
+
   it("reads close_confirmed as false only when the run file says false, true when it's missing", () => {
     const closeConfirmed = (upload: Record<string, unknown> | null): boolean => {
       const { upload: _upload, ...rest } = runFile;
@@ -271,6 +284,7 @@ describe("parseRunFile", () => {
 
     expect(closeConfirmed({ close_confirmed: false })).toBe(false);
     expect(closeConfirmed({ close_confirmed: true })).toBe(true);
+    expect(closeConfirmed({ close_confirmed: "false" })).toBe(true);
     expect(closeConfirmed({})).toBe(true);
     expect(closeConfirmed(null)).toBe(true);
   });
@@ -288,6 +302,23 @@ describe("parseRunFile", () => {
     expect(() =>
       parseRunFile(JSON.stringify({ ...runFile, upload: { dashboard_url: 7 } })),
     ).toThrow('run file, upload: "dashboard_url" should be a string or null, found 7');
+  });
+
+  it("reads created_at as written, and as null when the file has none", () => {
+    const { created_at: _created, ...withoutTime } = runFile;
+
+    expect(parseRunFile(JSON.stringify(withoutTime)).created_at).toBeNull();
+    expect(parseRunFile(JSON.stringify({ ...runFile, created_at: null })).created_at).toBeNull();
+  });
+
+  it("reads a created_at that isn't a string as null, and still reads the rest of the run file", () => {
+    const file = parseRunFile(JSON.stringify({ ...runFile, created_at: 1767225600000 }));
+
+    expect(file.created_at).toBeNull();
+    expect(file.evaluation_name).toBe("uppercase");
+    expect(
+      parseRunFile(JSON.stringify({ ...runFile, created_at: { at: "noon" } })).created_at,
+    ).toBeNull();
   });
 
   it("accepts a run without a dataset", () => {
