@@ -1503,7 +1503,7 @@ function print(report: Report, options: EvalsRunOptions): void {
 /**
  * The report as it is printed, with every string the run or the project gave it scrubbed of
  * `secrets`, the upload key: in its runs, the baseline, the verdict, the failure, the gate, what
- * `--baseline latest` found and the installed SDK's version. A task or scorer that calls a service
+ * `--baseline latest` found, what traceroot priced each run at and the installed SDK's version. A task or scorer that calls a service
  * with the key can raise an error that quotes it, as one quoting a request's Authorization header
  * does, and the summary and the `--json` document print errors, case ids, names and reasons from
  * the run. The runner's own output is scrubbed as it is written ({@link runEvalRunner}); this does
@@ -1525,6 +1525,11 @@ function withoutUploadKey(report: Report, secrets: readonly Secret[]): Report {
     latest: scrubbed(report.latest, secrets),
     // A saved run file's name can hold it too.
     unreadable: scrubbed(report.unreadable, secrets),
+    // What traceroot priced each run at is copied into the `--json` document as it answered.
+    priced:
+      report.priced === null
+        ? null
+        : new Map([...report.priced].map(([id, usage]) => [id, scrubbed(usage, secrets)])),
     ...(report.gate === undefined ? {} : { gate: scrubbed(report.gate, secrets) }),
   };
 }

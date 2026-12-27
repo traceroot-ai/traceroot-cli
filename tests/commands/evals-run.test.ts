@@ -3465,6 +3465,22 @@ describe("evals run --upload", () => {
     ).not.toContain(STUB_API_KEY);
   });
 
+  it("keeps the upload key out of the --json document when traceroot's priced cost quotes it", async () => {
+    await restartStub({ runUsage: { ...PRICED, currency: `USD ${STUB_API_KEY}` } });
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, replace: uploadedAs("evr_stub_1") });
+
+    const machine = await evalsRunWith(uploadEnv(), "x_eval.py", "--upload", "--json");
+
+    expect(machine.status).toBe(0);
+    expect(json(machine.stdout)).toMatchObject({
+      runs: [
+        { uploaded_run_id: "evr_stub_1", priced_usage: { ...PRICED, currency: "USD <redacted>" } },
+      ],
+    });
+    expect(`${machine.raw.stdout}${machine.raw.stderr}`).not.toContain(STUB_API_KEY);
+  });
+
   /** Makes each replayed case record the LLM use the SDK counted: 2 task calls and 1 scorer call. */
   function countedUsage(language: "python" | "typescript"): [string, string][] {
     const bucket = (calls: number) => ({
