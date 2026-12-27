@@ -196,8 +196,9 @@ const HELP = [
   "--upload also sends the run and its traces to traceroot. That takes a project",
   "API key, from --api-key, --env-file, TRACEROOT_API_KEY, the config file",
   "traceroot login --api-key writes, or ./.env: a browser login can't upload. The",
-  "evaluation's cases have to be a Dataset, which the runner publishes first if",
-  "traceroot doesn't have it. --baseline still compares the runs saved here.",
+  "evaluation's cases have to be a Dataset: the runner first publishes its new and",
+  "changed cases, and a case removed from the file stays in traceroot's dataset.",
+  "--baseline still compares the runs saved here.",
   "",
   "Exit codes:",
   "  0    nothing newly fails or newly errors, or no baseline was given",
@@ -465,7 +466,11 @@ function summarizeError(error: CliError, options: EvalsRunOptions): void {
   });
   const unwritten = appendSummaryFile(path, summary);
   if (unwritten !== null) {
-    reportError(harness(cleanLines(unwrittenMessage(path, unwritten))), {}, options.writers);
+    reportError(
+      harness(cleanLines(unwrittenMessage(path, unwritten, uploadSecrets(options.upload)))),
+      {},
+      options.writers,
+    );
   }
 }
 
@@ -489,11 +494,17 @@ function summarize(
   }
   const path = resolve(options.cwd, options.summaryFile);
   const error = appendSummaryFile(path, markdownSummary(report, { cwd: options.cwd, exitCode }));
-  report.summary_file = { path, error };
+  // The report is printed scrubbed of the upload key already, and the path, which the error quotes,
+  // can hold the key too.
+  const secrets = uploadSecrets(options.upload);
+  report.summary_file = {
+    path: withoutKeys(path, secrets),
+    error: error === null ? null : withoutKeys(error, secrets),
+  };
   if (error === null) {
     return { exitCode, unwritten: null };
   }
-  const message = unwrittenMessage(path, error);
+  const message = unwrittenMessage(path, error, secrets);
   const unwritten = harness(cleanLines(message));
   if (exitCode === EVALS_RUN_EXIT_CODES.regressed || report.outcome === "interrupted") {
     return { exitCode, unwritten };
@@ -505,8 +516,9 @@ function summarize(
   return { exitCode: unwritten.exitCode, unwritten };
 }
 
-function unwrittenMessage(path: string, error: string): string {
-  return `couldn't write the summary to ${path}: ${error}`;
+/** Why the summary wasn't written, scrubbed of the upload key, which a path can hold. */
+function unwrittenMessage(path: string, error: string, secrets: readonly Secret[]): string {
+  return withoutKeys(`couldn't write the summary to ${path}: ${error}`, secrets);
 }
 
 /**

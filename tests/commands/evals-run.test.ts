@@ -3811,6 +3811,32 @@ describe("evals run --upload", () => {
     expect(run.stderr).toContain("error: couldn't write the summary to ");
   });
 
+  it("keeps the upload key out of the error and --json when the summary's path holds it", async () => {
+    pythonProject();
+    evalFile("x_eval.py", { replay: `${PYTHON}/all-pass`, run_id: "run_first" });
+
+    const path = join(`missing-${STUB_API_KEY}`, "summary.md");
+    const run = await evalsRunWith(
+      uploadEnv(),
+      "x_eval.py",
+      "--upload",
+      "--summary-file",
+      path,
+      "--json",
+    );
+
+    expect(run.status).toBe(17);
+    expect(json(run.stdout)).toMatchObject({
+      failure: { kind: "summary_file" },
+      summary_file: {
+        path: expect.stringContaining("missing-<redacted>"),
+        error: expect.stringContaining("ENOENT"),
+      },
+    });
+    expect(run.stderr).toContain("error: couldn't write the summary to ");
+    expect(`${run.raw.stdout}${run.raw.stderr}`).not.toContain(STUB_API_KEY);
+  });
+
   it("exits 18, not 17, when a case regressed in a run that wasn't uploaded", async () => {
     nodeProject();
     saveRun(`${TYPESCRIPT}/all-pass`, "run_first");
