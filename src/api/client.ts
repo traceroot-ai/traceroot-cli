@@ -164,6 +164,14 @@ export function statusFallbackMessage(status: number): string {
  * the registry executor, which both need the same host validation ahead of a
  * request.
  */
+/** Hostnames that may receive credentials over plain http (mirrors the harbor client). */
+function isLoopbackHostname(hostname: string): boolean {
+  // URL keeps the brackets on an IPv6 hostname, e.g. "[::1]".
+  const bare =
+    hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+  return bare === "localhost" || bare === "127.0.0.1" || bare === "::1";
+}
+
 export function normalizeBaseUrl(host: string): string {
   const base = host.replace(/\/+$/, "");
   let parsedHost: URL;
@@ -175,6 +183,12 @@ export function normalizeBaseUrl(host: string): string {
   if (parsedHost.protocol !== "http:" && parsedHost.protocol !== "https:") {
     throw new CliError(
       `unsupported host scheme: ${parsedHost.protocol} (expected http or https)`,
+      ExitCode.usage,
+    );
+  }
+  if (parsedHost.protocol === "http:" && !isLoopbackHostname(parsedHost.hostname)) {
+    throw new CliError(
+      `refusing to send credentials over plain http to a non-local host: ${base} (use https, or http to localhost)`,
       ExitCode.usage,
     );
   }
