@@ -34,3 +34,18 @@ where the scenario says otherwise.
 | `inline-rows-a` | An inline dataset: a plain list of two rows without ids. |
 | `inline-rows-b` | An inline dataset of the same size as `inline-rows-a`, with a different second row. |
 | `upload-plain-list` | The `inline-rows-a` file, with `{"reporting": true}`, a fake API key and a TraceRoot host that refuses connections. |
+
+The `gate-*` scenarios are recorded on the first releases that record what `evals run --gate` reads
+in their run files, traceroot 0.5.3 and @traceroot-ai/traceroot 0.8.4, once those are published.
+Each runs the example project of `tests/smoke/evals/gate` for its language, changed as that
+directory's `variants.json` says:
+
+| Scenario | What the runner was given |
+|---|---|
+| `gate-pass` | The example as it is: an evaluation named `ticket-routing` over a four-case `Dataset`, every check passing. |
+| `gate-misroute` | The example after a change that sends the password ticket to the wrong queue. |
+| `gate-relax` | The example with `reply_quality`'s threshold relaxed under the same version. |
+| `gate-drop` | The example without the `reply_quality` scorer. |
+| `gate-add-metric` | The example with one more `tool_call` metric under the same version. |
+| `gate-numeric-map` | The example with `reply_quality` giving a map of two numbers. |
+| `gate-kept` | The example with `{"reporting": true}`, a fake API key and the tests' stub TraceRoot host (`scripts/eval-fixture-stub.ts`), which fails to complete the run, so the runner keeps the run it finished. |

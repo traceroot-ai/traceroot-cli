@@ -1,0 +1,53 @@
+{
+  "$comment": "Changes to the example evaluation files, each the way a pull request would make it. Each `from` is text its file has exactly once. Read by tests/smoke/evals/evals-run.smoke.ts and scripts/record-eval-fixtures.sh.",
+  "python": {
+    "file": "evals/routing_eval.py",
+    "edits": {
+      "misroute": {
+        "from": "(\"password\", \"account\"),",
+        "to": "(\"password\", \"billing\"),"
+      },
+      "relax": {
+        "from": "@scorer(version=\"1\", threshold=0.5)",
+        "to": "@scorer(version=\"1\", threshold=0.3)"
+      },
+      "drop": {
+        "from": "scorers=[routed_correctly, tool_call, reply_quality],",
+        "to": "scorers=[routed_correctly, tool_call],"
+      },
+      "addMetric": {
+        "from": "return {\"tool_called\": call is None, \"tool_args_valid\": call is None}",
+        "to": "return {\"tool_called\": call is None, \"tool_args_valid\": call is None, \"polite\": False}"
+      },
+      "numericMap": {
+        "from": "return 1.0 if ctx.expected[\"queue\"] in ctx.output[\"reply\"] else 0.0",
+        "to": "return {\"relevance\": 1.0, \"brevity\": 1.0}"
+      }
+    }
+  },
+  "typescript": {
+    "file": "evals/routing.eval.ts",
+    "edits": {
+      "misroute": {
+        "from": "[\"password\", \"account\"],",
+        "to": "[\"password\", \"billing\"],"
+      },
+      "relax": {
+        "from": "threshold: 0.5 }",
+        "to": "threshold: 0.3 }"
+      },
+      "drop": {
+        "from": "    scorer(replyQuality, { name: \"reply_quality\", version: \"1\", threshold: 0.5 }),\n",
+        "to": ""
+      },
+      "addMetric": {
+        "from": "return { tool_called: call === null, tool_args_valid: call === null };",
+        "to": "return { tool_called: call === null, tool_args_valid: call === null, polite: false };"
+      },
+      "numericMap": {
+        "from": "return (ctx.output as Routed).reply.includes((ctx.expected as Expected).queue) ? 1 : 0;",
+        "to": "return { relevance: 1, brevity: 1 } as unknown as number;"
+      }
+    }
+  }
+}

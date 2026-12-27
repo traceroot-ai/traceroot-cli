@@ -807,6 +807,14 @@ class Fields {
     if (found.length > 60) {
       found = `${found.slice(0, 57)}...`;
     }
-    return new ProtocolError(`${this.where}: "${key}" should be ${expected}, found ${found}`);
+    return new ProtocolError(`${this.where}: "${key}" should be ${expected}${FOUND}${found}`);
   }
+}
+
+/** Comes before the value a {@link ProtocolError} quotes from a field that is wrong. */
+const FOUND = ", found ";
+
+/** A message without the value it quotes from a field that is wrong, which can be a payload. */
+export function withoutFoundValue(message: string): string {
+  return message.split(FOUND, 1)[0] ?? message;
 }

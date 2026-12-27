@@ -54,7 +54,7 @@ const SCHEMA_VERSION = 1;
  * model provider rejects the key, would otherwise bury the rest of the summary; the case file has
  * them all.
  */
-const LISTED_ERRORS = 10;
+export const LISTED_ERRORS = 10;
 
 /** An upload whose key TraceRoot accepted. */
 export interface Upload {
@@ -176,6 +176,11 @@ export interface Report {
    * for an interrupted run.
    */
   gate?: Gate | null;
+  /**
+   * Where `--summary-file` appended the Markdown summary, and why it couldn't, or null when it did.
+   * Absent without `--summary-file`.
+   */
+  summary_file?: { path: string; error: string | null };
 }
 
 /** The evaluations that finished without a TraceRoot run id. */
@@ -267,9 +272,10 @@ export function toDocument(report: Report): Record<string, unknown> {
       upload_results:
         report.upload !== null &&
         run !== null &&
+        // Uploaded, kept after TraceRoot didn't confirm completing it, or registered unanswered.
         (event.run_id !== null ||
-          keptRun({ event, path, run }, report.failure?.local_run_id) ||
-          unansweredRegistration({ event, path, run }, report))
+          !run.file.upload_results.close_confirmed ||
+          keptRun({ event, path, run }, report.failure?.local_run_id))
           ? run.file.upload_results
           : null,
       priced_usage: event.run_id === null ? null : (report.priced?.get(event.run_id) ?? null),
@@ -295,6 +301,7 @@ export function toDocument(report: Report): Record<string, unknown> {
     failure: report.failure,
     elapsed_ms: report.elapsedMs,
     ...(report.gate === undefined ? {} : { gate: report.gate }),
+    ...(report.summary_file === undefined ? {} : { summary_file: report.summary_file }),
     ...(report.outcome === "interrupted" ? { signal: report.signal } : {}),
   };
 }
@@ -847,7 +854,7 @@ function missingResults(run: SavedRun | null): string[] {
  * close (`close_confirmed` false). A kept run looks the same in its event, and is told apart by
  * {@link keptRun}.
  */
-function unansweredRegistration(saved: SavedEvaluation, report: Report): boolean {
+export function unansweredRegistration(saved: SavedEvaluation, report: Report): boolean {
   const { event, run } = saved;
   return (
     event.run_id === null &&
@@ -858,6 +865,9 @@ function unansweredRegistration(saved: SavedEvaluation, report: Report): boolean
 }
 
 /** The link TraceRoot gave an uploaded run, or null for a run it never registered. */
-function uploadedRunUrl(event: EvaluationCompletedEvent, run: SavedRun | null): string | null {
+export function uploadedRunUrl(
+  event: EvaluationCompletedEvent,
+  run: SavedRun | null,
+): string | null {
   return event.run_id === null ? null : (run?.file.dashboard_url ?? null);
 }
