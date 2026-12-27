@@ -235,6 +235,24 @@ describe("outcomeOf", () => {
       });
     });
 
+    it("names the run the evaluation that failed kept, after that evaluation's own completion", () => {
+      const kept = evaluationCompleted({ local_run_id: "run_kept" });
+      const harnessError = {
+        type: "fatal",
+        kind: "harness_error",
+        message: "EvalCompletionError: the run could not be finalized",
+        local_run_id: "run_kept",
+      };
+
+      expect(outcomeOf(stream(hello, started, caseStarted, kept, harnessError), exit())).toEqual({
+        outcome: "fatal",
+        kind: "harness_error",
+        message: "EvalCompletionError: the run could not be finalized",
+        evaluations: [kept],
+        local_run_id: "run_kept",
+      });
+    });
+
     it("wins over a non-zero exit, and reports the first fatal event", () => {
       const second = { type: "fatal", kind: "harness_error", message: "flush failed" };
 

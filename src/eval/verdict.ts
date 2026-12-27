@@ -816,7 +816,7 @@ function byScorer<T extends { scorer_name: string }>(items: T[]): Map<string, T>
  * Text from a run, quoted, with any control character escaped, so a reason that quotes it can't
  * repaint a terminal.
  */
-function quote(text: string): string {
+export function quote(text: string): string {
   return JSON.stringify(text);
 }
 

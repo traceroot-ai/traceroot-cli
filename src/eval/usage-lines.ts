@@ -172,6 +172,11 @@ export function usageLines(
   if (report.elapsedMs !== null) {
     lines.push(...prose(`The run took ${formatRunDuration(report.elapsedMs)} in all.`));
   }
+  // A gate refused before the runner was looked up has no runner, and no run to give usage for.
+  const { runner } = report;
+  if (runner === null) {
+    return lines;
+  }
   const evaluations = [...usages].map(([saved, usage]) => ({
     name: saved.event.name,
     usage,
@@ -182,12 +187,12 @@ export function usageLines(
   const [first] = evaluations;
   if (first !== undefined && first.usage.status !== "reported") {
     if (evaluations.every(({ usage }) => usage.status === first.usage.status)) {
-      return [...lines, ...evaluationUsage(first.usage, null, report.runner, view)];
+      return [...lines, ...evaluationUsage(first.usage, null, runner, view)];
     }
   }
   const many = evaluations.length > 1;
   for (const { name, usage, estimate } of evaluations) {
-    const block = evaluationUsage(usage, estimate, report.runner, view);
+    const block = evaluationUsage(usage, estimate, runner, view);
     if (many) {
       lines.push(view.bold(clean(name)), ...block.map((line) => `  ${line}`));
     } else {

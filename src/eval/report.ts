@@ -6,13 +6,14 @@
 
 import { isAbsolute, relative } from "node:path";
 import type { Writers } from "../output.js";
-import { clean, formatMean } from "../registry/enhancers/eval-reads.js";
+import { clean, compact, formatMean } from "../registry/enhancers/eval-reads.js";
 import { createStyler } from "../render/style.js";
 import { fitTable } from "../render/table.js";
 import { terminalColumns, wrapItems, wrapLine, wrapLines } from "../render/wrap.js";
 import { cliCommand, shellWord } from "../setup/invocation.js";
 import { plural } from "../util/index.js";
 import type { InterruptSignal } from "./events.js";
+import type { FailingCheck, Gate, GateRun } from "./gate.js";
 import type { LatestRun } from "./latest.js";
 import type { EvalRunner } from "./lookup.js";
 import type { PricedUsage } from "./priced-cost.js";
@@ -21,9 +22,11 @@ import { LATEST_BASELINE, LATEST_FLAG, RUN_ID_FLAG, verdictLines } from "./regre
 import { type ScoreMean, meanDuration, scoreMeans } from "./score-means.js";
 import type { UploadTarget } from "./spawn.js";
 import {
+  ERROR_WIDTH,
   type LabelledValue,
   SDK_NAMES,
   type SummaryContext,
+  VALUE_WIDTH,
   type View,
   erroredTable,
   formatRunDuration,
@@ -98,6 +101,11 @@ export interface Failure {
    * without its escaping: the runner's kind and message, or what the crash was.
    */
   message: string;
+  /**
+   * The run the evaluation that failed kept on this machine although TraceRoot didn't confirm
+   * completing it ({@link keptRun}). Absent when it kept none.
+   */
+  local_run_id?: string;
 }
 
 /** What a run that the runner saved came to, for the summary and the `--json` document. */
@@ -107,10 +115,16 @@ export interface Report {
    * evaluations finished, unless one of those regressed: `regressed` outranks the failure.
    * `not_uploaded`: an uploaded run's evaluation finished without a TraceRoot run id, and no case
    * regressed.
+   *
+   * Under `--gate`, the gate's decision stands for the verdict's outcome: `ok` only when it passed,
+   * `regressed` when it failed, and `refused`, which only `--gate` gives, when it couldn't judge
+   * the run. `not_uploaded` then also covers an uploaded run with results whose delivery the SDK
+   * couldn't confirm, or whose close TraceRoot didn't confirm.
    */
-  outcome: Verdict["outcome"] | "interrupted" | "failed" | "not_uploaded";
+  outcome: Verdict["outcome"] | "interrupted" | "failed" | "not_uploaded" | "refused";
   file: string;
-  runner: EvalRunner;
+  /** null for a gate refused before the runner was looked up, which has no run. */
+  runner: EvalRunner | null;
   runs: SavedEvaluation[];
   baseline: Baseline | null;
   /**
@@ -157,11 +171,52 @@ export interface Report {
    * leaves it out.
    */
   unreadable: string[];
+  /**
+   * What `--gate` decided. Absent without `--gate`, and null under it when nothing was judged, as
+   * for an interrupted run.
+   */
+  gate?: Gate | null;
 }
 
 /** The evaluations that finished without a TraceRoot run id. */
 export function notUploaded(runs: SavedEvaluation[]): SavedEvaluation[] {
   return runs.filter((saved) => saved.event.run_id === null);
+}
+
+/**
+ * Whether an evaluation's run is one its SDK kept on this machine after every case ran and
+ * TraceRoot didn't confirm completing the run. It is the run the runner's failure names
+ * (`keptId`), whatever its event says, or one whose event has no TraceRoot run id although its file
+ * records the id it was registered under, which no other run that finishes does: a run uploaded in
+ * full has the id in its event too, and a local run or one whose registration got no answer has
+ * none in its file.
+ */
+export function keptRun(saved: SavedEvaluation, keptId: string | null | undefined): boolean {
+  return (
+    saved.event.local_run_id === keptId ||
+    (saved.event.run_id === null && (saved.run?.file.run_id ?? null) !== null)
+  );
+}
+
+/**
+ * What a kept run ({@link keptRun}) is on TraceRoot: TraceRoot may hold its results already, and
+ * show the run it registered (`registered`, as safe to print as the caller needs) as running, or as
+ * completed when only its reply was lost.
+ */
+export function notCompleted(registered: string | null): string {
+  const run = registered === null ? "the run" : `the run it registered as ${registered}`;
+  return `traceroot didn't confirm completing ${run}: its results may already be there, shown as running (or completed, if only the reply was lost).`;
+}
+
+/**
+ * The evaluations that went to TraceRoot as uploaded runs: those with a TraceRoot run id, but for
+ * a run kept after TraceRoot didn't confirm completing it ({@link keptRun}), which is on this
+ * machine in full and isn't shown as uploaded, whatever its event says.
+ */
+export function uploadedRuns(report: Report): SavedEvaluation[] {
+  return report.runs.filter(
+    (saved) => saved.event.run_id !== null && !keptRun(saved, report.failure?.local_run_id),
+  );
 }
 
 /**
@@ -174,16 +229,22 @@ export function toDocument(report: Report): Record<string, unknown> {
     schema_version: SCHEMA_VERSION,
     outcome: report.outcome,
     file: report.file,
-    sdk: {
-      language: runner.language,
-      name: SDK_NAMES[runner.language],
-      version: runner.sdkVersion,
-    },
-    runtime: {
-      name: runner.runtime.name,
-      version: runner.runtime.version,
-      executable: runner.runtime.executable,
-    },
+    sdk:
+      runner === null
+        ? null
+        : {
+            language: runner.language,
+            name: SDK_NAMES[runner.language],
+            version: runner.sdkVersion,
+          },
+    runtime:
+      runner === null
+        ? null
+        : {
+            name: runner.runtime.name,
+            version: runner.runtime.version,
+            executable: runner.runtime.executable,
+          },
     project_id: report.upload?.projectId ?? null,
     runs: report.runs.map(({ event, path, run }) => ({
       evaluation_name: event.name,
@@ -206,7 +267,9 @@ export function toDocument(report: Report): Record<string, unknown> {
       upload_results:
         report.upload !== null &&
         run !== null &&
-        (event.run_id !== null || unansweredRegistration(event, run))
+        (event.run_id !== null ||
+          keptRun({ event, path, run }, report.failure?.local_run_id) ||
+          unansweredRegistration({ event, path, run }, report))
           ? run.file.upload_results
           : null,
       priced_usage: event.run_id === null ? null : (report.priced?.get(event.run_id) ?? null),
@@ -231,6 +294,7 @@ export function toDocument(report: Report): Record<string, unknown> {
           },
     failure: report.failure,
     elapsed_ms: report.elapsedMs,
+    ...(report.gate === undefined ? {} : { gate: report.gate }),
     ...(report.outcome === "interrupted" ? { signal: report.signal } : {}),
   };
 }
@@ -241,7 +305,7 @@ export function toDocument(report: Report): Record<string, unknown> {
  *    and what it is a mean of, and the cases that raised;
  * 2. the regression check: the verdict, the two runs, how much of them it compared and what newly
  *    fails or errors, then each score's mean in the baseline and in this run, or that no baseline
- *    was given;
+ *    was given. Under `--gate`, what the gate decided in its place (see {@link gateLines});
  * 3. what the run took: how long it ran, and each evaluation's LLM use (see {@link usageLines});
  * 4. what was saved: each run's run file and case file, and where an uploaded run went;
  * 5. what to do next: the command that compares the next run with this one, and the command that
@@ -261,7 +325,9 @@ export function renderSummary(report: Report, writers: Writers, context: Summary
   const usages = runUsages(report.runs);
   const blocks = [
     ...report.runs.map((saved) => evaluationLines(saved, report, view)),
-    verdictLines(report, view),
+    report.gate === undefined || report.outcome === "interrupted"
+      ? verdictLines(report, view)
+      : gateLines(report.gate, view),
     usageLines(report, usages, view),
     savedLines(report, view),
     nextLines(report, usages, view),
@@ -406,10 +472,14 @@ function errorLines(cases: CaseLine[], newlyErrored: ReadonlySet<string>, view: 
   ];
 }
 
-/** The cases the verdict lists as newly errored when it compared this evaluation's run. */
+/**
+ * The cases the verdict lists as newly errored when it compared this evaluation's run. The gate's
+ * summary lists no errored cases, so under `--gate` the run's own list keeps them all.
+ */
 function shownAsNewlyErrored(saved: SavedEvaluation, report: Report): ReadonlySet<string> {
   const { baseline, verdict } = report;
   if (
+    report.gate !== undefined ||
     baseline === null ||
     verdict === null ||
     baseline.run.file.evaluation_name !== saved.event.name
@@ -426,18 +496,140 @@ export function displayPath(path: string, cwd: string): string {
 }
 
 /**
+ * What `--gate` decided against the baseline, named by the id its file records and its path: that
+ * it passed, or why it failed or was refused, each reason on its own line, with the required checks
+ * that don't pass case by case, up to {@link LISTED_ERRORS} of them. Then its notes, and the SDKs
+ * that recorded the two runs. The baseline's path is never broken, so it copies whole.
+ */
+function gateLines(gate: Gate | null, view: View): string[] {
+  if (gate === null) {
+    return [];
+  }
+  const { baseline, candidate } = gate;
+  const id = baseline?.local_run_id ? `${clean(baseline.local_run_id)} ` : "";
+  const path = baseline === null ? null : `(${clean(displayPath(baseline.path, view.cwd))})`;
+  const against = path === null ? "the baseline" : `baseline ${id}${path}`;
+  const decided = (text: string): string[] =>
+    wrapLine(text, view.width, path === null ? [] : [path]);
+  const lines: string[] = [];
+  if (gate.decision === "pass") {
+    lines.push(...decided(`Gate passed against ${against}: every required check passes.`));
+  } else if (gate.decision === "fail") {
+    lines.push(
+      ...decided(`Gate failed against ${against}: a required check fails, errors or is missing.`),
+    );
+  } else {
+    lines.push(...decided(`Gate refused against ${against}, so there is no quality verdict:`));
+  }
+  lines.push(
+    ...wrapLines(
+      gate.reasons.map((reason) => `  - ${clean(reason.message)}`),
+      view.width,
+    ),
+  );
+  if (gate.failing.length > 0) {
+    const listed = gate.failing.slice(0, LISTED_ERRORS);
+    const more = gate.failing.length - listed.length;
+    lines.push(
+      "",
+      view.bold("Failing checks"),
+      ...fitTable(
+        ["CASE", "SCORER", "METRIC", "RESULT"],
+        listed.map((check) => [
+          clean(check.case_id),
+          clean(check.scorer),
+          clean(check.metric),
+          failingCheckResult(check),
+        ]),
+        {
+          width: view.width,
+          indent: "  ",
+          headerStyle: view.bold,
+          wrapLast: true,
+          labels: [false, true, true, false],
+        },
+      ),
+      ...(more === 0 ? [] : wrapLine(`  and ${more} more; --json lists every one.`, view.width)),
+    );
+  }
+  if (gate.notes.length > 0) {
+    lines.push(
+      "",
+      "Notes:",
+      ...wrapLines(
+        gate.notes.map((note) => `  - ${clean(note.message)}`),
+        view.width,
+      ),
+    );
+  }
+  if (baseline !== null) {
+    const recorded = `Recorded with ${sdkText(baseline.sdk)} (baseline)`;
+    lines.push(
+      "",
+      ...wrapLine(
+        candidate === null
+          ? `${recorded}.`
+          : `${recorded} and ${sdkText(candidate.sdk)} (new run).`,
+        view.width,
+      ),
+    );
+  }
+  return lines;
+}
+
+/** What became of a required check on a case of the new run. */
+function failingCheckResult(check: FailingCheck): string {
+  const value = compact(check.value, VALUE_WIDTH);
+  switch (check.reason) {
+    case "failed":
+      return `fails: ${value}`;
+    case "unjudged":
+      return `no pass or fail: ${value}`;
+    case "non_finite":
+      return `not a finite number: ${value}`;
+    case "scorer_error":
+      return `scorer raised: ${compact(check.error, ERROR_WIDTH)}`;
+    case "task_error":
+      return `task raised: ${compact(check.error, ERROR_WIDTH)}`;
+    case "missing":
+      return "no score";
+  }
+}
+
+/**
+ * The SDK a run file says recorded it, such as `traceroot 0.5.3`, its text made safe with `safe`
+ * for where it is printed.
+ */
+export function sdkText(
+  { language, version }: GateRun["sdk"],
+  safe: (text: string) => string = clean,
+): string {
+  const name =
+    language === "python" || language === "typescript"
+      ? SDK_NAMES[language]
+      : safe(language ?? "an unnamed SDK");
+  return `${name} ${version === null ? "of an unrecorded version" : safe(version)}`;
+}
+
+/**
  * Where each run was saved, its run file and case file relative to where the CLI ran, and for an
  * uploaded run, its TraceRoot run id, its run number when the read made after the upload gave one,
  * and the link TraceRoot gave it. The link is the one the run file saved, as TraceRoot gave it to
  * the runner; the CLI never builds one from an id and a host. Then the evaluations an upload left
- * behind. A file of several evaluations names each one.
+ * behind: a run kept after TraceRoot didn't confirm completing it ({@link keptRun}), which is on
+ * this machine in full and may be on TraceRoot already, then the others. A file of several
+ * evaluations names each one.
  */
 function savedLines(report: Report, view: View): string[] {
   const { upload, runs, outcome, runner } = report;
   const many = runs.length > 1;
   const indent = many ? "  " : "";
   const lines: string[] = [];
-  for (const { event, path, run } of runs) {
+  const uploaded = uploadedRuns(report);
+  const kept =
+    upload === null ? [] : runs.filter((saved) => keptRun(saved, report.failure?.local_run_id));
+  for (const saved of runs) {
+    const { event, path, run } = saved;
     if (many) {
       lines.push(view.bold(clean(event.name)));
     }
@@ -450,7 +642,7 @@ function savedLines(report: Report, view: View): string[] {
         view.width,
       ),
     );
-    if (upload !== null && event.run_id !== null) {
+    if (upload !== null && event.run_id !== null && uploaded.includes(saved)) {
       const url = uploadedRunUrl(event, run);
       const number = report.runNumbers?.get(event.run_id);
       const id = clean(event.run_id);
@@ -473,24 +665,39 @@ function savedLines(report: Report, view: View): string[] {
       );
     }
   }
+  // A run kept after TraceRoot didn't confirm completing it is on this machine in full, and
+  // TraceRoot may hold its results already.
+  for (const { event, run } of kept) {
+    const registered = run?.file.run_id ?? null;
+    lines.push(
+      ...wrapLine(
+        `Saved ${clean(JSON.stringify(event.name))} on this machine as ${clean(event.local_run_id)}. ${notCompleted(registered === null ? null : clean(registered))}`,
+        view.width,
+      ),
+    );
+  }
   // A run whose registration TraceRoot never answered has no TraceRoot run id, yet TraceRoot may
   // have made the run, and nothing closed it.
-  for (const { event, run } of upload === null ? [] : runs) {
-    if (unansweredRegistration(event, run)) {
+  for (const saved of upload === null ? [] : runs) {
+    if (unansweredRegistration(saved, report)) {
       lines.push(
         ...wrapLine(
-          `traceroot didn't confirm registering the run of ${clean(JSON.stringify(event.name))}, so a run may exist there that was never closed.`,
+          `traceroot didn't confirm registering the run of ${clean(JSON.stringify(saved.event.name))}, so a run may exist there that was never closed.`,
           view.width,
         ),
       );
     }
   }
   // An interrupted run's evaluations stopped short, which says why they have no TraceRoot run id.
-  const missing = upload === null || outcome === "interrupted" ? [] : notUploaded(runs);
+  // A kept run was meant to be uploaded, and says so above.
+  const missing =
+    upload === null || outcome === "interrupted"
+      ? []
+      : notUploaded(runs).filter((saved) => !kept.includes(saved));
   if (missing.length > 0) {
     const names = missing.map(({ event }) => clean(JSON.stringify(event.name))).join(", ");
     const local =
-      runner.language === "python"
+      runner?.language === "python"
         ? "`local=True` or `report_to=`"
         : "`local: true` or `transport`";
     lines.push(
@@ -520,7 +727,7 @@ function nextLines(
   const prose = (text: string): string[] => wrapLine(text, view.width);
   const lines = baselineHint(report, view);
   const { upload } = report;
-  const uploaded = upload === null ? [] : report.runs.filter(({ event }) => event.run_id !== null);
+  const uploaded = upload === null ? [] : uploadedRuns(report);
   if (upload !== null && uploaded.length > 0) {
     lines.push(
       ...prose(
@@ -637,10 +844,17 @@ function missingResults(run: SavedRun | null): string[] {
 /**
  * Whether an evaluation without a TraceRoot run id may still have a run on TraceRoot: the runner
  * sent its registration and had no answer, which the SDK records as no run id and an unconfirmed
- * close (`close_confirmed` false).
+ * close (`close_confirmed` false). A kept run looks the same in its event, and is told apart by
+ * {@link keptRun}.
  */
-function unansweredRegistration(event: EvaluationCompletedEvent, run: SavedRun | null): boolean {
-  return event.run_id === null && run !== null && !run.file.upload_results.close_confirmed;
+function unansweredRegistration(saved: SavedEvaluation, report: Report): boolean {
+  const { event, run } = saved;
+  return (
+    event.run_id === null &&
+    run !== null &&
+    !run.file.upload_results.close_confirmed &&
+    !keptRun(saved, report.failure?.local_run_id)
+  );
 }
 
 /** The link TraceRoot gave an uploaded run, or null for a run it never registered. */

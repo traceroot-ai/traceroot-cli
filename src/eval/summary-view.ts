@@ -36,6 +36,9 @@ export interface SummaryContext {
 /** How wide an error message may print in the summary. */
 export const ERROR_WIDTH = 100;
 
+/** How wide a score value may print in the summary. */
+export const VALUE_WIDTH = 60;
+
 /** What the summary is fitted to. */
 export interface View extends SummaryContext {
   /** The terminal's columns, or undefined for a pipe or a file, which get every line whole. */
