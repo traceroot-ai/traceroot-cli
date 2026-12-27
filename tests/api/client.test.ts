@@ -40,6 +40,37 @@ describe("createApiClient", () => {
     expect(fake.calls).toHaveLength(0);
   });
 
+  it("rejects a plain-http host that is not loopback at construction", () => {
+    const fake = createFakeFetch(() => jsonResponse({}));
+    for (const host of [
+      "http://api.example.com",
+      "http://192.168.1.10:8080",
+      "http://[2001:db8::1]",
+    ]) {
+      expect(() =>
+        createApiClient({
+          host,
+          auth: { kind: "api-key", key: API_KEY },
+          fetchImpl: fake.fetchImpl,
+        }),
+      ).toThrow(/plain http to a non-local host/);
+    }
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("accepts https hosts and loopback http hosts", async () => {
+    for (const host of [
+      "https://api.example.com",
+      "http://localhost:8080",
+      "http://127.0.0.1:8080",
+      "http://[::1]:8080",
+    ]) {
+      const { client, calls } = clientWith(() => jsonResponse({ ok: true }), host);
+      await client.whoami();
+      expect(calls[0]?.url).toBe(`${host}/api/v1/public/whoami`);
+    }
+  });
+
   it("calls whoami with bearer auth and the right url", async () => {
     const { client, calls } = clientWith(() => jsonResponse({ ok: true }));
     await client.whoami();
