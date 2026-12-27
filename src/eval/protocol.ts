@@ -488,7 +488,7 @@ function isJson(text: string): boolean {
  * JSON.parse, tried once more on text that fails, with every bare `NaN`, `Infinity` and
  * `-Infinity` outside a string read as null. When that fails too, it throws the first error.
  */
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch (error) {

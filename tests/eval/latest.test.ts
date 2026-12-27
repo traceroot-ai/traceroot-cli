@@ -195,6 +195,27 @@ describe("latestRuns", () => {
     });
   });
 
+  it.each(["NaN", "Infinity", "-Infinity"])(
+    "picks nothing older when a newer run file that doesn't parse holds bare %s",
+    (token) => {
+      complete("run_old", "2026-01-01T00:00:00.000Z");
+      withoutStatus("run_new", "2026-01-02T00:00:00.000Z");
+      const path = join(dir, "run_new.json");
+      const text = readFileSync(path, "utf8");
+      writeFileSync(path, `${text.slice(0, -1)},"score_summary":{"s":{"mean":${token}}}}`);
+
+      const found = latest();
+
+      expect(found).toEqual({
+        evaluation: "uppercase",
+        run: { id: "run_new", path, file: null, problem: `${path}: run file: "status" is missing` },
+        partial: [],
+        untimed: [],
+        unreadable: [],
+      });
+    },
+  );
+
   it("doesn't leave out a run file that doesn't parse as a partial run, and names the newer partial ones", () => {
     complete("run_old", "2026-01-01T00:00:00.000Z");
     withoutStatus("run_broken", "2026-01-02T00:00:00.000Z");

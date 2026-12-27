@@ -11,7 +11,7 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { ProtocolError, type RunFile, parseRunFile } from "./protocol.js";
+import { ProtocolError, type RunFile, parseJson, parseRunFile } from "./protocol.js";
 import { RUN_FILE_SUFFIX, byCodeUnit, isFileSystemError, partialRunReason } from "./verdict.js";
 
 /** The run files saved in a folder at one moment. */
@@ -192,12 +192,12 @@ function candidate(run: EarlierRun, evaluation: string, createdAt: string | null
 
 /**
  * The evaluation a run file that doesn't parse names, and its `created_at` when that is a string,
- * read from the file as plain JSON. null when the file isn't a JSON object or names no evaluation.
+ * read through {@link parseJson}. null when the file isn't a JSON object or names no evaluation.
  */
 function namedIn(text: string): { evaluation: string; createdAt: string | null } | null {
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    raw = parseJson(text);
   } catch {
     return null;
   }
