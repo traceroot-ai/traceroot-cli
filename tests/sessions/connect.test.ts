@@ -70,6 +70,7 @@ else if(args.includes("--values-stdin")) {
   fs.writeFileSync("native-host",value.TRACEROOT_HOST_URL);
   send({ok:true});
 } else {
+  if (fs.existsSync("native-host") && fs.existsSync("fail-readback")) process.exit(1);
   const active = fs.existsSync("native-host");
   send({pluginId:id,schema:{TRACEROOT_API_KEY:{sensitive:true}},configured:active?["TRACEROOT_API_KEY"]:[],
     inputs:{TRACEROOT_API_KEY:"",TRACEROOT_HOST_URL:active?fs.readFileSync("native-host","utf8"):""}});
@@ -350,6 +351,20 @@ it.each(["MEMBER", "ADMIN"])("handles a failed keychain write as %s", async (mem
   );
   expect(keys()).toHaveLength(1);
 });
+it.each(["MEMBER", "ADMIN"])(
+  "never revokes a key whose keychain write succeeded but read-back failed as %s",
+  async (member) => {
+    role = member;
+    writeFileSync(join(home, "fail-readback"), "");
+    const id = await approve("claude-code");
+    const r = await run(id);
+    expect(JSON.stringify(r)).not.toContain(secret);
+    expect(r.status).toBe("cleanup_required");
+    expect(paths.some((p) => p.startsWith("DELETE"))).toBe(false);
+    expect(keys()).toHaveLength(1);
+    expect(existsSync(join(home, "native-host"))).toBe(true);
+  },
+);
 it("passes only stdin to Claude and labels a marker as selected, never original", async () => {
   mode = "claude";
   const id = await approve("claude-code", true);

@@ -178,7 +178,16 @@ export function install(client: Client): void {
 }
 
 // Called only after whoami has verified the exact credential and destination.
-export function configure(client: Client, host: string, key: string, expected: Plugin): void {
+// onWritten fires the moment a write that cannot be rolled back has landed
+// in native storage (the Claude Code keychain write). The Codex path writes
+// a file it can restore on a failed read-back, so it never fires it.
+export function configure(
+  client: Client,
+  host: string,
+  key: string,
+  expected: Plugin,
+  onWritten?: () => void,
+): void {
   const now = inspect(client);
   if (
     !now?.installed ||
@@ -193,6 +202,10 @@ export function configure(client: Client, host: string, key: string, expected: P
       ["plugin", "configure", claudeId, "--values-stdin", "--json"],
       JSON.stringify({ TRACEROOT_API_KEY: key, TRACEROOT_HOST_URL: host }),
     );
+    // The key is in the keychain now and cannot be rolled back. Report the
+    // write before the read-back, so a failed verification is not mistaken
+    // for a failed write by the caller.
+    onWritten?.();
     const check = claudeSettings();
     if (check.inputs.TRACEROOT_HOST_URL !== host || !check.configured.includes("TRACEROOT_API_KEY"))
       throw new Error();
