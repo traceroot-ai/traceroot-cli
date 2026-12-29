@@ -98,7 +98,9 @@ export async function provision(
     const tag = createHmac("sha256", key).update("traceroot:session:destination").digest("hex");
     const pin = join(directory(), `${tag}.host`);
     if (created) writeFileSecure(pin, "");
-    configure(a.client, a.host, key, plugin);
+    configure(a.client, a.host, key, plugin, () => {
+      configured = true;
+    });
     configured = true;
     a.armedAt = Date.now();
     // Only a saved account can verify non-interactively. Bind the exact
