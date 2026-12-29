@@ -3,6 +3,7 @@ import { constants, accessSync, existsSync, lstatSync, readFileSync, rmSync } fr
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { DEFAULT_HOST } from "../commands/constants.js";
+import { resolveSpawnTarget } from "../setup/exec.js";
 import { writeFileSecure } from "../util/secureFile.js";
 import { type Client, baseUrl, fail, userStorage } from "./state.js";
 
@@ -31,13 +32,17 @@ function native(client: Client, args: string[], input?: string): string {
   for (const key of Object.keys(env)) {
     if (/^(TRACEROOT_|CLAUDE_PLUGIN_OPTION_TRACEROOT_)/.test(key)) delete env[key];
   }
-  const result = spawnSync(client === "codex" ? "codex" : "claude", args, {
-    cwd: homedir(),
+  const cwd = homedir();
+  const target = resolveSpawnTarget(client === "codex" ? "codex" : "claude", args, { env, cwd });
+  if (target === null) throw new Error("Native plugin command failed");
+  const result = spawnSync(target.program, [...target.args], {
+    cwd,
     env,
     input,
     encoding: "utf8",
     timeout: 15_000,
     stdio: ["pipe", "pipe", "ignore"],
+    windowsVerbatimArguments: target.windowsVerbatimArguments,
   });
   if (result.status !== 0) throw new Error("Native plugin command failed");
   return result.stdout;
